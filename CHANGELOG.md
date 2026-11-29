@@ -49,6 +49,69 @@ round replaces that description with the real hash from `git log`.
 
 ### Fixes outside phases
 
+#### Round 106 (after tag v0.1.0-beta.90, preview proxy hardening from the live check of 2026-11-28)
+- **proxy: the request target can no longer change the upstream host (2026-11-28).** The proxy
+  built the upstream URL by pasting the raw request target after the sandbox's `host:port`.
+  uvicorn's h11 parser accepts a target that does not start with `/`, such as `@evil.example/x`,
+  so on a proxy reachable without a strict edge that target could make the proxy connect to
+  another host. Now a target whose `raw_path` or `path` does not start with `/`, or whose raw
+  path holds `?` or `#`, answers 400 `VALIDATION_ERROR` before any upstream connection, and the
+  upstream URL is built from its parts and checked to name the sandbox endpoint. On the hosted
+  beta this was not reachable: the ingress-nginx edge refuses such a target, and sandbox code
+  cannot reach the proxy port (checked live 2026-11-28). (`src/sandfort/proxy/paths.py`,
+  `tests/test_proxy_target_r106.py`, this commit)
+- **proxy: sandbox apps cannot send nginx control headers to the edge (2026-11-28).** Every
+  `X-Accel-*` response header from the sandbox app is dropped from every preview answer,
+  public sandboxes included (`X-Accel-Redirect`, `X-Accel-Expires`, `X-Accel-Limit-Rate`,
+  `X-Accel-Charset` and any other). The one exception is `X-Accel-Buffering: no` (value trimmed
+  and compared without case), which is relayed so server-sent events still stream through an
+  nginx edge. Websocket handshakes relay no app headers. (`src/sandfort/proxy/streaming.py`,
+  `src/sandfort/proxy/app.py`, `tests/test_proxy_edge_control_r106.py`, this commit)
+- **proxy: cache-targeted headers are dropped on token URL answers too (2026-11-28).** The
+  answer to a URL that carries the token (the one that sets the `__Host-` cookie) kept the app's
+  `CDN-Cache-Control` and `Surrogate-Control`, which a CDN reads instead of `Cache-Control`. It
+  now drops the same set as a private sandbox's answer, and the set is wider: every header name
+  that ends in `-cache-control` other than `Cache-Control` itself (so `Akamai-Cache-Control` and
+  vendor prefixes too), `Surrogate-Control` and `Edge-Control`. A query that only looks like the
+  token parameter (another case, a `;` separator) gets the same token URL rule.
+  (`src/sandfort/proxy/caching.py`, `tests/test_proxy_cache_targets_r106.py`,
+  `tests/test_proxy_look_alike_answer_r106.py`, this commit)
+- **proxy: a stricter `Origin` check for the handoff and cookie requests (2026-11-28).** The
+  check compared only the host. Now a request must carry exactly one `Origin`, it must be a
+  serialized origin (`scheme://host[:port]`, no path, query, fragment or userinfo, no port with
+  a leading zero), its scheme must be the scheme the preview is served on
+  (`SANDFORT_PUBLIC_PREVIEW_URL` when set, else the request's own), and its host and port must
+  equal `Host`, the default port counting as no port. `Sec-Fetch-Site` rules are unchanged. When
+  a request is refused only because the preview is served on http while the browser's `Origin`
+  is https on the same host and port, the proxy logs one warning per process on
+  `sandfort.proxy.origins` that names `SANDFORT_PUBLIC_PREVIEW_URL`.
+  (`src/sandfort/proxy/origins.py`, `tests/test_proxy_handoff_origin_r106.py`,
+  `tests/test_proxy_origin_unit_r106.py`, `tests/test_proxy_origin_warning_r106.py`, this commit)
+- **proxy: dot segments and the reserved prefix are refused (2026-11-28).** A raw client could
+  send `/__sandfort/./preview`, which httpx turns into `/__sandfort/preview` upstream, so the
+  app received the handoff POST body with the token. Now a path with a `.` or `..` segment
+  (percent-decoded, `;params` dropped, `/` and `\` as separators) answers 400, and so does any
+  path whose first segment is `__sandfort` in any case, other than the handoff path itself.
+  Browsers remove dot segments before sending, so browser previews are not affected, but a path
+  segment that decodes to `.` or `..` through an encoded slash (`..%2Fconfig`) is refused too.
+  (`src/sandfort/proxy/paths.py`, `src/sandfort/proxy/handoff.py`,
+  `tests/test_proxy_handoff_dots_r106.py`, this commit)
+- **proxy: token look-alikes are removed before forwarding (2026-11-28).** Only the canonical
+  carriers authenticate, unchanged. Before forwarding, and in its own log lines, the proxy now
+  also strips four look-alikes. A query parameter whose decoded name equals
+  `sandfort_preview_token` under ASCII case folding, with `;` read like `&`. A cookie with that
+  name or the `__Host-` cookie name after trimming and ASCII case folding. A request header whose
+  name, lower-cased with `_` read as `-`, is `sandfort-preview-token` or ends in
+  `-sandfort-preview-token`. The parameter inside a forwarded header (for example an edge's copy
+  of `$args`), also after a percent-encoded `?`, `&` or `;` and with `=` or `%3D`. Known limit: a header that holds Go-escaped JSON
+  (`&`) or a doubly encoded URL (`%253F`) keeps it. (`src/sandfort/proxy/tokens.py`,
+  `src/sandfort/proxy/hygiene.py`, `tests/test_proxy_token_variants_d.py`,
+  `tests/test_proxy_header_query_r106.py`, this commit)
+- **sdk-ts: version 0.2.3 (2026-11-28).** `@sandfort/sdk` moves from 0.2.2, the version on npm,
+  to 0.2.3. It carries the http base URL warning (B44, round 101) and `PreviewInfo.browserUrl`
+  (round 103). (`sdk/typescript/package.json`, `sdk/typescript/src/version.ts`,
+  `tests/test_ts_sdk_version.py`, this commit)
+
 #### Round 104 (after tag v0.1.0-beta.89, open-file limit of the server process)
 - **server: the soft open-file limit is raised at start-up (2026-11-28).** Docker starts a
   container with a soft `RLIMIT_NOFILE` of 1024 (read on the beta VM, hard limit 524288), and a

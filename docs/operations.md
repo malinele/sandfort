@@ -1848,7 +1848,14 @@ to the proxy's address (comma-separated addresses, or `*`). uvicorn then trusts 
 (terminals, PTY) come out with the plain `ws` scheme instead of `wss`. Use `*` only when the api
 is reachable solely through the proxy. The Python SDK also upgrades a plain ws URL to wss when
 the client's base URL is https on the same host. Preview URLs have their own setting,
-`SANDFORT_PUBLIC_PREVIEW_URL`.
+`SANDFORT_PUBLIC_PREVIEW_URL`. Set it to the https preview origin whenever TLS ends at an edge in
+front of the preview proxy. The proxy compares the scheme of a browser's `Origin` with the
+scheme the preview is served on, which is that setting's scheme, else the request's own. Without
+it, and without a trusted `X-Forwarded-Proto`, the request looks like plain http, so every
+cookie-authenticated request that carries `Origin: https://...` is refused with 401 "cross-site
+preview request refused": the handoff POST, websockets (dev server HMR) and form or fetch
+writes. The proxy logs one warning per process on `sandfort.proxy.origins` that names the
+setting.
 
 `SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE` (off by default) counts failed authentications per
 client address, and the client address is the one uvicorn reports after this setting. Behind a
@@ -1876,15 +1883,30 @@ request with the client address.
 The preview proxy takes the token from three places and checks only the first one present: the
 `Sandfort-Preview-Token` request header, then the `sandfort_preview_token` query parameter, then
 the `__Host-sandfort_preview_token` cookie. It forwards none of them to the app, and it sets the
-cookie only from a query token. On an https preview origin (`SANDFORT_PUBLIC_PREVIEW_URL`) the
+cookie only from a query token. It also strips look-alikes that never authenticate before
+forwarding: the query parameter under another ASCII case or after a `;`, the cookie name with
+other case or spaces, a request header named like `Sandfort_Preview_Token` or
+`X-Sandfort-Preview-Token`, and the parameter inside a forwarded header such as an edge's copy
+of `$args`, percent-encoded separators included. A header that holds Go-escaped JSON or a
+doubly encoded URL keeps it, so do not have the edge copy such values into request headers. On
+an https preview origin (`SANDFORT_PUBLIC_PREVIEW_URL`) the
 mint also returns `browser_url`, a link to `/__sandfort/preview` on the preview host with the
 token in the URL fragment. A browser never sends the fragment, so no request line or access log
 holds that token. The proxy answers that path itself, a page and then a POST that sets the
 cookie, and nothing on it reaches the app. For a private sandbox the proxy rewrites the cache
 headers of every answer: `Cache-Control` starts with `private` and loses `public`, `s-maxage`
-and `proxy-revalidate`, `Vary` names `Cookie` and `Sandfort-Preview-Token`, and
-`CDN-Cache-Control` (also with a vendor prefix) and `Surrogate-Control` are dropped. An answer to
-a URL that carries the token gets `Cache-Control: no-store` instead. A cache in front of the
+and `proxy-revalidate`, `Vary` names `Cookie` and `Sandfort-Preview-Token`, and every header
+that a CDN reads instead of `Cache-Control` is dropped: any name that ends in `-cache-control`
+(`CDN-Cache-Control`, `Akamai-Cache-Control`, vendor prefixes), `Surrogate-Control` and
+`Edge-Control`. An answer to a URL that carries the token, or a look-alike of it, gets
+`Cache-Control: no-store` and `Referrer-Policy: strict-origin` instead, and loses the same
+CDN-read headers. On every answer, public sandboxes included, the proxy drops the app's
+`X-Accel-*` headers, so sandbox code cannot drive an nginx edge (`X-Accel-Redirect`,
+`X-Accel-Expires` and the rest). Only `X-Accel-Buffering: no` is relayed, so server-sent events
+still stream through nginx. Before any upstream connection the proxy answers 400
+`VALIDATION_ERROR` to a request target that is not a path starting with `/`, to a path with a
+`.` or `..` segment (percent-decoded, `;params` dropped, including a segment such as
+`..%2Fconfig`), and to a path under `/__sandfort/` other than the handoff path. A cache in front of the
 preview host must follow these headers, so do not set it to override the origin's
 `Cache-Control`.
 

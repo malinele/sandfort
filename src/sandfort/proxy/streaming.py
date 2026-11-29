@@ -1,7 +1,12 @@
 """Streaming helpers shared by the preview proxy and the cross-node toolbox forwarder.
 
-Hop-by-hop header filtering, the request body iterator, the sendable websocket close-code rule
-and the two directions of the bidirectional websocket pump.
+Hop-by-hop header filtering, the edge control rule, the request body iterator, the sendable
+websocket close-code rule and the two directions of the bidirectional websocket pump.
+``edge_control`` names the ``X-Accel-*`` response headers that an nginx edge acts on (an
+internal redirect, caching, buffering, a rate limit, a charset), which the preview proxy never
+relays from untrusted sandbox code. The one it relays is ``X-Accel-Buffering: no``, which only
+turns buffering off, so a streamed answer such as server-sent events reaches the browser as it
+is sent.
 """
 
 import contextlib
@@ -19,6 +24,21 @@ HOP_BY_HOP = frozenset(
     {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization"}
     | {"proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"}
 )
+EDGE_CONTROL_PREFIX = b"x-accel-"  # nginx reads these from a proxied upstream
+BUFFERING_HEADER = b"x-accel-buffering"
+BUFFERING_OFF = b"no"
+
+
+def edge_control(name: bytes, value: bytes) -> bool:
+    """Whether a response header is an nginx control header the proxy drops.
+
+    That is every ``name`` that starts with ``EDGE_CONTROL_PREFIX`` in any case, except
+    ``X-Accel-Buffering`` whose ``value``, trimmed and lower cased, is exactly ``no``.
+    """
+    lowered = name.lower()
+    if lowered == BUFFERING_HEADER and value.strip().lower() == BUFFERING_OFF:
+        return False
+    return lowered.startswith(EDGE_CONTROL_PREFIX)
 
 
 def _connection_listed(value: str | None) -> set[str]:

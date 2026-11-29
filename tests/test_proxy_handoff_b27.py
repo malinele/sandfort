@@ -5,13 +5,16 @@ import base64
 import hashlib
 import re
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
 import pytest
 from tests.test_proxy import (
     COOKIE_NAME,
+    DOMAIN,
     PORT,
+    SETTINGS,
     AsgiWebSocket,
     EchoApp,
     World,
@@ -28,11 +31,13 @@ PINNED_POLICY = (
     "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 FORM = "application/x-www-form-urlencoded"
+# The handoff link is minted only for an https preview origin, so these tests serve one.
+HTTPS_SETTINGS = replace(SETTINGS, public_preview_url=f"https://{DOMAIN}")
 
 
 @pytest.fixture
 def world() -> World:
-    return World()
+    return World(settings=HTTPS_SETTINGS)
 
 
 @pytest.fixture
@@ -250,16 +255,29 @@ async def test_a_percent_encoded_path_is_answered_by_the_proxy(
     assert echo.calls == 0
 
 
+@pytest.mark.parametrize("path", ["/__sandfortx/preview", "/x/__sandfort/preview"])
 async def test_a_neighbouring_path_still_reaches_the_app(
+    world: World, upstream: httpx.AsyncClient, echo: EchoApp, path: str
+) -> None:
+    sandbox = await world.add(public=True)
+
+    response = await call(world.proxy(upstream), "GET", host_for(sandbox.id), path)
+
+    assert response.status_code == 200
+    assert response.json()["path"] == path
+    assert echo.calls == 1
+
+
+async def test_a_path_under_the_reserved_prefix_never_reaches_the_app(
     world: World, upstream: httpx.AsyncClient, echo: EchoApp
 ) -> None:
+    """Round 106: the whole ``/__sandfort/`` prefix is the proxy's, not only the handoff."""
     sandbox = await world.add(public=True)
 
     response = await call(world.proxy(upstream), "GET", host_for(sandbox.id), PATH + "/x")
 
-    assert response.status_code == 200
-    assert response.json()["path"] == PATH + "/x"
-    assert echo.calls == 1
+    assert response.status_code == 400
+    assert echo.calls == 0
 
 
 async def test_a_websocket_on_the_path_is_refused_without_an_upstream(world: World) -> None:

@@ -114,6 +114,7 @@ class World:
     tokens: InMemoryPreviewTokenStore = field(default_factory=InMemoryPreviewTokenStore)
     sandboxes: dict[str, Sandbox] = field(default_factory=dict)
     org_id: str = field(default_factory=new_org_id)
+    settings: Settings = SETTINGS
 
     async def add(
         self,
@@ -154,7 +155,7 @@ class World:
 
     def proxy(self, http_client: httpx.AsyncClient | None = None) -> Any:
         return create_proxy_app(
-            SETTINGS,
+            self.settings,
             tokens=self.tokens,
             lookup=self.lookup,
             driver=self.driver,
@@ -209,9 +210,7 @@ class AsgiWebSocket:
         await asyncio.wait_for(self.task, TIMEOUT_S)
 
 
-async def call(
-    app: Any, method: str, host: str, path: str = "/", **kwargs: Any
-) -> httpx.Response:
+async def call(app: Any, method: str, host: str, path: str = "/", **kwargs: Any) -> httpx.Response:
     headers = {"host": host, **kwargs.pop("headers", {})}
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://proxy.test") as client:
@@ -244,9 +243,7 @@ async def upstream(echo: EchoApp) -> AsyncIterator[httpx.AsyncClient]:
 # -- HTTP streaming ------------------------------------------------------------------------
 
 
-async def test_get_round_trips_through_the_proxy(
-    world: World, upstream: httpx.AsyncClient
-) -> None:
+async def test_get_round_trips_through_the_proxy(world: World, upstream: httpx.AsyncClient) -> None:
     sandbox = await world.add(public=True)
 
     response = await call(world.proxy(upstream), "GET", host_for(sandbox.id), "/a/b?x=1&y=two")

@@ -338,17 +338,38 @@ clickjacking is the app&#x27;s job: set <code>frame-ancestors</code> or <code>X-
 org, sandbox and port. The proxy reads it from the <code>Sandfort-Preview-Token</code> header, the
 <code>sandfort_preview_token</code> query parameter or the <code>__Host-</code> cookie, in that order, checks only
 the first one present and forwards none of them to the app. A request that only the cookie
-authorizes is refused when its <code>Origin</code> names another host or its <code>Sec-Fetch-Site</code> is neither
-<code>same-origin</code> nor <code>none</code> (<code>fetch_metadata_consistent</code> in <code>src/sandfort/proxy/tokens.py</code>).
+authorizes is refused when its <code>Sec-Fetch-Site</code> is neither <code>same-origin</code> nor <code>none</code>, or when
+its <code>Origin</code> is not exactly one serialized origin whose scheme, host and port equal the served
+preview origin (<code>fetch_metadata_consistent</code> in <code>src/sandfort/proxy/tokens.py</code>,
+<code>src/sandfort/proxy/origins.py</code>). The proxy also strips look-alikes of the token that never
+authenticate (another case, a <code>;</code> separator, a header named <code>Sandfort_Preview_Token</code>, the
+parameter inside a forwarded header) before forwarding. A forwarded header that holds
+Go-escaped JSON or a doubly encoded URL keeps such a look-alike.
 <code>browser_url</code> keeps the token in the URL fragment of <code>/__sandfort/preview</code>, so it is in no
 request line, but the link as shared and the browser history can still hold it. Every
 proxied answer of a private sandbox carries a <code>Cache-Control</code> that starts with <code>private</code> and
 keeps the app&#x27;s other directives minus <code>public</code>, <code>s-maxage</code> and <code>proxy-revalidate</code>, a <code>Vary</code>
-that names <code>Cookie</code> and <code>Sandfort-Preview-Token</code>, and no <code>CDN-Cache-Control</code> or
-<code>Surrogate-Control</code>, so a shared cache that follows these headers does not hand it to a
-request without the token (<code>src/sandfort/proxy/caching.py</code>). The viewer&#x27;s browser may still
-cache it. An answer to a URL that names the token parameter gets <code>Cache-Control: no-store</code>
-instead.</li>
+that names <code>Cookie</code> and <code>Sandfort-Preview-Token</code>, and no header a CDN reads instead of
+<code>Cache-Control</code> (<code>CDN-Cache-Control</code> and any other name ending in <code>-cache-control</code>,
+<code>Surrogate-Control</code>, <code>Edge-Control</code>), so
+a shared cache that follows these headers does not hand it to a request without the token
+(<code>src/sandfort/proxy/caching.py</code>). The viewer&#x27;s browser may still cache it. An answer to a URL
+that names the token parameter, or a look-alike of it, gets <code>Cache-Control: no-store</code> and
+loses the same CDN headers.</li>
+<li><strong>Sandbox apps do not steer the edge or the upstream connection.</strong> Every <code>X-Accel-*</code> header
+from the app is dropped on every preview answer, so sandbox code cannot ask an nginx edge for
+an internal redirect or a cache lifetime. Only <code>X-Accel-Buffering: no</code> is relayed, for
+server-sent events. A request target that is not a path starting with <code>/</code> answers 400 before
+any connection, and the upstream URL is built from its parts and checked to name the sandbox
+endpoint, so a target such as <code>@evil.example/x</code> cannot pick another host. Paths with <code>.</code> or
+<code>..</code> segments and paths under <code>/__sandfort/</code> other than the handoff path answer 400, so the
+handoff POST body never reaches the app (<code>src/sandfort/proxy/paths.py</code>).</li>
+<li><strong>Accepted limits of the preview handoff.</strong> A service worker that the app registers on its
+preview host can read the handoff&#x27;s fragment token and POST body, because the proxy forwards
+service worker scripts. The token only opens that same sandbox and port, which the app&#x27;s code
+already runs in, so the proxy does not block service workers, which dev servers use. A sandbox
+app can also overwrite or clear the viewer&#x27;s <code>__Host-</code> preview cookie on its own host, which
+only logs the viewer out of that preview.</li>
 </ul>
 <h2 id="4-control-plane">4. Control plane<a class="anchor" href="#4-control-plane" aria-label="Link to section: 4. Control plane">#</a></h2>
 <p><strong>API keys.</strong> A key has the form <code>sf_&lt;env&gt;_&lt;prefix8&gt;_&lt;secret43&gt;</code>, with the secret drawn from

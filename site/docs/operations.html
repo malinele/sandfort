@@ -1543,7 +1543,14 @@ to the proxy&#x27;s address (comma-separated addresses, or <code>*</code>). uvic
 (terminals, PTY) come out with the plain <code>ws</code> scheme instead of <code>wss</code>. Use <code>*</code> only when the api
 is reachable solely through the proxy. The Python SDK also upgrades a plain ws URL to wss when
 the client&#x27;s base URL is https on the same host. Preview URLs have their own setting,
-<code>SANDFORT_PUBLIC_PREVIEW_URL</code>.</p>
+<code>SANDFORT_PUBLIC_PREVIEW_URL</code>. Set it to the https preview origin whenever TLS ends at an edge in
+front of the preview proxy. The proxy compares the scheme of a browser&#x27;s <code>Origin</code> with the
+scheme the preview is served on, which is that setting&#x27;s scheme, else the request&#x27;s own. Without
+it, and without a trusted <code>X-Forwarded-Proto</code>, the request looks like plain http, so every
+cookie-authenticated request that carries <code>Origin: https://...</code> is refused with 401 &quot;cross-site
+preview request refused&quot;: the handoff POST, websockets (dev server HMR) and form or fetch
+writes. The proxy logs one warning per process on <code>sandfort.proxy.origins</code> that names the
+setting.</p>
 <p><code>SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE</code> (off by default) counts failed authentications per
 client address, and the client address is the one uvicorn reports after this setting. Behind a
 proxy that <code>SANDFORT_FORWARDED_ALLOW_IPS</code> does not name, every client has the proxy&#x27;s address,
@@ -1568,15 +1575,30 @@ request with the client address.</p>
 <p>The preview proxy takes the token from three places and checks only the first one present: the
 <code>Sandfort-Preview-Token</code> request header, then the <code>sandfort_preview_token</code> query parameter, then
 the <code>__Host-sandfort_preview_token</code> cookie. It forwards none of them to the app, and it sets the
-cookie only from a query token. On an https preview origin (<code>SANDFORT_PUBLIC_PREVIEW_URL</code>) the
+cookie only from a query token. It also strips look-alikes that never authenticate before
+forwarding: the query parameter under another ASCII case or after a <code>;</code>, the cookie name with
+other case or spaces, a request header named like <code>Sandfort_Preview_Token</code> or
+<code>X-Sandfort-Preview-Token</code>, and the parameter inside a forwarded header such as an edge&#x27;s copy
+of <code>$args</code>, percent-encoded separators included. A header that holds Go-escaped JSON or a
+doubly encoded URL keeps it, so do not have the edge copy such values into request headers. On
+an https preview origin (<code>SANDFORT_PUBLIC_PREVIEW_URL</code>) the
 mint also returns <code>browser_url</code>, a link to <code>/__sandfort/preview</code> on the preview host with the
 token in the URL fragment. A browser never sends the fragment, so no request line or access log
 holds that token. The proxy answers that path itself, a page and then a POST that sets the
 cookie, and nothing on it reaches the app. For a private sandbox the proxy rewrites the cache
 headers of every answer: <code>Cache-Control</code> starts with <code>private</code> and loses <code>public</code>, <code>s-maxage</code>
-and <code>proxy-revalidate</code>, <code>Vary</code> names <code>Cookie</code> and <code>Sandfort-Preview-Token</code>, and
-<code>CDN-Cache-Control</code> (also with a vendor prefix) and <code>Surrogate-Control</code> are dropped. An answer to
-a URL that carries the token gets <code>Cache-Control: no-store</code> instead. A cache in front of the
+and <code>proxy-revalidate</code>, <code>Vary</code> names <code>Cookie</code> and <code>Sandfort-Preview-Token</code>, and every header
+that a CDN reads instead of <code>Cache-Control</code> is dropped: any name that ends in <code>-cache-control</code>
+(<code>CDN-Cache-Control</code>, <code>Akamai-Cache-Control</code>, vendor prefixes), <code>Surrogate-Control</code> and
+<code>Edge-Control</code>. An answer to a URL that carries the token, or a look-alike of it, gets
+<code>Cache-Control: no-store</code> and <code>Referrer-Policy: strict-origin</code> instead, and loses the same
+CDN-read headers. On every answer, public sandboxes included, the proxy drops the app&#x27;s
+<code>X-Accel-*</code> headers, so sandbox code cannot drive an nginx edge (<code>X-Accel-Redirect</code>,
+<code>X-Accel-Expires</code> and the rest). Only <code>X-Accel-Buffering: no</code> is relayed, so server-sent events
+still stream through nginx. Before any upstream connection the proxy answers 400
+<code>VALIDATION_ERROR</code> to a request target that is not a path starting with <code>/</code>, to a path with a
+<code>.</code> or <code>..</code> segment (percent-decoded, <code>;params</code> dropped, including a segment such as
+<code>..%2Fconfig</code>), and to a path under <code>/__sandfort/</code> other than the handoff path. A cache in front of the
 preview host must follow these headers, so do not set it to override the origin&#x27;s
 <code>Cache-Control</code>.</p>
 <h3 id="edge-transport-policy">Edge transport policy<a class="anchor" href="#edge-transport-policy" aria-label="Link to section: Edge transport policy">#</a></h3>

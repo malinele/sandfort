@@ -320,17 +320,38 @@ untrusted.
   org, sandbox and port. The proxy reads it from the `Sandfort-Preview-Token` header, the
   `sandfort_preview_token` query parameter or the `__Host-` cookie, in that order, checks only
   the first one present and forwards none of them to the app. A request that only the cookie
-  authorizes is refused when its `Origin` names another host or its `Sec-Fetch-Site` is neither
-  `same-origin` nor `none` (`fetch_metadata_consistent` in `src/sandfort/proxy/tokens.py`).
+  authorizes is refused when its `Sec-Fetch-Site` is neither `same-origin` nor `none`, or when
+  its `Origin` is not exactly one serialized origin whose scheme, host and port equal the served
+  preview origin (`fetch_metadata_consistent` in `src/sandfort/proxy/tokens.py`,
+  `src/sandfort/proxy/origins.py`). The proxy also strips look-alikes of the token that never
+  authenticate (another case, a `;` separator, a header named `Sandfort_Preview_Token`, the
+  parameter inside a forwarded header) before forwarding. A forwarded header that holds
+  Go-escaped JSON or a doubly encoded URL keeps such a look-alike.
   `browser_url` keeps the token in the URL fragment of `/__sandfort/preview`, so it is in no
   request line, but the link as shared and the browser history can still hold it. Every
   proxied answer of a private sandbox carries a `Cache-Control` that starts with `private` and
   keeps the app's other directives minus `public`, `s-maxage` and `proxy-revalidate`, a `Vary`
-  that names `Cookie` and `Sandfort-Preview-Token`, and no `CDN-Cache-Control` or
-  `Surrogate-Control`, so a shared cache that follows these headers does not hand it to a
-  request without the token (`src/sandfort/proxy/caching.py`). The viewer's browser may still
-  cache it. An answer to a URL that names the token parameter gets `Cache-Control: no-store`
-  instead.
+  that names `Cookie` and `Sandfort-Preview-Token`, and no header a CDN reads instead of
+  `Cache-Control` (`CDN-Cache-Control` and any other name ending in `-cache-control`,
+  `Surrogate-Control`, `Edge-Control`), so
+  a shared cache that follows these headers does not hand it to a request without the token
+  (`src/sandfort/proxy/caching.py`). The viewer's browser may still cache it. An answer to a URL
+  that names the token parameter, or a look-alike of it, gets `Cache-Control: no-store` and
+  loses the same CDN headers.
+- **Sandbox apps do not steer the edge or the upstream connection.** Every `X-Accel-*` header
+  from the app is dropped on every preview answer, so sandbox code cannot ask an nginx edge for
+  an internal redirect or a cache lifetime. Only `X-Accel-Buffering: no` is relayed, for
+  server-sent events. A request target that is not a path starting with `/` answers 400 before
+  any connection, and the upstream URL is built from its parts and checked to name the sandbox
+  endpoint, so a target such as `@evil.example/x` cannot pick another host. Paths with `.` or
+  `..` segments and paths under `/__sandfort/` other than the handoff path answer 400, so the
+  handoff POST body never reaches the app (`src/sandfort/proxy/paths.py`).
+- **Accepted limits of the preview handoff.** A service worker that the app registers on its
+  preview host can read the handoff's fragment token and POST body, because the proxy forwards
+  service worker scripts. The token only opens that same sandbox and port, which the app's code
+  already runs in, so the proxy does not block service workers, which dev servers use. A sandbox
+  app can also overwrite or clear the viewer's `__Host-` preview cookie on its own host, which
+  only logs the viewer out of that preview.
 
 ## 4. Control plane
 

@@ -189,9 +189,14 @@ Round 103 built option (a) and the header of section 6, additively as in section
    cookie. Only a query token that earned the grant is.
 3. Path. The reserved path is `/__sandfort/preview` (`HANDOFF_PATH`), compared on the
    percent-decoded path and answered by the proxy (`src/sandfort/proxy/handoff.py`). `GET` gives
-   the page. `POST` with an `Origin` equal to `Host` exchanges the form token for the cookie.
-   Any other method answers 405, and a form body above 1024 bytes answers 413. Nothing on this
-   path reaches the app.
+   the page. `POST` with exactly one `Origin`, a serialized origin whose scheme, host and port
+   equal the served preview origin (round 106, `src/sandfort/proxy/origins.py`), exchanges the
+   form token for the cookie. Any other method answers 405, and a form body above 1024 bytes
+   answers 413. Nothing on this path reaches the app. Since round 106 every other path under
+   `/__sandfort/` (any case, empty segments collapsed, `;params` dropped) and every path with a
+   `.` or `..` segment answers 400 before any upstream connection
+   (`src/sandfort/proxy/paths.py`), so a raw client cannot send a spelling such as
+   `/__sandfort/./preview` that the upstream client would turn back into this path.
 4. Mint response. `browser_url` is a new field next to an unchanged `url`, present only when
    `SANDFORT_PUBLIC_PREVIEW_URL` is an https origin and left out of the JSON otherwise
    (`browser_url` in `src/sandfort/api/routes/sandbox_preview.py`). A plain-HTTP server keeps the
@@ -207,9 +212,12 @@ Round 103 built option (a) and the header of section 6, additively as in section
 8. Shared caches. Every proxied answer of a private sandbox, whatever carried the token, gets a
    `Cache-Control` that starts with `private` and keeps the app's other directives except
    `public`, `s-maxage` and `proxy-revalidate`, a `Vary` that names `Cookie` and
-   `Sandfort-Preview-Token` (a `Vary: *` stays as sent), and no `CDN-Cache-Control` or
-   `Surrogate-Control` (`src/sandfort/proxy/caching.py`). The viewer's browser may still cache
-   it. An answer to a URL that names the token parameter keeps `Cache-Control: no-store`, the
+   `Sandfort-Preview-Token` (a `Vary: *` stays as sent), and no header a CDN reads instead of
+   `Cache-Control`: `CDN-Cache-Control` and any other name ending in `-cache-control`,
+   `Surrogate-Control` and `Edge-Control`
+   (`src/sandfort/proxy/caching.py`, widened in round 106). The viewer's browser may still cache
+   it. An answer to a URL that names the token parameter, or since round 106 a look-alike of it,
+   keeps `Cache-Control: no-store` and loses the same CDN headers, the
    handoff page and its exchange answer with `no-store`, and the answers of a public sandbox pass
    as the app sent them.
 

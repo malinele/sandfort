@@ -4,10 +4,13 @@ The mint response's ``browser_url`` is ``https://<preview host>/__sandfort/previ
 ``sandfort_preview_token=<token>``. A browser never sends a fragment, so no request line, header
 or redirect ``Location`` carries the token. ``GET`` answers a fixed page whose one script reads
 the fragment, drops it with ``history.replaceState``, posts the token as a form body and then
-opens ``/``. ``POST`` needs an ``Origin`` equal to ``Host`` and consistent fetch metadata,
-checks the token as any preview request does and answers 204 with the token cookie (none for
-a public sandbox). The proxy answers both itself, after host routing and the sandbox state
-check, so nothing on this path, its body included, ever reaches the sandbox app.
+opens ``/``. ``POST`` needs exactly one ``Origin``, the serialized preview origin with the
+served scheme and the ``Host`` (``origins``), and consistent fetch metadata. It checks the
+token as any preview request does and answers 204 with the token cookie (none for a public
+sandbox). The proxy answers both itself, after host routing and the sandbox state
+check, so nothing on this path, its body included, ever reaches the sandbox app. Any other
+spelling that could resolve to it (a dot segment, ``//__sandfort/preview``, another case) is
+refused by ``paths.refuse_unsafe_path`` before it is forwarded.
 """
 
 import base64
@@ -17,13 +20,12 @@ from typing import Final
 
 from starlette.types import Receive, Scope, Send
 
-from sandfort.proxy.answers import _header, _headers, _Rejected
+from sandfort.proxy.answers import _Rejected, refuse_cross_site
 from sandfort.proxy.hygiene import PROXY_RESPONSE_HEADERS
+from sandfort.proxy.paths import decoded_paths
 from sandfort.proxy.tokens import (
     HANDOFF_PATH,
     PreviewGrant,
-    PreviewTokenInvalid,
-    fetch_metadata_consistent,
     split_query_token,
     token_cookie,
 )
@@ -33,7 +35,6 @@ type Headers = Sequence[tuple[bytes, bytes]]
 
 MAX_FORM_BYTES: Final = 1024  # the one form field is under 200 bytes
 ALLOW: Final = (b"allow", b"GET, POST")
-CROSS_SITE_MESSAGE: Final = "cross-site preview request refused"
 METHOD_MESSAGE: Final = "the preview handoff answers GET and POST only"
 TOO_LARGE_MESSAGE: Final = "the preview handoff form is too large"
 # The page's one script. Its exact text is hashed into the policy, so any edit changes the hash.
@@ -89,15 +90,18 @@ PAGE_HEADERS: Final = (
 
 
 def is_handoff(scope: Scope) -> bool:
-    """Whether the request names ``HANDOFF_PATH``, compared on the percent-decoded path."""
-    return scope.get("path") == HANDOFF_PATH
+    """Whether the server's decoded path or the decoded raw path is ``HANDOFF_PATH``."""
+    return HANDOFF_PATH in decoded_paths(scope)
 
 
-async def serve(scope: Scope, receive: Receive, send: Send, authorize: Authorize) -> None:
+async def serve(
+    scope: Scope, receive: Receive, send: Send, authorize: Authorize, public_preview_url: str
+) -> None:
     """Answer the handoff path. A refusal is raised as ``_Rejected`` before anything is sent.
 
     ``authorize`` is the proxy's token check for the routed sandbox and port: it raises the 401
-    ``_Rejected`` for a bad token and returns ``None`` for a public sandbox.
+    ``_Rejected`` for a bad token and returns ``None`` for a public sandbox. The POST's one
+    ``Origin`` must name the scheme of ``public_preview_url`` (else the request's) and ``Host``.
     """
     method = scope.get("method") if scope["type"] == "http" else None
     if method == "GET":
@@ -105,8 +109,7 @@ async def serve(scope: Scope, receive: Receive, send: Send, authorize: Authorize
         return
     if method != "POST":
         raise _Rejected(405, "METHOD_NOT_ALLOWED", METHOD_MESSAGE, (ALLOW,))
-    if _header(scope, b"origin") is None or not fetch_metadata_consistent(_headers(scope)):
-        raise _Rejected(401, PreviewTokenInvalid.code, CROSS_SITE_MESSAGE)
+    refuse_cross_site(scope, public_preview_url, need_origin=True)
     token, _ = split_query_token(await _form_body(receive))
     grant = await authorize(token)
     cookie = None if grant is None or token is None else token_cookie(token)

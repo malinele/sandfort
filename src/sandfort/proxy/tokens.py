@@ -15,10 +15,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
-from urllib.parse import unquote_plus, urlsplit
+from urllib.parse import unquote_plus
 
 from sandfort.clock import Clock, SystemClock
 from sandfort.errors import Unauthorized
+from sandfort.proxy.origins import same_origin
 from sandfort.proxy.routing import MAX_PORT, MIN_PORT
 
 DEFAULT_TTL = timedelta(hours=1)
@@ -29,6 +30,10 @@ HANDOFF_PATH = "/__sandfort/preview"  # reserved on preview hosts, answered by t
 # __Host- makes browsers accept the cookie only with Secure, Path=/ and no Domain, so a sibling
 # host on the parent domain cannot overwrite it; an unprefixed cookie of that name is ignored.
 COOKIE_NAME = f"__Host-{TOKEN_PARAM}"
+# Cookie names (trimmed, ASCII lower case) that are dropped before forwarding. Only COOKIE_NAME,
+# named exactly, authenticates.
+_COOKIE_LOOK_ALIKES = frozenset({COOKIE_NAME.lower(), TOKEN_PARAM})
+_QUERY_PIECE_SEPARATOR = re.compile(rb"[&;]")  # for stripping only, auth splits on & alone
 MAX_TOKEN_LENGTH = 128
 _TOKEN_SHAPE = re.compile(rf"[A-Za-z0-9_-]{{1,{MAX_TOKEN_LENGTH}}}")
 _SAME_SITE_VALUES = frozenset({"same-origin", "none"})
@@ -91,25 +96,71 @@ class InMemoryPreviewTokenStore:
         return grant
 
 
+def ascii_lower(name: str) -> str:
+    """``name`` with only its ASCII letters lower cased.
+
+    ``str.lower`` folds some non-ASCII letters to ASCII ones (the Kelvin sign to ``k``), which
+    the header side, an edge or an app would not do. This fold never makes a non-ASCII name
+    equal an ASCII one.
+    """
+    return name.lower() if name.isascii() else name
+
+
+def is_token_look_alike(name: str) -> bool:
+    """Whether the decoded parameter ``name`` is ``TOKEN_PARAM`` in some ASCII letter case."""
+    return ascii_lower(name) == TOKEN_PARAM
+
+
+def _query_name(part: bytes) -> str:
+    return unquote_plus(part.partition(b"=")[0].decode("latin-1"))
+
+
+def has_query_token(query: bytes) -> bool:
+    """Whether ``split_query_token`` would strip anything: the token or a look-alike of it."""
+    pieces = _QUERY_PIECE_SEPARATOR.split(query)
+    return any(is_token_look_alike(_query_name(piece)) for piece in pieces)
+
+
+def _strip_query_part(part: bytes) -> bytes:
+    """One ``&`` part without its look-alike token pieces, byte exact when it has none.
+
+    A ``;`` separates pieces here, for stripping only. Pieces left empty go with the token.
+    """
+    pieces = part.split(b";")
+    kept = [piece for piece in pieces if not is_token_look_alike(_query_name(piece))]
+    if len(kept) == len(pieces):
+        return part
+    return b";".join(piece for piece in kept if piece)
+
+
 def split_query_token(query: bytes) -> tuple[str | None, bytes]:
-    """``(preview token, raw query string without it)``; other parameters stay byte-exact."""
+    """``(preview token, raw query string without it)``. Other parameters stay byte-exact.
+
+    Only an ``&`` separated parameter whose decoded name is exactly ``TOKEN_PARAM`` gives the
+    token. The forwarded query loses more: every parameter whose decoded name matches it in any
+    ASCII letter case, after an ``&`` or a ``;``. None of those look-alikes authenticates.
+    """
     token: str | None = None
     kept: list[bytes] = []
     for part in query.split(b"&"):
-        name, _, value = part.partition(b"=")
-        if unquote_plus(name.decode("latin-1")) == TOKEN_PARAM:
-            token = unquote_plus(value.decode("latin-1"))
-        elif part:
-            kept.append(part)
+        if _query_name(part) == TOKEN_PARAM:
+            token = unquote_plus(part.partition(b"=")[2].decode("latin-1"))
+        if stripped := _strip_query_part(part):
+            kept.append(stripped)
     return token, b"&".join(kept)
+
+
+def _look_alike_cookie(name: str) -> bool:
+    return ascii_lower(name.strip()) in _COOKIE_LOOK_ALIKES
 
 
 def split_cookie_token(cookie_headers: Iterable[str]) -> tuple[str | None, str | None]:
     """``(preview token cookie, the other cookies as one Cookie header or None)``.
 
-    Only the ``__Host-`` prefixed cookie counts as a token. An unprefixed cookie with the
-    plain ``TOKEN_PARAM`` name could have been set by a sibling host: it is ignored and, like
-    the real one, never forwarded to the sandbox.
+    Only the ``__Host-`` prefixed cookie, named exactly, counts as a token. A cookie whose
+    trimmed name matches it or the plain ``TOKEN_PARAM`` in any ASCII letter case could have
+    been set by a sibling host or a crafted request: it is ignored and, like the real one,
+    never forwarded to the sandbox.
     """
     token: str | None = None
     kept: list[str] = []
@@ -118,9 +169,7 @@ def split_cookie_token(cookie_headers: Iterable[str]) -> tuple[str | None, str |
             name, _, value = item.partition("=")
             if name == COOKIE_NAME:
                 token = value
-            elif name == TOKEN_PARAM:
-                continue
-            elif item:
+            elif item and not _look_alike_cookie(name):
                 kept.append(item)
     return token, "; ".join(kept) or None
 
@@ -151,20 +200,25 @@ def _attribute_name(part: bytes) -> bytes:
     return part.partition(b"=")[0].strip().lower()
 
 
-def fetch_metadata_consistent(headers: Iterable[tuple[bytes, bytes]]) -> bool:
+def fetch_metadata_consistent(headers: Iterable[tuple[bytes, bytes]], *, scheme: str) -> bool:
     """Whether ``Origin`` and ``Sec-Fetch-Site`` fit a same-origin or direct request.
 
-    ``Origin``, when present, must name exactly the request ``Host``; ``Sec-Fetch-Site``, when
-    present, must be ``same-origin`` or ``none``. A request with neither header passes.
+    Every ``Sec-Fetch-Site`` value must be ``same-origin`` or ``none``. ``Origin`` may be absent,
+    or else sent exactly once as the serialized origin ``scheme://<Host>`` (``origins``), where
+    ``scheme`` is the one the preview is served on and ``Host`` is the first one, as routed.
+    A request with neither header passes.
     """
-    seen = {key.lower(): value.decode("latin-1").strip() for key, value in headers}
-    origin, site = seen.get(b"origin"), seen.get(b"sec-fetch-site")
-    if site is not None and site.lower() not in _SAME_SITE_VALUES:
+    values: dict[bytes, list[str]] = {}
+    for key, value in headers:
+        values.setdefault(key.lower(), []).append(value.decode("latin-1").strip())
+    sites = values.get(b"sec-fetch-site", [])
+    if any(site.lower() not in _SAME_SITE_VALUES for site in sites):
         return False
-    if origin is None:
+    origins = values.get(b"origin", [])
+    if not origins:
         return True
-    host = seen.get(b"host", "").lower()
-    return bool(host) and urlsplit(origin).netloc.lower() == host
+    host = values.get(b"host", [""])[0]
+    return len(origins) == 1 and same_origin(origins[0], host, scheme)
 
 
 async def authorize_preview(

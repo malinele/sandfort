@@ -7,12 +7,20 @@ the viewer's own browser may still cache it. :func:`private_cache_headers` makes
 ``Cache-Control`` start with a bare ``private`` and drops the directives that only address
 shared caches (``public``, ``s-maxage``, ``proxy-revalidate``, and a ``private`` that names
 fields, which lets a shared cache keep the rest). Every other directive stays as the sandbox
-sent it. ``Vary`` gains each of ``VARY_ON`` it lacks, and a ``Vary: *`` stays as sent. The CDN
-targeted headers (``CDN-Cache-Control``, ``<vendor>-CDN-Cache-Control``, ``Surrogate-Control``)
-are dropped, since a CDN that reads them ignores ``Cache-Control``.
-:func:`answer_cache_headers` picks the rule for one answer: ``no-store`` for a request URL that
-named the token parameter (``with_token_response_headers``), else the private rule for a
-private sandbox, else the headers of a public sandbox as its app sent them.
+sent it. ``Vary`` gains each of ``VARY_ON`` it lacks, and a ``Vary: *`` stays as sent. The
+cache targeted headers are dropped, since a CDN that reads one ignores ``Cache-Control``: every
+name that ends in ``-cache-control`` other than ``Cache-Control`` itself (``CDN-Cache-Control``
+of RFC 9213, ``<vendor>-CDN-Cache-Control``, ``Akamai-Cache-Control`` and the like), plus
+``Surrogate-Control`` and ``Edge-Control``. The app's ``X-Accel-*`` headers never get here:
+the proxy drops them from every answer (``streaming.edge_control``), all but
+``X-Accel-Buffering: no``, which sets no caching.
+:func:`answer_cache_headers` picks the rule for one answer: for a request URL that named the
+token parameter it drops the same cache targeted headers and sets ``no-store`` and
+``strict-origin`` (``with_token_response_headers``), else the private rule for a private
+sandbox, else the headers of a public sandbox as its app sent them. The token URL answer keeps
+``Vary`` as sent. A cache that follows ``no-store`` stores nothing for ``Vary`` to key. Adding
+``VARY_ON`` would help only a cache that both ignores ``no-store`` and drops the query from its
+key, and only when that request also carried the cookie, so the proxy leaves ``Vary`` alone.
 """
 
 import re
@@ -25,8 +33,8 @@ VARY: Final = b"vary"
 PRIVATE: Final = "private"
 _SHARED_ONLY: Final = frozenset({"public", "s-maxage", "proxy-revalidate", PRIVATE})
 VARY_ON: Final = ("Cookie", "Sandfort-Preview-Token")  # the token's carriers besides the URL
-_CDN_TARGETED: Final = b"cdn-cache-control"  # RFC 9213, also with a vendor prefix
-_SURROGATE: Final = b"surrogate-control"
+_TARGETED_SUFFIX: Final = b"-cache-control"  # RFC 9213 CDN-Cache-Control and vendor forms
+_TARGETED_NAMES: Final = frozenset({b"surrogate-control", b"edge-control"})
 # One element of a comma separated list: a quoted string stays whole, commas inside included.
 _ELEMENT: Final = re.compile(r'(?:[^,"]|"(?:[^"\\]|\\.)*"?)+')
 
@@ -42,9 +50,10 @@ def _directive(element: str) -> str:
     return element.partition("=")[0].strip().lower()
 
 
-def _cdn_targeted(name: bytes) -> bool:
-    lowered = name.lower()
-    return lowered.endswith(_CDN_TARGETED) or lowered == _SURROGATE
+def _cache_targeted(name: bytes) -> bool:
+    """Whether ``name`` sets caching for a CDN, which then ignores ``Cache-Control``."""
+    lowered = name.lower()  # the suffix's leading hyphen keeps Cache-Control itself out
+    return lowered.endswith(_TARGETED_SUFFIX) or lowered in _TARGETED_NAMES
 
 
 def private_cache_headers(headers: Headers) -> Headers:
@@ -67,7 +76,7 @@ def private_cache_headers(headers: Headers) -> Headers:
     others = [
         (key, value)
         for key, value in headers
-        if key.lower() not in replaced and not _cdn_targeted(key)
+        if key.lower() not in replaced and not _cache_targeted(key)
     ]
     return [*others, *rebuilt]
 
@@ -75,5 +84,6 @@ def private_cache_headers(headers: Headers) -> Headers:
 def answer_cache_headers(headers: Headers, *, private: bool, token_url: bool) -> Headers:
     """The cache headers of one proxied HTTP answer (see the module docstring)."""
     if token_url:
-        return with_token_response_headers(headers)
+        untargeted = [(key, value) for key, value in headers if not _cache_targeted(key)]
+        return with_token_response_headers(untargeted)
     return private_cache_headers(headers) if private else headers

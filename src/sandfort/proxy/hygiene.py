@@ -2,11 +2,13 @@
 
 The proxy strips the token from the forwarded query, but the first request still carries it in
 its URL. ``TokenRedactingFilter`` rewrites uvicorn's access and websocket log lines so the value
-reads ``REDACTED``. ``strip_referer_token`` cuts the parameter from a ``Referer`` and
-``strip_header_token`` does the same for any header value, wherever the parameter sits in it.
-The proxy runs it on every forwarded request header, so an edge's ``X-Url`` or ``X-Pathname``
-cannot carry the token to the app. ``CREDENTIAL_HEADERS`` (the ``TOKEN_HEADER`` a script
-sends) are read by the proxy and never forwarded at all. ``PROXY_RESPONSE_HEADERS`` go on
+reads ``REDACTED``. ``strip_referer_token`` cuts the parameter from one URL, such as a
+``Referer``, and ``strip_header_token`` does the same for any header value, wherever the
+parameter sits in it. The proxy runs only the latter, on every forwarded request header
+(a ``Referer`` included), so an edge's ``X-Url``, ``X-Pathname`` or a header holding a bare
+query string (nginx ``$args``) cannot carry the token to the app. ``CREDENTIAL_HEADERS`` (the
+``TOKEN_HEADER`` a script sends) are read by the proxy and never forwarded at all, and neither
+is a look-alike name (``is_credential_header``). ``PROXY_RESPONSE_HEADERS`` go on
 every response the proxy builds itself, and
 ``with_token_response_headers`` puts ``TOKEN_RESPONSE_HEADERS`` on the response to a
 token-bearing URL. That one says ``strict-origin``, not ``no-referrer``: under ``no-referrer``
@@ -18,10 +20,17 @@ import re
 from typing import Final
 from urllib.parse import unquote_plus
 
-from sandfort.proxy.tokens import TOKEN_HEADER, TOKEN_PARAM, split_query_token
+from sandfort.proxy.tokens import (
+    TOKEN_HEADER,
+    TOKEN_PARAM,
+    ascii_lower,
+    has_query_token,
+    split_query_token,
+)
 
 REDACTED: Final = "REDACTED"
 CREDENTIAL_HEADERS: Final = frozenset({TOKEN_HEADER})  # lower case request header names
+_CREDENTIAL_SUFFIX: Final = ("-" + TOKEN_HEADER).encode()  # X-Sandfort-Preview-Token and kin
 # uvicorn logs HTTP requests on uvicorn.access and websocket handshakes on uvicorn.error.
 REDACTED_LOGGERS: Final = ("uvicorn.access", "uvicorn.error")
 # The single use pty connect token of GET /terminal and of the API's pty websocket
@@ -35,26 +44,59 @@ PROXY_RESPONSE_HEADERS: Final = (NO_REFERRER, NO_STORE)
 TOKEN_RESPONSE_HEADERS: Final = (STRICT_ORIGIN, NO_STORE)
 _REPLACED_ON_TOKEN: Final = frozenset({NO_REFERRER[0], NO_STORE[0]})
 _QUERY: Final = re.compile(r"\?([^\s\"]*)")
-# The auth path accepts the name literally or percent escaped (either hex case), so each
-# character of TOKEN_PARAM matches both forms. IGNORECASE also removes an uppercase name,
-# which strips more than auth accepts and is safe. The value stops at & # whitespace , " and '.
-_HEADER_TOKEN_NAME: Final = "".join(
-    "(?:" + re.escape(char) + "|%" + f"{ord(char):02x}" + ")" for char in TOKEN_PARAM
-)
+_LOG_PIECE: Final = re.compile(r"([&;])")  # a capturing split keeps each separator
+
+
+def _char_forms(char: str) -> str:
+    """``char`` literally or as the percent escape of its lower or upper case letter."""
+    escapes = sorted({f"%{ord(form):02x}" for form in (char, char.upper())})
+    return "(?:" + "|".join([re.escape(char), *escapes]) + ")"
+
+
+# Like split_query_token, a header strips every name that decodes to TOKEN_PARAM in any ASCII
+# letter case (IGNORECASE also covers either hex case). That strips more than auth accepts,
+# which is safe. ASCII keeps IGNORECASE from folding a non-ASCII letter, such as the Kelvin
+# sign, to an ASCII one, which the query side does not do either. A parameter starts where no
+# name character (_NAME_CHAR) comes right before it, so at the start of the value and after
+# ? & ; , whitespace, a quote, a brace, a bracket, a parenthesis or |, and it starts after a
+# percent encoded ?, & or ; (%3F %26 %3B). The name is followed by = or %3D. Its value stops at
+# & ; # whitespace , " and ', and also at %26 and %3B when the parameter was reached through an
+# encoded separator, the way a percent encoded URL separates its parameters.
+_NAME_CHAR: Final = r"A-Za-z0-9_.~%-"
+_HEADER_TOKEN_NAME: Final = "".join(_char_forms(char) for char in TOKEN_PARAM)
+_VALUE_CHAR: Final = r"[^&;#\s,\"']"
 _HEADER_TOKEN: Final[re.Pattern[str]] = re.compile(
-    r"(?P<sep>[?&])" + _HEADER_TOKEN_NAME + r"=[^&#\s,\"']*", re.IGNORECASE
+    rf"(?:(?P<enc>%3f|%26|%3b)|(?P<sep>[?&;,\s]?)(?<![{_NAME_CHAR}]))"
+    + _HEADER_TOKEN_NAME
+    + rf"(?:=|%3d)(?(enc)(?:(?!%26|%3b){_VALUE_CHAR})*|{_VALUE_CHAR}*)",
+    re.IGNORECASE | re.ASCII,
 )
+_ENCODED_EQUALS: Final = "%3d"
+# A separator that keeps its place when the parameter after it goes: the start of the value
+# (or any other place with no separator, such as after a quote) and a literal or encoded ``?``.
+# The joiner that followed the parameter goes instead: a literal ``&`` or ``;``, or an encoded
+# one, which only a parameter reached through an encoded separator leaves in front.
+_QUERY_STARTS: Final = frozenset({"", "?", "%3f"})
+_JOINER: Final = re.compile(r"[&;]|%26|%3b", re.IGNORECASE)
 
 type Headers = list[tuple[bytes, bytes]]
 
 
+def _redact_piece(piece: str) -> str:
+    name = piece.partition("=")[0]
+    secret = ascii_lower(unquote_plus(name)) in _SECRET_PARAMS
+    return f"{name}={REDACTED}" if secret else piece
+
+
 def redact_query_token(query: str) -> str:
-    """``query`` with each secret parameter's value replaced by ``REDACTED``, the rest as is."""
-    parts: list[str] = []
-    for part in query.split("&"):
-        name = part.partition("=")[0]
-        parts.append(f"{name}={REDACTED}" if unquote_plus(name) in _SECRET_PARAMS else part)
-    return "&".join(parts)
+    """``query`` with each secret parameter's value replaced by ``REDACTED``, the rest as is.
+
+    A secret parameter is one whose decoded name is in ``_SECRET_PARAMS`` in any ASCII letter
+    case, after an ``&`` or a ``;``. That covers every look-alike ``split_query_token`` strips,
+    so a log line never shows a look-alike's value. Separators and other pieces stay as they
+    are.
+    """
+    return "".join(_redact_piece(piece) for piece in _LOG_PIECE.split(query))
 
 
 def redact_path(value: str) -> str:
@@ -77,9 +119,10 @@ def strip_referer_token(referer: str) -> str:
     if not mark:
         return referer
     query, hash_mark, fragment = rest.partition("#")
-    token, kept = split_query_token(query.encode("latin-1"))
-    if token is None:
-        return referer  # no token: the value goes on byte exact
+    raw = query.encode("latin-1")
+    if not has_query_token(raw):
+        return referer  # no token and no look-alike: the value goes on byte exact
+    _, kept = split_query_token(raw)
     tail = "?" + kept.decode("latin-1") if kept else ""
     return f"{head}{tail}{hash_mark}{fragment}"
 
@@ -87,30 +130,52 @@ def strip_referer_token(referer: str) -> str:
 def _drop_one(value: str) -> str | None:
     """``value`` without its first token parameter, or ``None`` when it has none.
 
-    A ``?`` that would be left in front of another parameter stays, and one left with nothing
-    after it goes, so the URL stays well formed.
+    A query start (``_QUERY_STARTS``) that would be left in front of another parameter stays,
+    taking the place of the joiner after the parameter, and a ``?`` left with nothing after it
+    goes, so the URL stays well formed. Any other separator goes with the parameter.
     """
     found = _HEADER_TOKEN.search(value)
     if found is None:
         return None
     head, rest = value[: found.start()], value[found.end() :]
-    if found["sep"] == "?" and rest.startswith("&"):
-        return f"{head}?{rest[1:]}"
+    sep = found["enc"] or found["sep"]
+    joiner = _JOINER.match(rest)
+    if sep.lower() in _QUERY_STARTS and joiner is not None:
+        return head + sep + rest[joiner.end() :]
     return head + rest
 
 
 def strip_header_token(value: str) -> str:
     """The header value without any ``TOKEN_PARAM`` parameter, byte exact when it has none.
 
-    Removes every parameter named ``TOKEN_PARAM``, literal or percent encoded, after any ``?``
-    or ``&`` in the value, including one after a ``#``. Every pass shortens the value, so the
-    loop ends, and a header value is a few KiB at most.
+    Removes every parameter named ``TOKEN_PARAM`` in any ASCII letter case, literal or
+    percent encoded, with ``=`` or ``%3D`` after the name, wherever no name character comes
+    right before it (the start of the value, any ``?``, ``&``, ``;``, ``,``, whitespace, quote,
+    brace, bracket, parenthesis or ``|``, including after a ``#``), or after a percent encoded
+    ``?``, ``&`` or ``;``. So an edge's ``X-Url``, a bare ``$args`` copy, a percent encoded URL
+    or a JSON value loses every look-alike name the forwarded query loses, with its value up to
+    the first stop character (a token-shaped value has none). An encoded ``&`` or ``;`` stops
+    the value only of a parameter reached through an encoded separator. Elsewhere it is no
+    stop, so it can go too, which is safe. What is left can differ: only the matched separator,
+    name and value go here, while the query side also regroups ``;`` pieces and drops empty
+    ones. Every pass shortens the value, so the loop ends, and a header value is a few KiB at
+    most.
     """
-    if "=" not in value:
+    if "=" not in value and _ENCODED_EQUALS not in value.lower():
         return value
     while (stripped := _drop_one(value)) is not None:
         value = stripped
     return value
+
+
+def is_credential_header(name: bytes) -> bool:
+    """Whether a request header ``name`` carries the token or looks like it may, never forwarded.
+
+    That is ``TOKEN_HEADER`` itself, after ASCII lower casing and ``_`` read as ``-`` (servers
+    such as CGI turn one into the other), and any name that ends in ``-`` plus it.
+    """
+    folded = name.lower().replace(b"_", b"-")  # bytes.lower folds ASCII letters only
+    return folded.decode("latin-1") in CREDENTIAL_HEADERS or folded.endswith(_CREDENTIAL_SUFFIX)
 
 
 def with_token_response_headers(headers: Headers) -> Headers:

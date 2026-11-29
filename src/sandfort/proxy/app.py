@@ -8,12 +8,16 @@ header is never forwarded. ``HANDOFF_PATH`` on a preview host is answered by ``h
 itself and never reaches the sandbox. HTTP streams through httpx minus hop-by-hop headers,
 websockets are bridged with the ``websockets`` client, and upstream failures answer 502. A
 valid query token is stripped and set as a cookie (never forwarded). Cookie auth needs
-consistent Origin and Sec-Fetch-Site, and upstream cookies lose their Domain.
-``GET /terminal`` on a non-preview host serves the terminal.
-The token is also cut from every forwarded request header (a Referer, or an edge's X-Url) and
-from uvicorn's log lines (``hygiene``). Each request and websocket bridge holds a concurrency
-slot (``limits``): above the per-sandbox or the process cap the answer is 503 ``CAPACITY``.
-No shared cache may keep an HTTP answer of a private sandbox (``caching``).
+consistent Origin and Sec-Fetch-Site, and upstream cookies lose their Domain. ``GET /terminal``
+on a non-preview host serves the terminal. A target that is not a safe path (no leading ``/``,
+a dot segment, the reserved ``/__sandfort/`` prefix) answers 400 (``paths``), and the upstream
+URL is built from its parts so the path never moves the host. The token is also cut from every
+forwarded request header (a Referer, or an edge's X-Url) and from uvicorn's log lines
+(``hygiene``). Each request
+and websocket bridge holds a concurrency slot (``limits``): above the per-sandbox or the process
+cap the answer is 503 ``CAPACITY``. No shared cache may keep an HTTP answer of a private sandbox
+(``caching``). No answer, websocket ones too, relays an app's ``X-Accel-*`` header but
+``X-Accel-Buffering: no`` (``streaming``).
 The upstream request carries the headers the client sent plus the three ``X-Forwarded-*`` ones
 the proxy sets, nothing httpx adds on its own (default headers, cookie jar).
 """
@@ -35,10 +39,15 @@ from sandfort.config import Settings
 from sandfort.domain.sandbox import Sandbox, SandboxState
 from sandfort.drivers.base import EndpointDriver
 from sandfort.drivers.errors import DriverError
-from sandfort.proxy import handoff, routing, terminal
-from sandfort.proxy.answers import _header, _headers, _reject, _Rejected
+from sandfort.proxy import handoff, paths, routing, streaming, terminal
+from sandfort.proxy.answers import _header, _headers, _reject, _Rejected, refuse_cross_site
 from sandfort.proxy.caching import answer_cache_headers
-from sandfort.proxy.hygiene import CREDENTIAL_HEADERS, install_log_redaction, strip_header_token
+from sandfort.proxy.hygiene import (
+    CREDENTIAL_HEADERS,
+    install_log_redaction,
+    is_credential_header,
+    strip_header_token,
+)
 from sandfort.proxy.limits import PreviewBusy, PreviewLimits, relay_response_body, send_upstream
 from sandfort.proxy.streaming import (
     HOP_BY_HOP,
@@ -55,7 +64,7 @@ from sandfort.proxy.tokens import (
     PreviewTokenInvalid,
     PreviewTokenStore,
     authorize_preview,
-    fetch_metadata_consistent,
+    has_query_token,
     split_cookie_token,
     split_query_token,
     strip_cookie_domain,
@@ -89,12 +98,10 @@ _WS_HANDSHAKE = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class _Upstream:
-    host: str
-    port: int
+    url: str  # the sandbox endpoint, scheme http or ws, with the path and the query
     sandbox_id: str  # the slot key of the concurrency caps
-    query: bytes  # the client's query string without the preview token
     token_from_query: str | None  # set as a cookie on the response
-    token_in_query: bool = False  # the request URL named TOKEN_PARAM, valid or not
+    token_in_query: bool = False  # the URL named TOKEN_PARAM or a look-alike, valid or not
     private: bool = False  # a token granted the request: no shared cache may keep the answer
 
 
@@ -109,7 +116,7 @@ def _request_headers(scope: Scope, *, websocket: bool = False) -> list[tuple[str
     headers = [
         (key.decode("latin-1"), strip_header_token(value.decode("latin-1")))
         for key, value in _headers(scope)
-        if key.decode("latin-1").lower() not in skipped
+        if key.decode("latin-1").lower() not in skipped and not is_credential_header(key)
     ]
     _, cookies = split_cookie_token(_cookie_headers(scope))
     if cookies:
@@ -142,18 +149,11 @@ def _response_headers(response: httpx.Response, cookie: str | None) -> list[tupl
     headers = [
         (key, strip_cookie_domain(value) if key.lower() == b"set-cookie" else value)
         for key, value in response.headers.raw
-        if key.decode("latin-1").lower() not in skipped
+        if key.decode("latin-1").lower() not in skipped and not streaming.edge_control(key, value)
     ]
     if cookie is not None:
         headers.append((b"set-cookie", cookie.encode("latin-1")))
     return headers
-
-
-def _upstream_url(scheme: str, upstream: _Upstream, scope: Scope) -> str:
-    host = f"[{upstream.host}]" if ":" in upstream.host else upstream.host
-    raw_path: bytes = scope.get("raw_path") or str(scope.get("path") or "/").encode()
-    query = "?" + upstream.query.decode("latin-1") if upstream.query else ""
-    return f"{scheme}://{host}:{upstream.port}{raw_path.decode('latin-1')}{query}"
 
 
 def _refusing_cookie_jar() -> CookieJar:
@@ -251,18 +251,19 @@ class PreviewProxy:
 
     async def _handoff(self, scope: Scope, receive: Receive, send: Send) -> None:
         sandbox, _, wanted = await self._started(scope)  # the 404 of any preview request
-        await handoff.serve(scope, receive, send, partial(self._authorize, sandbox, wanted))
+        authorize = partial(self._authorize, sandbox, wanted)
+        await handoff.serve(scope, receive, send, authorize, self._settings.public_preview_url)
 
     async def _route(self, scope: Scope) -> _Upstream:
         sandbox, ref, wanted = await self._started(scope)
-        query_string: bytes = scope.get("query_string") or b""
-        query_token, query = split_query_token(query_string)
+        paths.refuse_unsafe_path(scope)  # before the token check and any upstream connection
+        query_token, query = split_query_token(scope.get("query_string") or b"")
         cookie_token, _ = split_cookie_token(_cookie_headers(scope))
         header_token = _header(scope, TOKEN_HEADER.encode()) or None
         direct = header_token or query_token  # precedence: header, query, then the cookie
         grant = await self._authorize(sandbox, wanted, direct or cookie_token)
-        if grant is not None and not direct and not fetch_metadata_consistent(_headers(scope)):
-            raise _Rejected(401, PreviewTokenInvalid.code, "cross-site preview request refused")
+        if grant is not None and not direct:  # an ambient cookie: the request must be same-origin
+            refuse_cross_site(scope, self._settings.public_preview_url)
         try:
             host, port = await self._driver.get_endpoint(ref, wanted)
         except DriverError as exc:
@@ -270,13 +271,12 @@ class PreviewProxy:
             raise _Rejected(502, BAD_GATEWAY, UNREACHABLE_MESSAGE) from exc
         # Only a query token that earned the grant is kept as a cookie, never the header token.
         granted = query_token if grant is not None and not header_token else None
+        scheme = "ws" if scope["type"] == "websocket" else "http"
         return _Upstream(
-            host=host,
-            port=port,
+            url=paths.upstream_url(scheme, host, port, scope, query),
             sandbox_id=sandbox.id,
-            query=query,
             token_from_query=granted,
-            token_in_query=query_token is not None,
+            token_in_query=has_query_token(scope.get("query_string") or b""),
             private=grant is not None,
         )
 
@@ -299,7 +299,7 @@ class PreviewProxy:
         forwarded = _request_headers(scope)
         request = self._client.build_request(
             str(scope["method"]),
-            _upstream_url("http", upstream, scope),
+            upstream.url,
             headers=forwarded,
             content=_request_body(receive) if has_body else None,
         )
@@ -333,7 +333,7 @@ class PreviewProxy:
         offered: list[str] = scope.get("subprotocols") or []
         try:
             connection = await connect(
-                _upstream_url("ws", upstream, scope),
+                upstream.url,
                 additional_headers=_request_headers(scope, websocket=True),
                 subprotocols=[Subprotocol(name) for name in offered] or None,
                 user_agent_header=_header(scope, b"user-agent"),
