@@ -12,6 +12,7 @@ import { TransportError, Unauthorized, ValidationError } from "./errors.js";
 import { asRecord, requiredNumber, requiredString, requiredTimestamp } from "./models.js";
 import { callArgs, type CallOptions } from "./resilience.js";
 import type { Transport } from "./transport.js";
+import { requirePathSegment } from "./validation.js";
 
 const CLOSE_NORMAL = 1000;
 const CLOSE_UNAUTHORIZED = 4401;
@@ -113,7 +114,9 @@ export function ptyConnectUrl(
   token: string,
 ): string {
   const base = baseUrl.replace(/\/+$/, "").replace(/^http/, "ws");
-  const path = `/v1/sandboxes/${encodeURIComponent(sandboxId)}/toolbox/pty/${encodeURIComponent(ptyId)}/connect`;
+  const sandbox = requirePathSegment(sandboxId, "sandboxId");
+  const pty = requirePathSegment(ptyId, "ptyId");
+  const path = `/v1/sandboxes/${sandbox}/toolbox/pty/${pty}/connect`;
   return `${base}${path}?token=${encodeURIComponent(token)}`;
 }
 
@@ -226,7 +229,7 @@ export class PtyChannel {
   }
 
   #path(sandboxId: string, suffix = ""): string {
-    return `/v1/sandboxes/${encodeURIComponent(sandboxId)}/toolbox/pty${suffix}`;
+    return `/v1/sandboxes/${requirePathSegment(sandboxId, "sandboxId")}/toolbox/pty${suffix}`;
   }
 
   async create(sandboxId: string, options: CreatePtyOptions = {}): Promise<PtyConnectToken> {
@@ -248,7 +251,7 @@ export class PtyChannel {
   async get(sandboxId: string, ptyId: string, call: CallOptions = {}): Promise<PtyInfo> {
     const reply = await this.#transport.request(
       "GET",
-      this.#path(sandboxId, `/${encodeURIComponent(ptyId)}`),
+      this.#path(sandboxId, `/${requirePathSegment(ptyId, "ptyId")}`),
       { ...callArgs(call) },
     );
     return ptyFromPayload(reply);
@@ -265,7 +268,7 @@ export class PtyChannel {
     checkSize(cols, "cols");
     const reply = await this.#transport.request(
       "POST",
-      this.#path(sandboxId, `/${encodeURIComponent(ptyId)}/resize`),
+      this.#path(sandboxId, `/${requirePathSegment(ptyId, "ptyId")}/resize`),
       { json: { rows, cols }, ...callArgs(call) },
     );
     return ptyFromPayload(reply);
@@ -274,7 +277,7 @@ export class PtyChannel {
   async delete(sandboxId: string, ptyId: string, call: CallOptions = {}): Promise<PtyInfo> {
     const reply = await this.#transport.request(
       "DELETE",
-      this.#path(sandboxId, `/${encodeURIComponent(ptyId)}`),
+      this.#path(sandboxId, `/${requirePathSegment(ptyId, "ptyId")}`),
       { ...callArgs(call) },
     );
     return ptyFromPayload(reply);

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { InvalidResponseError } from "../src/index.js";
+import { InvalidResponseError, verifyExport } from "../src/index.js";
 import { MAX_EXPORT_LINE_CHARS } from "../src/audit-export.js";
 import { clientFor } from "./helpers.js";
+import { ORG, newSigner, signedExport, text } from "./audit-trailer-helpers.js";
 
 function body(chunks: (string | Uint8Array)[], onCancel?: () => void): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -100,5 +101,90 @@ describe("audit.exportLines bounds", () => {
     ]);
 
     expect(await collect(client.audit.exportLines())).toEqual(["a\n"]);
+  });
+});
+
+// B59 (round 109): any of from, to, request_id or outcome marks the head filtered. The result
+// carries the signed bounds, and requireUnfiltered refuses such an export as filtered_export.
+const WINDOW = { from: "2026-11-01T00:00:00+00:00", to: "2026-11-11T03:30:00+00:00" };
+
+function windowExport() {
+  const made = signedExport(3, { filtered: true, filters: WINDOW });
+  return { ...made, body: text(made.lines, made.head) };
+}
+
+describe("verifyExport of a window export (from and to bounds)", () => {
+  it("verifies, reports filtered and returns the signed bounds", async () => {
+    const { signer, body } = windowExport();
+
+    const result = await verifyExport(body, signer.publicKey);
+
+    expect(result).toMatchObject({ ok: true, reason: null, filtered: true, filters: WINDOW });
+    expect(result.firstBreak).toBeNull();
+  });
+
+  it("has no filters for an unfiltered export", async () => {
+    const { signer, lines, head } = signedExport(3);
+
+    const result = await verifyExport(text(lines, head), signer.publicKey);
+
+    expect(result).toMatchObject({ ok: true, filtered: false, filters: null });
+  });
+
+  it("refuses a window export with requireUnfiltered as filtered_export", async () => {
+    const { signer, body } = windowExport();
+
+    const result = await verifyExport(body, signer.publicKey, { requireUnfiltered: true });
+
+    expect(result).toMatchObject({ ok: false, reason: "filtered_export", filtered: true, filters: WINDOW });
+  });
+
+  it("accepts an export marked unfiltered with requireUnfiltered", async () => {
+    const { signer, lines, head } = signedExport(3, { unfiltered: true });
+
+    const result = await verifyExport(text(lines, head), signer.publicKey, { requireUnfiltered: true });
+
+    expect(result).toMatchObject({ ok: true, reason: null });
+  });
+
+  it("checks requireUnfiltered after the signature, the org and the content", async () => {
+    const { signer, lines, head, body } = windowExport();
+
+    const wrongKey = await verifyExport(body, newSigner().publicKey, { requireUnfiltered: true });
+    const wrongOrg = await verifyExport(body, signer.publicKey, {
+      requireUnfiltered: true,
+      expectedOrgId: "org_other",
+    });
+    const cut = await verifyExport(text(lines.slice(0, 2), head), signer.publicKey, {
+      requireUnfiltered: true,
+    });
+
+    expect(wrongKey.reason).toBe("key_mismatch");
+    expect(wrongOrg.reason).toBe("expected_org_mismatch");
+    expect(cut.reason).toBe("count_mismatch");
+  });
+
+  it("returns filters that cannot be changed", async () => {
+    const { signer, body } = windowExport();
+
+    const result = await verifyExport(body, signer.publicKey);
+
+    expect(result.filters).toEqual(WINDOW);
+    expect(Object.isFrozen(result.filters)).toBe(true);
+  });
+
+  it("client.audit.verifyExport passes requireUnfiltered through without a status request", async () => {
+    const { client, requests } = clientFor([]);
+    const { signer, body } = windowExport();
+
+    const plain = await client.audit.verifyExport(body, signer.publicKey, { expectedOrgId: ORG });
+    const strict = await client.audit.verifyExport(body, signer.publicKey, {
+      expectedOrgId: ORG,
+      requireUnfiltered: true,
+    });
+
+    expect(plain).toMatchObject({ ok: true, filters: WINDOW });
+    expect(strict).toMatchObject({ ok: false, reason: "filtered_export" });
+    expect(requests).toHaveLength(0);
   });
 });

@@ -179,7 +179,10 @@ def test_a_new_mutating_route_without_an_entry_is_reported(app: FastAPI) -> None
 def test_the_exemption_list_stays_small() -> None:
     exemptions = [key for key, entry in COVERAGE.items() if entry.kind == "exempt"]
 
-    assert exemptions == [("POST", "/internal/egress/v1/policies")]
+    assert exemptions == [
+        ("POST", "/internal/egress/v1/policies"),
+        ("POST", "/internal/egress/v2/policies"),
+    ]
 
 
 # --- 2. proofs: the named tests still exist and still mention the action ------------

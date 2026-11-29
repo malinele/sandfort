@@ -1,7 +1,7 @@
 """DNS pinning (egress v2 round 4): docs/egress-v2-design.md 4.4 and 12.2, cases P1 to P9.
 
 Hermetic: the resolver, the checker and the connect step are stubs, and the pin clock is a fake.
-``open_pinned`` is the unit under test; ``EgressProxy._dial`` calls it for name targets.
+``open_pinned`` is the unit under test; ``after_admission.dial`` calls it for name targets.
 """
 
 import asyncio

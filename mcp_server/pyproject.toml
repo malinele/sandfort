@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sandfort-mcp"
-version = "0.1.1"
+version = "0.1.2"
 description = "Stdio MCP server for a running Sandfort instance"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-dependencies = ["mcp>=2", "sandfort-sdk>=0.1.0b82"]
+dependencies = ["mcp>=2", "sandfort-sdk>=0.1.0b92"]
 
 [project.urls]
 Homepage = "https://sandfort.dev"
@@ -20,4 +20,10 @@ Repository = "https://github.com/malinele/sandfort"
 sandfort-mcp = "sandfort_mcp:main"
 
 [tool.setuptools]
-py-modules = ["sandfort_mcp"]
+py-modules = [
+    "sandfort_mcp",
+    "sandfort_mcp_core",
+    "sandfort_mcp_files",
+    "sandfort_mcp_run",
+    "sandfort_mcp_sandboxes",
+]

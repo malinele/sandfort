@@ -91,8 +91,8 @@ def preview_origin(settings: Settings, sandbox_id: str, port: int) -> str:
 
 
 def preview_url(settings: Settings, sandbox_id: str, port: int, token: str) -> str:
-    """``<preview origin>?<token param>=<token>``, the shape every server returns."""
-    return f"{preview_origin(settings, sandbox_id, port)}?{TOKEN_PARAM}={token}"
+    """``<preview origin>/?<token param>=<token>``, the shape every server returns."""
+    return f"{preview_origin(settings, sandbox_id, port)}/?{TOKEN_PARAM}={token}"
 
 
 def browser_url(settings: Settings, sandbox_id: str, port: int, token: str) -> str | None:

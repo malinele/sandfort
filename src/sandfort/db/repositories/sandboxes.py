@@ -18,6 +18,7 @@ from sandfort.db.base import utcnow
 from sandfort.db.models.sandboxes import SandboxRow
 from sandfort.db.repositories.ports import SortOrder, StandbyClaim
 from sandfort.db.support import as_utc, flush_or_conflict, opt_utc, rowcount
+from sandfort.domain.egress_tls import rules_from_json, rules_to_json
 from sandfort.domain.resources import ResourceSpec
 from sandfort.domain.sandbox import STOP_CAUSE_UNKNOWN, NetworkPolicy, Sandbox, SandboxState
 from sandfort.errors import CONCURRENT_UPDATE, NAME_TAKEN, Conflict, NotFound
@@ -92,6 +93,7 @@ def _to_entity(row: SandboxRow) -> Sandbox:
         spec_hash=row.spec_hash,
         node_id=row.node_id,
         egress_allowlist=None if row.egress_allowlist is None else tuple(row.egress_allowlist),
+        egress_tls=rules_from_json(row.egress_tls),
         snapshot=row.snapshot,
         stop_cause=row.stop_cause,
         egress_policy_generation=row.egress_policy_generation,
@@ -150,6 +152,7 @@ def _mutable_values(sandbox: Sandbox) -> dict[str, Any]:
         "egress_allowlist": (
             None if sandbox.egress_allowlist is None else list(sandbox.egress_allowlist)
         ),
+        "egress_tls": rules_to_json(sandbox.egress_tls),
         "egress_policy_generation": sandbox.egress_policy_generation,
         "egress_credential_epoch": sandbox.egress_credential_epoch,
     }

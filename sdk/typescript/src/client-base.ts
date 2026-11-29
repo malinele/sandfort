@@ -34,7 +34,6 @@ import { Snapshots } from "./snapshots.js";
 import { STATUS_PATH, statusFromPayload, type StatusInfo } from "./status.js";
 import { Transport } from "./transport.js";
 import { Usage } from "./usage.js";
-import { requireNonBlank } from "./validation.js";
 import {
   Volumes,
   type ListVolumesFilters,
@@ -61,7 +60,7 @@ export abstract class ClientBase {
 
   constructor(options: SandfortClientOptions) {
     this.transport = new Transport(options);
-    warnIfInsecureBaseUrl(options.baseUrl);
+    warnIfInsecureBaseUrl(options.baseUrl, options.allowInsecureHttp === true);
     this.binary = new BinaryChannel(options);
     this.snapshots = new Snapshots(this.transport);
     this.volumes = new Volumes(this.transport);
@@ -203,7 +202,6 @@ export abstract class ClientBase {
   }
 
   private codeContexts(sandboxId: string): CodeContexts {
-    requireNonBlank(sandboxId, "sandboxId");
     return new CodeContexts(this.transport, sandboxPath(sandboxId, "/toolbox"));
   }
 

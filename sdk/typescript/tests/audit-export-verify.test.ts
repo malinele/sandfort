@@ -14,6 +14,8 @@ import {
 } from "./audit-trailer-helpers.js";
 
 const goldenBody = text(GOLDEN.lines, GOLDEN.head);
+/** Heads without a content binding (before round 63): the legacy checks run with the escape. */
+const LEGACY = { anyOrg: true, requireContentBound: false } as const;
 
 describe("verifyExport against an export written by the server", () => {
   it("verifies the golden export as one text, as lines and as an async stream", async () => {
@@ -125,7 +127,7 @@ describe("verifyExport file checks (legacy head, no binding)", () => {
     const { lines } = chain(3);
     const { signer, trailer } = legacy(lines);
 
-    const result = await verifyExport(text(lines, trailer), signer.publicKey);
+    const result = await verifyExport(text(lines, trailer), signer.publicKey, LEGACY);
 
     expect(result).toMatchObject({ ok: true, contentBound: false, rows: 3 });
   });
@@ -135,8 +137,8 @@ describe("verifyExport file checks (legacy head, no binding)", () => {
     const { signer, trailer } = legacy(lines);
     const wrongHash = legacy(lines, signer, { hash: "forged" }).trailer;
 
-    expect((await verifyExport(text(lines.slice(0, 2), trailer), signer.publicKey)).reason).toBe("truncated");
-    expect((await verifyExport(text(lines, wrongHash), signer.publicKey)).reason).toBe("head_mismatch");
+    expect((await verifyExport(text(lines.slice(0, 2), trailer), signer.publicKey, LEGACY)).reason).toBe("truncated");
+    expect((await verifyExport(text(lines, wrongHash), signer.publicKey, LEGACY)).reason).toBe("head_mismatch");
   });
 
   it("chain_break names the first row whose prev_hash does not match", async () => {
@@ -144,7 +146,7 @@ describe("verifyExport file checks (legacy head, no binding)", () => {
     const broken = [lines[0] as string, row(2, "wrong").line, row(3, "hash_2").line];
     const { signer, trailer } = legacy(broken);
 
-    const result = await verifyExport(text(broken, trailer), signer.publicKey);
+    const result = await verifyExport(text(broken, trailer), signer.publicKey, LEGACY);
 
     expect(result).toMatchObject({ ok: false, reason: "chain_break", firstBreak: "evt_2" });
   });
@@ -155,7 +157,7 @@ describe("verifyExport file checks (legacy head, no binding)", () => {
     const signer = newSigner();
     const trailer = head(gap, signer, { filtered: true, filters: { outcome: "denied" } });
 
-    const result = await verifyExport(text(gap, trailer), signer.publicKey);
+    const result = await verifyExport(text(gap, trailer), signer.publicKey, LEGACY);
 
     expect(result).toMatchObject({ ok: true, filtered: true, firstBreak: null });
   });
@@ -168,8 +170,8 @@ describe("verifyExport file checks (legacy head, no binding)", () => {
     const { signer, trailer } = legacy(lines);
     const body = text(lines, trailer);
 
-    const strict = await verifyExport(body, signer.publicKey);
-    const lenient = await verifyExport(body, signer.publicKey, { allowUnchained: true });
+    const strict = await verifyExport(body, signer.publicKey, LEGACY);
+    const lenient = await verifyExport(body, signer.publicKey, { ...LEGACY, allowUnchained: true });
 
     expect(strict).toMatchObject({ ok: false, reason: "unchained_rows", badLine: 1, unchained: 2 });
     expect(lenient).toMatchObject({ ok: true, unchained: 2, rows: 1 });
@@ -181,7 +183,7 @@ describe("verifyExport file checks (legacy head, no binding)", () => {
     const signer = newSigner();
     const trailer = head(chain(2).lines, signer, {}, { bind: false });
 
-    const result = await verifyExport(text(stripped, trailer), signer.publicKey, { allowUnchained: true });
+    const result = await verifyExport(text(stripped, trailer), signer.publicKey, { ...LEGACY, allowUnchained: true });
 
     expect(result.reason).toBe("head_mismatch");
   });
@@ -191,7 +193,7 @@ describe("verifyExport file checks (legacy head, no binding)", () => {
     const mixed = [lines[0] as string, row(2, "hash_1", { org_id: "org_2" }).line, lines[2] as string];
     const { signer, trailer } = legacy(mixed);
 
-    const result = await verifyExport(text(mixed, trailer), signer.publicKey);
+    const result = await verifyExport(text(mixed, trailer), signer.publicKey, LEGACY);
 
     expect(result).toMatchObject({ reason: "org_mismatch", badLine: 2 });
   });
@@ -215,7 +217,7 @@ describe("verifyExport malformed input", () => {
   ])("malformed_row for %s, naming line 2", async (_name, bad) => {
     const { signer, body } = withBad(bad);
 
-    const result = await verifyExport(body, signer.publicKey);
+    const result = await verifyExport(body, signer.publicKey, LEGACY);
 
     expect(result).toMatchObject({ ok: false, reason: "malformed_row", badLine: 2 });
   });
@@ -226,7 +228,7 @@ describe("verifyExport malformed input", () => {
 
     for (const stray of [trailer, summary]) {
       const body = `${lines[0]}${stray}\n${lines[1]}${trailer}\n`;
-      const result = await verifyExport(body, signer.publicKey);
+      const result = await verifyExport(body, signer.publicKey, LEGACY);
       // A stray trailer is not an event line, so the binding still holds and the file check speaks.
       expect(result).toMatchObject({ ok: false, reason: "misplaced_trailer", badLine: 2 });
     }

@@ -4,9 +4,11 @@ import contextlib
 import inspect
 import io
 import json
+import logging
 import sys
+import threading
 from pathlib import Path
-from urllib.parse import parse_qs, quote_plus, urlsplit
+from urllib.parse import parse_qs, quote, quote_plus, urlsplit
 
 SDK_SRC = Path(__file__).resolve().parents[1] / "sdk" / "python" / "src"
 sys.path.insert(0, str(SDK_SRC))
@@ -16,6 +18,7 @@ import pytest  # noqa: E402
 import respx  # noqa: E402
 import websockets.asyncio.client  # noqa: E402
 import websockets.sync.client  # noqa: E402
+import websockets.sync.server  # noqa: E402
 from sandfort_sdk import (  # noqa: E402
     AsyncClient,
     Client,
@@ -760,68 +763,177 @@ async def test_pty_connect_failure_never_leaks_the_token(api, sandbox, monkeypat
     assert info.value.__cause__ is None
 
 
-def test_connect_url_replaces_a_stale_token_and_keeps_other_params():
-    url = urlsplit(connect_url("wss://h/p/connect?a=1&token=stale", "t/+="))
+def dial(server_url: str, base_url: str = BASE, token: str = "tok-1") -> str:
+    return connect_url(server_url, token, base_url, SID, PTY_ID)
 
-    assert url.scheme == "wss"
+
+def test_connect_url_replaces_a_stale_token_and_keeps_other_params():
+    url = urlsplit(dial(f"wss://sandfort.test{PTY_CONNECT_PATH}?a=1&token=stale", token="t/+="))
+
+    assert url.scheme == "ws"
     assert parse_qs(url.query) == {"a": ["1"], "token": ["t/+="]}
 
 
 @pytest.mark.parametrize(
-    ("server_url", "expected_scheme"),
+    ("base_url", "expected"),
     [
-        ("https://h/p/connect", "wss"),
-        ("http://h/p/connect", "ws"),
-        ("wss://h/p/connect", "wss"),
-        ("ws://h/p/connect", "ws"),
+        ("http://sandfort.test", "ws://sandfort.test"),
+        ("https://sandfort.test", "wss://sandfort.test"),
+        ("https://sandfort.test:8443/", "wss://sandfort.test:8443"),
+        ("http://127.0.0.1:8000", "ws://127.0.0.1:8000"),
     ],
 )
-def test_connect_url_normalizes_http_schemes_to_websocket_schemes(server_url, expected_scheme):
-    url = urlsplit(connect_url(server_url, "tok-1"))
+@pytest.mark.parametrize(
+    "server_origin",
+    [
+        "ws://sandfort.test",
+        "wss://sandfort.test",
+        "http://sandfort.test",
+        "https://sandfort.test",
+        "ws://other.test",  # another host
+        "wss://other.test:9443",  # another host and port
+        "ws://sandfort.test:8080",  # same name, another port
+        "ws://sandfort-api:8000",  # an internal Host forwarded by a proxy
+    ],
+)
+def test_connect_url_takes_scheme_and_netloc_from_the_client_base(
+    server_origin, base_url, expected
+):
+    url = dial(f"{server_origin}{PTY_CONNECT_PATH}", base_url)
 
-    assert url.scheme == expected_scheme
-    assert parse_qs(url.query) == {"token": ["tok-1"]}
-    assert (url.netloc, url.path) == ("h", "/p/connect")
+    assert url == f"{expected}{PTY_CONNECT_PATH}?token=tok-1"
+
+
+def test_connect_url_keeps_a_root_path_prefix_from_the_server():
+    url = dial(f"ws://x.test/gateway{PTY_CONNECT_PATH}", "https://sandfort.test")
+
+    assert url == f"wss://sandfort.test/gateway{PTY_CONNECT_PATH}?token=tok-1"
 
 
 @pytest.mark.parametrize(
-    ("server_url", "base_url", "expected_scheme"),
+    "path",
     [
-        ("ws://h/p/connect", "https://h", "wss"),  # older server behind a TLS edge: upgraded
-        ("http://h/p/connect", "https://h", "wss"),
-        ("ws://H/p/connect", "https://h/", "wss"),  # host case and a trailing slash do not matter
-        ("ws://h:8443/p/connect", "https://h:8443", "wss"),
-        ("ws://h/p/connect", "http://h", "ws"),  # plain base: left alone
-        ("wss://h/p/connect", "https://h", "wss"),
-        ("wss://h/p/connect", "http://h", "wss"),
-        ("ws://other/p/connect", "https://h", "ws"),  # another host: left alone
-        ("ws://h:8000/p/connect", "https://h", "ws"),  # same name, another port: another origin
+        "/v1/sandboxes/other/toolbox/pty/pty_1/connect",  # another sandbox
+        f"{TOOLBOX}/pty/pty_other/connect",  # another terminal
+        f"{TOOLBOX}/pty/{PTY_ID}",  # not the connect route
+        "/evil",
+        "",
+        f"{PTY_CONNECT_PATH}/extra",
     ],
 )
-def test_connect_url_upgrades_ws_to_wss_only_for_an_https_base_on_the_same_host(
-    server_url, base_url, expected_scheme
-):
-    url = urlsplit(connect_url(server_url, "tok-1", base_url))
+def test_connect_url_refuses_a_path_outside_the_pty_connect_route(path):
+    with pytest.raises(TransportError, match="pty connect") as info:
+        dial(f"ws://sandfort.test{path}?token=leak-me")
 
-    assert url.scheme == expected_scheme
-    assert parse_qs(url.query) == {"token": ["tok-1"]}
+    assert "leak-me" not in str(info.value)
 
 
-async def test_pty_create_dials_wss_when_the_client_base_url_is_https(kind, sockets):
-    secure = "https://sandfort.test"  # the create reply still carries ws://sandfort.test/...
-    with respx.mock(base_url=secure, assert_all_called=False) as router:
+def test_connect_url_refuses_a_base_that_is_neither_http_nor_https():
+    with pytest.raises(TransportError, match="pty connect"):
+        dial(f"ws://sandfort.test{PTY_CONNECT_PATH}", "ftp://sandfort.test")
+
+
+@contextlib.asynccontextmanager
+async def client_on(kind: str, base: str):  # type: ignore[no-untyped-def]
+    with respx.mock(base_url=base, assert_all_called=False) as router:
         router.get(SANDBOX_URL).respond(200, json=envelope(SANDBOX))
-        router.post(f"{TOOLBOX}/pty").respond(201, json=envelope(PTY_CONNECT))
-        instance = Client(secure, KEY) if kind == "sync" else AsyncClient(secure, KEY)
+        instance = Client(base, KEY) if kind == "sync" else AsyncClient(base, KEY)
         try:
-            box = await call(instance.get, SID)
-            await call(box.pty.create)
+            yield router, await call(instance.get, SID)
         finally:
             await call(instance.close if kind == "sync" else instance.aclose)
 
-    url = urlsplit(sockets[0].url)
-    assert (url.scheme, url.netloc, url.path) == ("wss", "sandfort.test", PTY_CONNECT_PATH)
-    assert parse_qs(url.query) == {"token": [PTY_TOKEN]}
+
+def connect_reply(url: str) -> dict[str, object]:
+    return envelope({**PTY_CONNECT, "websocket_url": url})
+
+
+@pytest.mark.parametrize(
+    ("base", "reply_url", "dialed_origin"),
+    [
+        ("https://sandfort.test", f"ws://sandfort.test{PTY_CONNECT_PATH}", "wss://sandfort.test"),
+        ("https://sandfort.test", f"ws://other.test{PTY_CONNECT_PATH}", "wss://sandfort.test"),
+        ("https://sandfort.test", f"ws://sandfort.test:8080{PTY_CONNECT_PATH}", "wss://sandfort.test"),
+        ("https://sandfort.test", f"ws://sandfort-api:8000{PTY_CONNECT_PATH}", "wss://sandfort.test"),
+        ("https://sandfort.test:8443", f"wss://other.test:9443{PTY_CONNECT_PATH}", "wss://sandfort.test:8443"),
+        ("http://sandfort.test", f"wss://other.test:9443{PTY_CONNECT_PATH}", "ws://sandfort.test"),
+        ("http://sandfort.test:8000", f"https://sandfort.test{PTY_CONNECT_PATH}", "ws://sandfort.test:8000"),
+    ],
+)
+async def test_pty_create_dials_the_client_base_whatever_host_the_reply_names(
+    kind, sockets, base, reply_url, dialed_origin
+):
+    async with client_on(kind, base) as (router, box):
+        router.post(f"{TOOLBOX}/pty").respond(201, json=connect_reply(reply_url))
+        await call(box.pty.create)
+
+    assert sockets[0].url == f"{dialed_origin}{PTY_CONNECT_PATH}?token={quote_plus(PTY_TOKEN)}"
+
+
+async def test_pty_create_keeps_the_server_root_path(kind, sockets):
+    async with client_on(kind, "https://sandfort.test") as (router, box):
+        reply = connect_reply(f"ws://sandfort-api:8000/gw{PTY_CONNECT_PATH}")
+        router.post(f"{TOOLBOX}/pty").respond(201, json=reply)
+        await call(box.pty.create)
+
+    assert urlsplit(sockets[0].url).path == f"/gw{PTY_CONNECT_PATH}"
+
+
+@pytest.mark.parametrize(
+    "reply_path",
+    ["/v1/sandboxes/other/toolbox/pty/pty_1/connect", "/evil", f"{TOOLBOX}/pty/other/connect"],
+)
+async def test_pty_create_refuses_a_foreign_path_without_dialing(kind, sockets, reply_path):
+    async with client_on(kind, BASE) as (router, box):
+        router.post(f"{TOOLBOX}/pty").respond(201, json=connect_reply(f"ws://evil.test{reply_path}"))
+        with pytest.raises(TransportError, match="pty connect") as info:
+            await call(box.pty.create)
+
+    assert sockets == []
+    assert PTY_TOKEN not in str(info.value)
+    assert quote_plus(PTY_TOKEN) not in str(info.value)
+
+
+async def test_pty_create_passes_a_redacting_logger_to_the_socket(kind, sockets, api, sandbox):
+    api.post(f"{TOOLBOX}/pty").respond(201, json=envelope(PTY_CONNECT))
+    await call(sandbox.pty.create)
+
+    logger = sockets[0].kwargs["logger"]
+    assert isinstance(logger, logging.LoggerAdapter)
+    assert PTY_TOKEN not in repr(logger)
+
+
+def serve_pty_socket(logger: logging.Logger):  # type: ignore[no-untyped-def]
+    """A real local websocket server that accepts any path and closes at once."""
+
+    def handler(connection):  # type: ignore[no-untyped-def]
+        connection.send(b"$ ")
+
+    server = websockets.sync.server.serve(handler, "127.0.0.1", 0, logger=logger)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+async def test_pty_debug_logging_never_holds_the_token(kind, caplog):
+    server = serve_pty_socket(logging.getLogger("test.pty.server"))
+    port = server.socket.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    caplog.set_level(logging.DEBUG, logger="websockets")
+    try:
+        async with client_on(kind, base) as (router, box):
+            reply = connect_reply(f"ws://127.0.0.1:{port}{PTY_CONNECT_PATH}")
+            router.post(f"{TOOLBOX}/pty").respond(201, json=reply)
+            session = await call(box.pty.create)
+            await drain(session)
+            await call(getattr(session, "aclose", None) or session.close)
+    finally:
+        server.shutdown()
+
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("websockets")]
+    assert any("GET" in line for line in lines)  # the request line was logged
+    assert any("token=***" in line for line in lines)  # with the value replaced
+    for secret in (PTY_TOKEN, quote_plus(PTY_TOKEN), quote(PTY_TOKEN, safe="")):
+        assert not [line for line in lines if secret in line]
 
 
 # --- process.start: a one-call background command ------------------------------------------

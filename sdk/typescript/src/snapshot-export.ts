@@ -5,7 +5,8 @@
  * bytes unchanged. The server answers 409 (`InvalidState`) unless the snapshot is `ready`.
  */
 
-import { InvalidResponseError, ValidationError, withRequestId } from "./errors.js";
+import { InvalidResponseError, withRequestId } from "./errors.js";
+import { requirePathSegment } from "./validation.js";
 import { callArgs, type CallOptions } from "./resilience.js";
 import { streamReadFailure } from "./stream-failure.js";
 import type { Transport } from "./transport.js";
@@ -31,8 +32,7 @@ const EXPORT_STREAM = "the snapshot export";
 export type SnapshotExportRequest = CallOptions;
 
 function exportPath(snapshotId: string): string {
-  if (snapshotId.trim() === "") throw new ValidationError("'snapshotId' must not be empty");
-  return `/v1/snapshots/${encodeURIComponent(snapshotId)}/export`;
+  return `/v1/snapshots/${requirePathSegment(snapshotId, "snapshotId")}/export`;
 }
 
 /**

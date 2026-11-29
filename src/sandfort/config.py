@@ -150,6 +150,7 @@ DEFAULT_EGRESS_DENIED_CIDRS: tuple[str, ...] = (
 DEFAULT_EGRESS_ALLOWED_PORTS: tuple[int, ...] = (443, 80)
 DEFAULT_EGRESS_MAX_CONNECTIONS = 64
 DEFAULT_EGRESS_IDLE_TIMEOUT_S = 300
+MAX_PREVIEW_IDLE_S = 86_400
 DEFAULT_EGRESS_TOKEN_TTL_S = 7 * 24 * 3600
 MIN_EGRESS_TOKEN_TTL_S = 60
 MAX_EGRESS_TOKEN_TTL_S = 400 * 24 * 3600
@@ -346,6 +347,8 @@ class Settings:
     preview_max_concurrent: int = 4096  # the same for the whole process
     # Longest wait for a sandbox's response headers to a preview request, 0 = no bound.
     preview_response_header_timeout_s: float = 300.0
+    # Seconds an open preview stream or websocket may stay silent (B33), 0 = no bound.
+    preview_idle_timeout_s: float = 300.0
     environment: str = "dev"  # one of VALID_ENVIRONMENTS; prod gates startup on isolation
     container_runtime: str = ""  # docker runtime for sandboxes (e.g. "runsc"); "" = daemon default
     isolation_runtimes: TierRuntimes = ()  # (tier, runtime) pairs; () = default tier only
@@ -572,6 +575,10 @@ class Settings:
         header_wait_s = optional_limit("PREVIEW_RESPONSE_HEADER_TIMEOUT_S", float)
         if header_wait_s is None:  # unset or blank
             header_wait_s = defaults.preview_response_header_timeout_s
+        idle_s = integer("PREVIEW_IDLE_TIMEOUT_S", int(defaults.preview_idle_timeout_s))
+        if not 0 <= idle_s <= MAX_PREVIEW_IDLE_S:
+            name = f"{ENV_PREFIX}PREVIEW_IDLE_TIMEOUT_S"
+            raise ValueError(f"{name} must be 0 or 1..{MAX_PREVIEW_IDLE_S}, got {idle_s}")
         environment = text("ENVIRONMENT", defaults.environment).strip().lower()
         if environment not in VALID_ENVIRONMENTS:
             raise ValueError(
@@ -779,6 +786,7 @@ class Settings:
                 "PREVIEW_MAX_CONCURRENT", defaults.preview_max_concurrent
             ),
             preview_response_header_timeout_s=header_wait_s,
+            preview_idle_timeout_s=float(idle_s),
             environment=environment,
             container_runtime=text("CONTAINER_RUNTIME", defaults.container_runtime).strip(),
             isolation_runtimes=isolation_runtimes,

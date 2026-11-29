@@ -38,6 +38,7 @@ export {
 } from "./resilience.js";
 export type { CallOptions, ResilienceOptions, SleepFn } from "./resilience.js";
 export type { FetchLike } from "./transport.js";
+export type { EgressTlsRule } from "./egress-tls.js";
 export { SANDBOX_ERROR_CODES } from "./error-codes.js";
 export { INSECURE_BASE_URL_WARNING } from "./insecure-url.js";
 export type { SandboxErrorCode } from "./error-codes.js";
@@ -167,6 +168,7 @@ export type {
   HeadVerification,
   VerifyHeadOptions,
 } from "./audit-head.js";
+export type { OrgOptions } from "./audit-org.js";
 export { verifyExport } from "./audit-export-verify.js";
 export type {
   ExportReason,

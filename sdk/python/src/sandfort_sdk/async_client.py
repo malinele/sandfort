@@ -47,7 +47,8 @@ from sandfort_sdk.client import (
     settled,
     start_timeout_error,
 )
-from sandfort_sdk.egress import aset_allowlist
+from sandfort_sdk.egress import aset_allowlist, aset_tls_rules
+from sandfort_sdk.egress_tls import EgressTlsRule
 from sandfort_sdk.exceptions import (
     InvalidResponseError,
     RequestTimedOut,
@@ -83,7 +84,7 @@ def _spawn(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
 
 
 class AsyncClient:
-    """``max_retries``: as for :class:`sandfort_sdk.client.Client` (0 disables)."""
+    """``max_retries`` and ``allow_insecure_http``: as for :class:`sandfort_sdk.client.Client`."""
 
     def __init__(
         self,
@@ -92,8 +93,9 @@ class AsyncClient:
         *,
         timeout: float = DEFAULT_TIMEOUT_S,
         max_retries: int = DEFAULT_MAX_RETRIES,
+        allow_insecure_http: bool = False,
     ) -> None:
-        warn_if_insecure_base_url(base_url)
+        warn_if_insecure_base_url(base_url, allow_insecure_http=allow_insecure_http)
         self._transport = AsyncTransport(base_url, api_key, timeout, max_retries=max_retries)
         self._members = AsyncMembers(self._transport)
         self._snapshots = AsyncSnapshots(self._transport)
@@ -182,8 +184,10 @@ class AsyncClient:
         auto_delete_minutes: int | None = None,
         public: bool | None = None,
         mounts: Sequence[VolumeMount | tuple[str, str]] | None = None,
+        egress_allowlist: Sequence[str] | None = None,
         isolation: str | None = None,
         inherit_resources: bool = False,
+        egress_tls: Sequence[EgressTlsRule] | None = None,
         idempotency_key: str | None = None,
         wait: bool = True,
         wait_timeout_s: float = DEFAULT_WAIT_TIMEOUT_S,
@@ -191,8 +195,8 @@ class AsyncClient:
         delete_on_cancel: bool = True,
         delete_on_failure: bool = True,
     ) -> AsyncSandbox:
-        """``mounts``, ``isolation``, ``inherit_resources``, ``idempotency_key``: as
-        :meth:`.client.Client.create_sandbox`.
+        """``mounts``, ``egress_allowlist``, ``egress_tls``, ``isolation``, ``inherit_resources``,
+        ``idempotency_key``: as :meth:`.client.Client.create_sandbox`.
 
         ``delete_on_cancel``: when the awaiting task is cancelled, the sandbox must not leak.
         Cancelled during the create request, it still runs to the end (shielded) and the sandbox
@@ -232,8 +236,10 @@ class AsyncClient:
             auto_delete_minutes=auto_delete_minutes,
             public=public,
             mounts=mounts,
+            egress_allowlist=egress_allowlist,
             isolation=isolation,
             inherit_resources=inherit_resources,
+            egress_tls=egress_tls,
         )
         headers = idempotency_headers(idempotency_key)
         check = None
@@ -465,6 +471,10 @@ class AsyncClient:
         :class:`ValidationFailed` (invalid entries).
         """
         return await aset_allowlist(self._transport, sandbox_id, entries)
+
+    async def set_egress_tls(self, sandbox_id: str, rules: Sequence[EgressTlsRule]) -> AsyncSandbox:
+        """Async twin of :meth:`.client.Client.set_egress_tls`."""
+        return await aset_tls_rules(self._transport, sandbox_id, rules)
 
     async def _act(self, method: str, path: str) -> AsyncSandbox:
         reply = await self._transport.request(method, path)

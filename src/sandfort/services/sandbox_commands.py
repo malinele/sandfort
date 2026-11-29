@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from sandfort.domain.egress_tls import EgressTlsRule
 from sandfort.domain.resources import ResourceSpec
 from sandfort.domain.sandbox import NetworkPolicy, Sandbox
 from sandfort.ids import SNAPSHOT
@@ -30,6 +31,8 @@ class CreateSandboxCommand:
     spec_hash: str | None = None  # the pool key a standby is built for
     egress_allowlist: tuple[str, ...] | None = None  # None keeps today's egress (domain rules)
     isolation: str | None = None  # isolation tier (``domain.isolation``); None = the default
+    # per-host TLS rules (design 4.4); None: created without egress_tls. Last: positions stay.
+    egress_tls: tuple[EgressTlsRule, ...] | None = None
 
 
 class StandbyClaimer(Protocol):

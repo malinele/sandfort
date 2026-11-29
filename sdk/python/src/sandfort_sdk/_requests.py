@@ -16,7 +16,7 @@ from sandfort_sdk._create_cleanup import create_body as create_body
 from sandfort_sdk._create_cleanup import is_ready as is_ready
 from sandfort_sdk._create_cleanup import mounts_payload as mounts_payload
 from sandfort_sdk._create_cleanup import poll_budget as poll_budget
-from sandfort_sdk.exceptions import SandboxFailedError
+from sandfort_sdk.exceptions import InvalidPathSegment, SandboxFailedError
 from sandfort_sdk.exceptions import snapshot_pause_s as snapshot_pause_s
 from sandfort_sdk.image import Image
 from sandfort_sdk.models import Page
@@ -124,7 +124,7 @@ def rate_limit_pause_s(retry_after_s: int) -> float:
 
 
 def sandbox_path(sandbox_id: str, suffix: str = "") -> str:
-    return f"{SANDBOXES_PATH}/{quote(sandbox_id, safe='')}{suffix}"
+    return f"{SANDBOXES_PATH}/{segment(sandbox_id)}{suffix}"
 
 
 def toolbox_path(sandbox_id: str, tail: str) -> str:
@@ -132,7 +132,19 @@ def toolbox_path(sandbox_id: str, tail: str) -> str:
 
 
 def segment(value: str) -> str:
-    """One URL path segment, percent-encoded (ids never get to add path separators)."""
+    """One URL path segment, percent-encoded.
+
+    A blank value, ``.``, ``..`` and any value holding ``/`` or ``\\`` raise
+    ``InvalidPathSegment`` (a ``SandfortSDKError`` and a ``ValueError``, no request is sent).
+    httpx drops dot segments from a path and a blank one would address the collection. A slash
+    would be decoded by the server before routing, so an id such as ``sbx_1/toolbox/pty/p1``
+    would address another route inside the same collection. Server ids never hold these
+    characters. This is the same rule as ``requirePathSegment`` in the TypeScript SDK.
+    """
+    if not value.strip() or value in (".", "..") or "/" in value or "\\" in value:
+        raise InvalidPathSegment(
+            "an id used as a path segment must not be blank, '.', '..' or hold '/' or a backslash"
+        )
     return quote(value, safe="")
 
 

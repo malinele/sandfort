@@ -19,7 +19,8 @@ head, not a replacement for ``audit-verify`` with the chain key on the server si
 Heads written since round 63 (after v0.1.0-beta.66) also bind the export's content (see
 ``audit_export_digest``): ``row_count``, ``first_row_id`` and ``export_sha256`` are part of the
 signed payload and of the HMAC. A head without them (older servers) still parses and
-verifies as before.
+verifies as before. Since round 109 a head that binds content also carries one completeness
+marker, ``filtered`` or ``unfiltered`` (see ``audit_head_markers``), signed and in the HMAC.
 """
 
 import hashlib
@@ -31,10 +32,12 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from sandfort.db.repositories.ports import ChainedAuditEvent
-from sandfort.services.audit_export_digest import (
-    BINDING_FIELDS,
-    SHA256_HEX_CHARS,
-    ExportBinding,
+from sandfort.services.audit_export_digest import BINDING_FIELDS, ExportBinding
+from sandfort.services.audit_head_markers import (
+    UNFILTERED_FIELD,
+    parse_binding,
+    parse_filters,
+    parse_unfiltered,
 )
 from sandfort.services.audit_head_signing import (
     ALG,
@@ -51,7 +54,6 @@ if TYPE_CHECKING:
     from sandfort.services.audit_chain import ChainFinding
 
 HEAD_TYPE = "audit_head"
-FILTER_FIELDS = ("filtered", "filters")
 SUMMARY_TYPE = "export_summary"
 # ``alg``, ``public_key`` and ``signature`` come together or not at all. ``signed_at`` is
 # covered by the signature but optional on parse: exports from beta.60 to beta.64 carry the
@@ -96,7 +98,7 @@ def _head_mac(key: bytes, org_id: str, row_id: str, entry_hash: str) -> str:
 
 def _bound_head_mac(key: bytes, head: "SignedHead") -> str:
     """The MAC of a head that binds content: the legacy fields plus the three binding fields
-    (and, for a filtered export, the marker and its filters)."""
+    (and the completeness marker: ``filtered`` with its filters, or ``unfiltered``)."""
     parts: list[Any] = [
         HEAD_TYPE,
         head.org_id,
@@ -108,6 +110,8 @@ def _bound_head_mac(key: bytes, head: "SignedHead") -> str:
     ]
     if head.filtered:
         parts += ["filtered", [list(pair) for pair in head.filters or ()]]
+    if head.unfiltered:
+        parts.append(UNFILTERED_FIELD)
     material = json.dumps(parts, separators=(",", ":"))
     return hmac.new(key, material.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
@@ -129,6 +133,7 @@ class SignedHead:
     export_sha256: str | None = None
     filtered: bool | None = None
     filters: tuple[tuple[str, str], ...] | None = None
+    unfiltered: bool | None = None
 
     @property
     def binds_content(self) -> bool:
@@ -154,6 +159,8 @@ class SignedHead:
         if self.filtered:
             record["filtered"] = True
             record["filters"] = dict(self.filters or ())
+        if self.unfiltered:
+            record[UNFILTERED_FIELD] = True
         return record
 
     def to_line(self) -> str:
@@ -185,8 +192,9 @@ def sign_head(
     ``binding`` (the export's row count, first row id and SHA-256) is written into the head and
     covered by the HMAC and the signature; ``None`` writes the legacy head without it.
     ``filters`` (the given ``request_id``/``outcome``/``from``/``to`` values, needs ``binding``)
-    marks the head ``filtered: true``: the export is not a contiguous run of the chain, so a
-    reader must not check neighbour linkage; ``row_id`` is then the last exported row.
+    marks the head ``filtered: true``: not the complete log, and maybe not a contiguous run of
+    the chain, so a reader must not check neighbour linkage; ``row_id`` is the last exported row.
+    A head with ``binding`` and without ``filters`` is marked ``unfiltered: true`` instead.
 
     ``signer`` is ``Settings.audit_signer()`` of the caller; ``None`` means the head carries
     the HMAC only (the process environment is never consulted, so the key that signs is the
@@ -203,6 +211,8 @@ def sign_head(
         )
         if filters is not None:
             head = replace(head, filtered=True, filters=tuple(sorted(filters.items())))
+        else:
+            head = replace(head, unfiltered=True)
         head = replace(head, mac=_bound_head_mac(key, head))
     if signer is None:
         return head
@@ -268,7 +278,7 @@ def _text(value: object) -> bool:
 
 
 def summary_line(rows: int, filters: Iterable[str]) -> str:
-    """The unsigned trailer of a REST export that is filtered or has no chain key.
+    """The unsigned trailer of a REST export that is empty or made without a chain key.
 
     It names no row and carries no MAC, so it cannot anchor anything; it only tells a reader
     how many rows the export held and which filters cut it (sorted names).
@@ -292,9 +302,10 @@ def export_trailer(
     ``last`` is the last row the export itself carried (``None`` for an empty export), so the
     head only ever names an exported row. ``signer`` is the server's ``Settings.audit_signer()``
     (``None`` = HMAC only); ``binding`` is the digest of the lines just streamed (see
-    ``audit_export_digest``). ``filtered_by`` (the values of the ``request_id``/``outcome``
-    filters, and the period bounds if given) makes it a ``filtered: true`` head. Without a chain
-    key, or for an empty export, the unsigned ``export_summary`` is written.
+    ``audit_export_digest``). ``filtered_by`` (the values of every filter given: ``from``,
+    ``to``, ``request_id``, ``outcome``) makes it a ``filtered: true`` head, and ``None`` an
+    ``unfiltered: true`` one. Without a chain key, or for an empty export, the unsigned
+    ``export_summary`` is written.
     """
     if key is not None and last is not None and last.entry_hash is not None:
         head = sign_head(
@@ -311,7 +322,8 @@ def parse_heads(lines: Iterable[str]) -> list[SignedHead]:
     signature block. ``signed_at`` is optional (the legacy three-field block of beta.60 to
     beta.64 parses with ``signed_at`` ``None``), but a ``signed_at`` alone, or an empty one, is
     refused. ``row_count``, ``first_row_id`` and ``export_sha256`` come together or not at all
-    (a head from before round 63 has none).
+    (a head from before round 63 has none). ``filtered`` and ``unfiltered`` are each optional
+    (heads before round 109 carry ``unfiltered`` never), but never both, and only with a binding.
     """
     heads: list[SignedHead] = []
     for number, line in enumerate(lines, start=1):
@@ -338,8 +350,9 @@ def parse_heads(lines: Iterable[str]) -> list[SignedHead]:
             )
         alg, public_key, signature = (None if value is None else str(value) for value in block)
         signed_at = None if stamp is None else str(stamp)
-        count, first, digest = _parse_binding(record, number)
-        filtered, filter_pairs = _parse_filters(record, number, count is not None)
+        count, first, digest = parse_binding(record, number)
+        filtered, filter_pairs = parse_filters(record, number, count is not None)
+        unfiltered = parse_unfiltered(record, number, count is not None)
         heads.append(
             SignedHead(
                 str(org_id),
@@ -355,52 +368,10 @@ def parse_heads(lines: Iterable[str]) -> list[SignedHead]:
                 digest,
                 filtered,
                 filter_pairs,
+                unfiltered,
             )
         )
     return heads
-
-
-def _parse_filters(
-    record: dict[str, Any], number: int, bound: bool
-) -> tuple[bool | None, tuple[tuple[str, str], ...] | None]:
-    """``filtered: true`` with its ``filters``, or neither; a filtered head must bind content."""
-    if not any(name in record for name in FILTER_FIELDS):
-        return None, None
-    filters = record.get("filters")
-    if (
-        bound
-        and record.get("filtered") is True
-        and isinstance(filters, dict)
-        and all(isinstance(k, str) and isinstance(v, str) for k, v in filters.items())
-    ):
-        return True, tuple(sorted(filters.items()))
-    raise ValueError(
-        f"audit head on line {number} has an incomplete or malformed filtered marker"
-        f" ({', '.join(FILTER_FIELDS)}, needs the content binding)"
-    )
-
-
-def _parse_binding(
-    record: dict[str, Any], number: int
-) -> tuple[int | None, str | None, str | None]:
-    """The binding fields of a head record: all three valid, or none (a legacy head)."""
-    if not any(name in record for name in BINDING_FIELDS):
-        return None, None, None
-    count, first, digest = (record.get(name) for name in BINDING_FIELDS)
-    if (
-        all(name in record for name in BINDING_FIELDS)
-        and isinstance(count, int)
-        and not isinstance(count, bool)
-        and count >= 0
-        and (first is None or _text(first))
-        and isinstance(digest, str)
-        and len(digest) == SHA256_HEX_CHARS
-    ):
-        return count, None if first is None else str(first), digest
-    raise ValueError(
-        f"audit head on line {number} has an incomplete or malformed content binding"
-        f" ({', '.join(BINDING_FIELDS)})"
-    )
 
 
 def _head_finding(head: SignedHead, kind_name: str, detail: str) -> "ChainFinding":

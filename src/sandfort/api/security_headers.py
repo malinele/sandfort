@@ -2,10 +2,13 @@
 
 ``SecurityHeadersMiddleware`` adds ``X-Content-Type-Options``, ``X-Frame-Options`` and
 ``Referrer-Policy`` to the response start of every HTTP request, and a restrictive
-``Content-Security-Policy`` to JSON and empty-bodied answers. HTML pages the app serves (the
+``Content-Security-Policy`` plus ``Cache-Control: no-store`` to JSON and empty-bodied answers
+(error envelopes, ``/v1/status`` and ``/healthz`` included). HTML pages the app serves (the
 interactive docs, the console) keep whatever policy they set themselves: they get no CSP here
 (the docs pages set ``DOCS_CONTENT_SECURITY_POLICY_VALUE``, ReDoc its own variant).
-A header a route already set is never overwritten.
+A header a route already set is never overwritten, so the audit export keeps its own
+``no-store``, the event streams their ``no-cache`` and the docs init script its public cache
+value. Streamed non-JSON answers get no ``Cache-Control`` here.
 
 It is a pure ASGI middleware that only touches the ``http.response.start`` message and passes
 every body chunk through untouched, so streamed responses (the snapshot export, server-sent
@@ -27,6 +30,8 @@ REFERRER_POLICY_HEADER = "Referrer-Policy"
 REFERRER_POLICY_VALUE = "no-referrer"
 CONTENT_SECURITY_POLICY_HEADER = "Content-Security-Policy"
 CONTENT_SECURITY_POLICY_VALUE = "default-src 'none'; frame-ancestors 'none'"
+CACHE_CONTROL_HEADER = "Cache-Control"
+CACHE_CONTROL_VALUE = "no-store"
 # The two interactive docs pages (``/docs``, ``/redoc``) set this themselves; the middleware's
 # ``setdefault`` keeps it. Scripts come from the app itself (the bootstrap script) and the
 # pinned jsdelivr bundles, which the pages load with integrity hashes: no inline script. Both
@@ -84,6 +89,7 @@ def apply_security_headers(headers: MutableHeaders) -> None:
     headers.setdefault(REFERRER_POLICY_HEADER, REFERRER_POLICY_VALUE)
     if csp_applies:
         headers.setdefault(CONTENT_SECURITY_POLICY_HEADER, CONTENT_SECURITY_POLICY_VALUE)
+        headers.setdefault(CACHE_CONTROL_HEADER, CACHE_CONTROL_VALUE)
 
 
 class SecurityHeadersMiddleware:

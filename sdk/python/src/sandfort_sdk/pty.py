@@ -1,10 +1,12 @@
 """PTY toolbox facade (``sandbox.pty``): REST lifecycle plus an interactive websocket session.
 
 ``create`` opens a terminal over REST, then connects to the returned websocket url with the
-single-use connect token appended as ``?token=``. The token is spent by that one connect and
-never kept, logged or shown. Input goes out as binary frames, output arrives as binary
-frames; a ``4401`` close means the token was rejected (expired, invalid or already used).
-Closing the session closes the websocket, which tears the terminal down on the server.
+single-use connect token appended as ``?token=``. Scheme and host of that url are the
+client's own base url, only the path comes from the reply. The token is spent by that one
+connect, never kept or shown, and masked as ``***`` in the ``websockets`` client log. Input
+goes out as binary frames, output arrives as binary frames; a ``4401`` close means the token
+was rejected (expired, invalid or already used). Closing the session closes the websocket,
+which tears the terminal down on the server.
 """
 
 from collections.abc import AsyncIterator, Iterator
@@ -26,6 +28,7 @@ from websockets.sync import client as sync_ws
 
 from sandfort_sdk._requests import area_path, segment
 from sandfort_sdk._transport import AsyncTransport, SyncTransport
+from sandfort_sdk._ws_log import TokenRedactingLogger
 from sandfort_sdk.exceptions import SandfortSDKError, TransportError, Unauthorized
 from sandfort_sdk.models import PtyInfo, _as_dict, _as_list, _required
 
@@ -39,31 +42,26 @@ DEFAULT_COLS = 80
 _WS_SCHEMES = {"http": "ws", "https": "wss"}
 
 
-def _websocket_scheme(parts: SplitResult, base_url: str | None) -> str:
-    """The ``ws`` / ``wss`` scheme to dial; plain ``ws`` is upgraded for an https base, same host.
+def connect_url(websocket_url: str, token: str, base_url: str, sandbox_id: str, pty_id: str) -> str:
+    """The url to dial: the client's own scheme and host, the server's path, ``?token=`` set.
 
-    An older server behind a TLS-terminating proxy builds ``ws://`` urls for its own public host;
-    dialing that plain scheme gets redirected to https and fails, so ``wss`` is used instead.
+    Only the path (it may carry a proxy ``root_path``) is taken from ``websocket_url``. Scheme
+    and netloc come from ``base_url`` (``http`` dials ``ws``, ``https`` dials ``wss``), so a
+    reply naming another host, another port or plain ``ws`` never moves the token off the
+    origin the API key already goes to. A path other than this sandbox's connect route for
+    ``pty_id`` is refused before anything is dialed. The token query parameter is replaced.
     """
-    scheme = _WS_SCHEMES.get(parts.scheme, parts.scheme)
-    if scheme != "ws" or base_url is None:
-        return scheme
     base = urlsplit(base_url)
-    same_host = (base.hostname, base.port) == (parts.hostname, parts.port)
-    return "wss" if base.scheme == "https" and same_host else scheme
-
-
-def connect_url(websocket_url: str, token: str, base_url: str | None = None) -> str:
-    """``websocket_url`` with ``token`` set as its (only) ``token`` query parameter.
-
-    A TLS-terminated server reflects its public base, so the url may arrive with an ``http`` or
-    ``https`` scheme; the websocket client needs ``ws`` / ``wss``, so those are mapped here. With
-    the client's ``base_url`` given, a plain ``ws`` url for that same https host dials ``wss``.
-    """
+    scheme = _WS_SCHEMES.get(base.scheme)
+    if scheme is None or not base.netloc:
+        raise TransportError("pty connect refused: the client base url is not http or https")
     parts = urlsplit(websocket_url)
+    route = area_path(sandbox_id, "pty", f"/{segment(pty_id)}/connect")
+    if not parts.path.endswith(route):
+        raise TransportError(f"pty connect refused: the server named a path outside {route}")
     query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "token"]
-    scheme = _websocket_scheme(parts, base_url)
-    return urlunsplit(parts._replace(scheme=scheme, query=urlencode([*query, ("token", token)])))
+    target = SplitResult(scheme, base.netloc, parts.path, urlencode([*query, ("token", token)]), "")
+    return urlunsplit(target)
 
 
 def _base_url(transport: SyncTransport | AsyncTransport) -> str:
@@ -141,14 +139,14 @@ def _as_bytes(message: str | bytes) -> bytes:
 
 def _open(url: str, token: str) -> sync_ws.ClientConnection:
     try:
-        return sync_ws.connect(url, legacy=True)
+        return sync_ws.connect(url, legacy=True, logger=TokenRedactingLogger(token))
     except (WebSocketException, OSError) as exc:
         raise _connect_error(exc, token) from None  # the cause may carry the token-bearing url
 
 
 async def _aopen(url: str, token: str) -> async_ws.ClientConnection:
     try:
-        return await async_ws.connect(url)
+        return await async_ws.connect(url, logger=TokenRedactingLogger(token))
     except (WebSocketException, OSError) as exc:
         raise _connect_error(exc, token) from None
 
@@ -279,7 +277,7 @@ class Pty:
         body = _create_body(rows, cols, argv, env)
         reply = self._transport.request("POST", _pty_path(self._sandbox_id), json=body)
         pty_id, token, url = _connect_info(reply.data)
-        target = connect_url(url, token, _base_url(self._transport))
+        target = connect_url(url, token, _base_url(self._transport), self._sandbox_id, pty_id)
         return PtySession(self, pty_id, _open(target, token))
 
     def list_ptys(self) -> tuple[PtyInfo, ...]:
@@ -318,7 +316,7 @@ class AsyncPty:
         body = _create_body(rows, cols, argv, env)
         reply = await self._transport.request("POST", _pty_path(self._sandbox_id), json=body)
         pty_id, token, url = _connect_info(reply.data)
-        target = connect_url(url, token, _base_url(self._transport))
+        target = connect_url(url, token, _base_url(self._transport), self._sandbox_id, pty_id)
         return AsyncPtySession(self, pty_id, await _aopen(target, token))
 
     async def list_ptys(self) -> tuple[PtyInfo, ...]:

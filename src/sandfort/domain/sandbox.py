@@ -14,6 +14,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from sandfort.domain.egress_entries import cidr_problem, is_cidr_candidate
+from sandfort.domain.egress_tls import EgressTlsRule
 from sandfort.domain.node import DEFAULT_NODE_ID
 from sandfort.domain.resources import ResourceSpec
 
@@ -176,6 +177,8 @@ class Sandbox(BaseModel):
     node_id: str = DEFAULT_NODE_ID  # the node whose worker and docker daemon own this sandbox
     # replaced by PATCH while the generation is at least 1; None = today's egress
     egress_allowlist: tuple[str, ...] | None = None
+    # per-host TLS rules (docs/credential-injection-design.md 4.4); None: created without them
+    egress_tls: tuple[EgressTlsRule, ...] | None = None
     # 0: no allowlist or a legacy v1 token; see r0027
     egress_policy_generation: int = Field(default=0, ge=0)
     # raised by 1 per reset; a token carries it

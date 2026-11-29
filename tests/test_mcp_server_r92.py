@@ -14,6 +14,8 @@ sys.path.insert(0, str(ROOT / "sdk" / "python" / "src"))
 sys.path.insert(0, str(ROOT / "mcp_server"))
 
 import pytest  # noqa: E402
+from packaging.requirements import Requirement  # noqa: E402
+from packaging.version import Version  # noqa: E402
 
 pytest.importorskip("mcp.server.mcpserver")
 
@@ -31,6 +33,7 @@ EXPECTED_TOOLS = frozenset(
         "delete_sandbox",
         "download_binary_file",
         "download_text_file",
+        "get_sandbox_briefing",
         "list_directory",
         "list_sandboxes",
         "make_directory",
@@ -318,15 +321,16 @@ def test_missing_config_is_a_readable_string(monkeypatch: pytest.MonkeyPatch, ca
 # Tool list and schemas
 
 
-def test_tool_list_has_sixteen_tools() -> None:
+def test_tool_list_has_seventeen_tools() -> None:
     assert set(tools()) == EXPECTED_TOOLS
-    assert len(tools()) == 16
+    assert len(tools()) == 17
 
 
 def test_create_sandbox_schema_lists_the_options() -> None:
     schema = tools()["create_sandbox"].input_schema
 
-    assert set(schema["properties"]) == {"name", "snapshot", *CREATE_OPTIONS}
+    expected = {"name", "snapshot", *CREATE_OPTIONS, "egress_tls_hosts"}  # round 108
+    assert set(schema["properties"]) == expected
     assert schema.get("required", []) == []
 
 
@@ -345,13 +349,29 @@ def test_start_and_stop_schemas() -> None:
 # Release and size
 
 
-def test_version_is_0_1_1_everywhere() -> None:
+def test_version_is_0_1_2_everywhere() -> None:
     pyproject = tomllib.loads((ROOT / "mcp_server" / "pyproject.toml").read_text())
     server = json.loads((ROOT / "server.json").read_text())
 
-    assert pyproject["project"]["version"] == "0.1.1"
-    assert server["version"] == "0.1.1"
-    assert server["packages"][0]["version"] == "0.1.1"
+    assert pyproject["project"]["version"] == "0.1.2"
+    assert server["version"] == "0.1.2"
+    assert server["packages"][0]["version"] == "0.1.2"
+
+
+def test_sdk_floor_holds_the_release_that_has_egress_tls_rule() -> None:
+    # sandfort_mcp_sandboxes imports EgressTlsRule at module level. The class came in round 108,
+    # after tag v0.1.0-beta.91, so the first SDK that has it is 0.1.0b92. A lower floor would
+    # let pip pick an SDK on which the server fails on import.
+    pyproject = tomllib.loads((ROOT / "mcp_server" / "pyproject.toml").read_text())
+    requirement = next(
+        Requirement(text)
+        for text in pyproject["project"]["dependencies"]
+        if Requirement(text).name == "sandfort-sdk"
+    )
+    floors = [Version(spec.version) for spec in requirement.specifier if spec.operator == ">="]
+
+    assert floors, "sandfort-sdk needs a lower bound"
+    assert max(floors) >= Version("0.1.0b92")
 
 
 def test_readme_lists_the_new_tools_and_the_text_limit() -> None:

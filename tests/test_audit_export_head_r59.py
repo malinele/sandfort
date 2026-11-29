@@ -2,9 +2,10 @@
 
 Through the API on the fake driver and a temp SQLite database. ``GET /v1/audit-events/export``
 appends, as its last line, the signed ``audit_head`` the operator ``audit-export`` writes when
-the chain key is set and the export reaches the chain's last row; otherwise (a filter cuts the
-chain, or no key) a plain ``export_summary`` line with the row count and the filter names.
-``DELETE /v1/api-keys/{id}`` answers 422 when ``cascade`` is repeated.
+the chain key is set and the export holds at least one row; otherwise (an empty export, or no
+key) a plain ``export_summary`` line with the row count and the filter names. Since round 109
+(B59) any of ``from``, ``to``, ``request_id`` or ``outcome`` marks the head ``filtered`` with
+exactly the bounds given. ``DELETE /v1/api-keys/{id}`` answers 422 when ``cascade`` is repeated.
 """
 
 import json
@@ -26,6 +27,8 @@ from sandfort.db.unit_of_work import UnitOfWork
 from sandfort.domain.org import ApiKey, Org, Scope
 from sandfort.ids import new_api_key_id, new_org_id
 from sandfort.services.audit_chain_head import HEAD_TYPE, parse_heads
+
+pytestmark = pytest.mark.usefixtures("reads_unaudited")
 
 ROOT = Path(__file__).resolve().parents[1]
 PEPPER = "test-pepper"
@@ -146,30 +149,86 @@ async def test_full_export_with_key_ends_with_signed_head(
     assert head.org_id == org_id
     assert head.row_id == last_id == rows[-1]["id"]
     assert head.entry_hash == last_hash == rows[-1]["hash"]
+    assert "filtered" not in trailer and "filters" not in trailer
+    assert not head.filtered and head.filters is None
 
 
-async def test_from_bound_alone_still_ends_with_signed_head(
+async def window_head(
+    client: httpx.AsyncClient, caller: str, params: dict[str, str]
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The rows and the trailer of a window export; the trailer must be a valid signed head."""
+    *rows, trailer = await export(client, caller, params)
+    assert trailer["type"] == HEAD_TYPE
+    (head,) = parse_heads([json.dumps(trailer)])
+    assert head.valid(CHAIN_KEY.encode())
+    return rows, trailer
+
+
+async def test_from_bound_alone_is_a_filtered_head_naming_the_bound(
     client: httpx.AsyncClient, root: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(KEY_ENV, CHAIN_KEY)
     await seeded(client, root[1])
 
-    records = await export(client, root[1], {"from": "2000-01-01T00:00:00Z"})
+    rows, trailer = await window_head(client, root[1], {"from": "2000-01-01T00:00:00Z"})
 
-    assert records[-1]["type"] == HEAD_TYPE
-    assert records[-1]["row_id"] == records[-2]["id"]
+    assert trailer["row_id"] == rows[-1]["id"]
+    assert trailer["filtered"] is True
+    assert trailer["filters"] == {"from": "2000-01-01T00:00:00+00:00"}
 
 
-async def test_to_bound_including_last_row_ends_with_signed_head(
+async def test_from_and_to_bounds_are_both_named_in_the_filtered_head(
     client: httpx.AsyncClient, root: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(KEY_ENV, CHAIN_KEY)
     await seeded(client, root[1])
+    params = {"from": "2000-01-01T00:00:00Z", "to": "9999-01-01T00:00:00+00:00"}
 
-    records = await export(client, root[1], {"to": "9999-01-01T00:00:00Z"})
+    rows, trailer = await window_head(client, root[1], params)
 
-    assert records[-1]["type"] == HEAD_TYPE
-    assert len(records) == MINTED + 1
+    assert len(rows) == MINTED
+    assert trailer["filtered"] is True
+    assert trailer["filters"] == {
+        "from": "2000-01-01T00:00:00+00:00",
+        "to": "9999-01-01T00:00:00+00:00",
+    }
+
+
+async def test_a_to_bound_in_the_future_is_still_a_filtered_head(
+    client: httpx.AsyncClient, root: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The window holds every row today, but the server cannot tell a reader that no row will
+    # ever fall outside it, so the head names the bound and does not claim a complete log.
+    monkeypatch.setenv(KEY_ENV, CHAIN_KEY)
+    await seeded(client, root[1])
+
+    rows, trailer = await window_head(client, root[1], {"to": "9999-01-01T00:00:00Z"})
+
+    assert len(rows) == MINTED
+    assert trailer["filtered"] is True and trailer["filters"] == {"to": "9999-01-01T00:00:00+00:00"}
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"from": "2001-01-01T00:00:00+00:00"},
+        {"from": "2000-01-01T00:00:00+00:00", "to": "9999-01-01T00:00:00+00:00"},
+        {},
+    ],
+)
+async def test_changing_a_bound_in_the_head_breaks_its_mac(
+    client: httpx.AsyncClient,
+    root: tuple[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    changed: dict[str, str],
+) -> None:
+    monkeypatch.setenv(KEY_ENV, CHAIN_KEY)
+    await seeded(client, root[1])
+    _, trailer = await window_head(client, root[1], {"from": "2000-01-01T00:00:00Z"})
+
+    (edited,) = parse_heads([json.dumps({**trailer, "filters": changed})])
+
+    assert not edited.valid(CHAIN_KEY.encode())
 
 
 async def test_to_bound_before_last_row_ends_with_summary(

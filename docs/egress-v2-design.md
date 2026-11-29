@@ -8,6 +8,8 @@ Update 2026-11-25: rounds 1 to 5 are implemented and ship in `v0.1.0-beta.83`
 (`CHANGELOG.md` rounds 84 to 88). The "Implementation status" list below records rounds 1 to 3
 in detail, and the changelog is authoritative for the rest. This document extends
 `docs/egress-allowlist-design.md` (v1).
+Update 2026-11-29: section 16 adds the per-sandbox egress summary design (backlog B5), checked
+against HEAD aa3e267a. It is a design only, and no code for it exists yet.
 
 ## Implementation status
 
@@ -79,8 +81,9 @@ Non-goals:
 - No push invalidation from the api to the proxies. Propagation is bounded by a polling
   interval (section 5.3).
 - No serve-stale DNS. A resolver failure is a 502, as it is today.
-- No new webhook event types, and no proxy decisions written to the audit chain. Proxy
-  decisions stay in its log.
+- No new webhook event types, and no audit row per proxy decision. Each decision stays a line
+  in the proxy log. Section 16 (2026-11-29, B5) replaces the earlier "no proxy decisions in the
+  audit chain" rule with a rate-limited per-sandbox summary.
 - No warm-pool support for allowlisted sandboxes (section 8).
 - No sandbox reset in jobs mode. That is a separate gap (section 7.5).
 
@@ -314,7 +317,7 @@ and allowlist entries are not secrets.
 - In round 5, if `ERROR_CODES` appears in the spec, it gains `egress_unavailable`. That feeds
   `tests/test_openapi_error_vocabulary.py`.
 - No new public path. The count of 91 HTTP operations on 70 paths does not change, because the
-  internal route is outside the spec. `context/metrics-snapshot.md` needs no recount.
+  internal route is outside the spec. The metrics notes need no recount.
 
 ### 3.8 New settings
 
@@ -841,7 +844,7 @@ becomes possible later. That is a separate design and not part of v2.
 
 - **Rollout order: proxies first.** The round 2 proxy accepts v1 and v2 tokens. Round 3 api
   code mints v2. An old proxy refuses a v2 token with 407, which fails closed.
-  `deploy/redeploy-beta.sh` already recreates the proxy (`tests/test_redeploy_egress_r63o.py`).
+  The maintainer's beta deploy script already recreates the proxy (`tests/test_redeploy_egress_r63o.py`).
 - **The policy URL is set after the api has the route.** While the URL is unset, a round 2
   proxy treats v1 tokens exactly as v1 does. Setting it against a pre-round-3 api would turn
   every v1 CONNECT into 503, because that api answers the route with an unsigned 404. So the
@@ -880,8 +883,9 @@ becomes possible later. That is a separate design and not part of v2.
 - The create note already records `egress_allowlist`.
 - The reset audit row is unchanged. The epoch is visible in the row, not in the audit details
   (section 15).
-- Proxy decisions are not audit rows. They are log lines with sandbox id, target, status,
-  reason and `gen=`, never the credential, as in v1.
+- A single proxy decision is never an audit row. It is a log line with sandbox id, target,
+  status, reason and `gen=`, never the credential, as in v1. Counts per sandbox and window
+  reach the chain only through the `sandbox.egress_summary` row of section 16.
 
 ### 10.2 Failure modes
 
@@ -909,8 +913,7 @@ becomes possible later. That is a separate design and not part of v2.
 
 After v2, egress is still a forward proxy that enforces a list of hostnames and address ranges.
 It is not a network firewall, and it is not data-loss prevention. v2 still does not prevent the
-following, and these limits must stay in `docs/isolation-tiers.md` and `context/positioning.md`
-§7.
+following, and these limits must stay in `docs/isolation-tiers.md` and `docs/security.md`.
 
 1. **Relay through an allowed host.** Anything an allowed host accepts can be passed on:
    uploads, gists, buckets, issue comments, webhook relays, open proxies, and the model
@@ -1349,7 +1352,7 @@ Covers J1 to J6. Gate 11 step 11 is run by the orchestrator.
 
 ## 14. Documentation and positioning after delivery
 
-| After | `context/positioning.md` §7 "Egress allowlist je uzak" becomes |
+| After | The "egress allowlist is narrow" limit in the positioning notes becomes |
 |---|---|
 | Round 1 | "Hostnames, leading-dot domains and CIDR ranges (IP-literal targets only, private ranges refused)" |
 | Round 3 | "Changeable on a running sandbox (PATCH). New connections follow within 5 s, open tunnels to removed destinations are closed within 7 s (defaults, while the proxy can reach the api). Not possible for sandboxes created without an allowlist or with an empty one" |
@@ -1385,3 +1388,251 @@ Any comparison needs a new check with a URL and a date first.
 8. Should a proxy in the `prod` environment refuse to start without
    `SANDFORT_EGRESS_POLICY_URL` once round 3 is deployed, so v1 tokens can never fall back to
    claims-only decisions?
+
+## 16. Per-sandbox egress summary (B5)
+
+Status: design only, 2026-11-29, HEAD aa3e267a. It answers backlog B5: an org sees neither the
+outbound attempts of its sandboxes nor who read its audit log. Code facts carry a file path.
+
+### 16.1 Why the old rule existed
+
+Section 1 and section 10.1 kept proxy decisions out of the audit chain for four reasons.
+**Volume:** a sandbox in a deny loop can make hundreds of CONNECTs per second, rows stay until
+retention prunes them, and on Postgres every audit write takes the org row lock (`latest_link`
+in `src/sandfort/db/repositories/audit.py`), so rows at connection rate would slow every other
+audited call of the org. **No write path:** the proxy holds no database credentials (section
+5.6), and its only channel was the policy read, exempt from audit route coverage because it
+changes no state (`docs/governance.md`, Audit). **Sandbox-chosen content:** code in the sandbox
+picks the target name, so the proxy logs a refused name only as length and keyed digest
+(`src/sandfort/egress/logname.py`), and a row per decision would make that channel permanent
+and org-visible. **Latency:** an audit write per CONNECT adds a round trip and a failure mode.
+The B15 throttle (`src/sandfort/egress/deny_log.py`) and the B21 counters
+(`src/sandfort/egress/metrics.py`, never a sandbox id) answer the operator, not the org.
+
+### 16.2 The new rule
+
+A proxy decision is still never one audit row. The proxy counts decisions per sandbox and
+reports the counts. The api writes at most one `sandbox.egress_summary` row per sandbox per
+summary window W, and nothing for a window with no traffic. With the allowed values of W (900,
+1800 or 3600 s, default 3600) a sandbox adds at most 4 rows per hour to its org chain. A row
+holds counts only: no host name, address, port, digest or credential.
+
+Attribution. A count belongs to a sandbox only after its credential verified. `Seen.sandbox_id`
+is `"-"` until `_admit` sets it from the verified credential (`src/sandfort/egress/admission.py`,
+`Seen`, and `src/sandfort/egress/proxy.py`, `_admit`). The reason classes of B21
+(`REASON_CLASSES` in `src/sandfort/egress/metrics.py`) split in two:
+
+| Counted per sandbox (raised after the credential verified) | Node-level only (B21 counters) |
+|---|---|
+| `allowed`, `port`, `allowlist`, `blocked_address`, `cap_sandbox`, `policy_missing`, `credential_stale`, `policy_unavailable`, `resolve`, `upstream`, `malformed` (target parse), `other`, `connection_error` (drop after auth, before an answer) | `credential`, `method`, `cap_source`, `cap_global`, and `malformed` or a drop before the credential verified |
+
+Scope limit. Only sandboxes with an `egress_allowlist` send traffic through the proxy. Open
+network sandboxes (`sf-br0`, with the host cap from B16 in `deploy/egress-conn-cap.sh`) and
+`block_all` sandboxes get no summary, and the docs must say so wherever the row is described.
+
+### 16.3 Transport: a report route, not the policy back path
+
+The proxy reports to a new internal route, `POST /internal/egress/v1/reports`, on the api base
+URL it already uses (`SANDFORT_EGRESS_POLICY_URL`). The policy route is not reused: its audit
+exemption depends on it being a read, its lookups are single-flight and shared by concurrent
+CONNECTs (`src/sandfort/egress/policy_client.py`), so an acknowledgement for piggybacked counts
+would be ambiguous, and a cached policy makes no lookup for C seconds.
+
+Authentication follows section 3.6 with keys of their own, so a policy MAC never verifies as a
+report MAC and the reverse:
+
+- `K_rreq = HMAC(secret, "sandfort/egress/report/request/v1")` signs
+  `"POST\n/internal/egress/v1/reports\n<t>\n<hex sha256 of body>"` in `X-Sandfort-Egress-Auth`.
+- `K_rresp = HMAC(secret, "sandfort/egress/report/response/v1")` signs the 200 in
+  `X-Sandfort-Egress-Signature`, bound to the request body hash as in the round 3 amendment.
+- The same 30 s window (`MAC_WINDOW_S` in `src/sandfort/egress/policy_wire.py`), the header
+  checked before the body is read, and an unsigned 401 for any failure.
+- The route is mounted only with `SANDFORT_EGRESS_REPORT_ROUTE_ENABLED` and the egress secret,
+  like the policy route (`src/sandfort/api/routes/egress_policy.py`, `src/sandfort/api/app.py`).
+
+Request body, compact JSON:
+
+```
+{"nonce": "<base64url>", "instance": "<random id per proxy start>", "seq": 42,
+ "final": false, "span_s": 60, "age_s": 3, "dropped": 0,
+ "sandboxes": [{"sandbox_id": "sbx_1", "allowed": 120, "dropped": 1,
+                "denied": {"allowlist": 30, "cap_sandbox": 4}}]}
+```
+
+- The proxy seals its tally every F seconds (`SANDFORT_EGRESS_REPORT_S`). `span_s` is the
+  sealed interval (at most F) and `age_s` the time from its end to this send, both on the
+  proxy's monotonic clock. `dropped` at the top counts decisions it could not keep (16.5).
+- At most 1024 sandbox entries and 256 KiB per body, counts from 0 to 10^9, class names
+  matching `[a-z_]{1,32}`. Anything else is a 422. The api adds a class it does not know to the
+  row's `unknown` count instead of refusing, so a proxy one version ahead in a rolling upgrade
+  keeps reporting.
+- A tally with no entries is still sent as a heartbeat, and a `final` one at a clean shutdown.
+
+Threat model. A holder of `SANDFORT_EGRESS_SECRET` can forge reports (section 11 item 8), but
+only counts for existing sandboxes inside the per-window cap, never text: an unknown class name
+is summed into `unknown` and not stored.
+
+### 16.4 Where the summary shows: an audit row, written at window close
+
+- Report path, one transaction that only adds counts to buckets. `INSERT ... ON CONFLICT
+  (instance_id) DO NOTHING` creates the reporter row, then `SELECT ... FOR UPDATE` reads
+  `last_seq` (SQLite already serialises through the `BEGIN IMMEDIATE` of every transaction,
+  `src/sandfort/db/engine.py`). A `seq` at or below `last_seq` is a resend: a signed 200, no
+  counts. A `seq` above `last_seq + 1` is a gap. An overlapping attempt of the same `seq`, a
+  resend after a timeout or on another api replica, waits on the row lock and sees the new value.
+- Placement. The tally end is the api's receive time minus `age_s`, so the proxy's wall clock
+  never picks the window. Counts go to the bucket of the window that holds the tally end, with
+  `INSERT ... ON CONFLICT (sandbox_id, window_start) DO UPDATE` adding to the stored counts. If
+  that window's deadline (`window_end + 2F + 5 s`) has passed, they go to the bucket of the
+  receive-time window as carried counts (16.5). Sandbox ids are looked up across orgs as in
+  `src/sandfort/services/egress_policy.py`. Unknown ids get one api log line.
+- Tables (one migration): `egress_summary_buckets` (`sandbox_id`, `window_start`, `org_id`,
+  counts, `carried`, `carried_from`, `complete`, contributing instances, primary key on the
+  first two) and `egress_reporters` (`instance_id`, `last_seq`, `acked_until`, `ended_at`).
+- Closer: a `PassLoop` in the `worker` role, like `src/sandfort/workers/audit_retention.py`.
+  The deadline lets a tally sealed at the window end and delayed by one resend still reach its
+  own window. The closer takes a window 60 s after the deadline, so no report transaction that
+  checked the deadline is still open, and it locks the buckets `FOR UPDATE` before writing.
+  Per org, one unit of work writes one row per closed bucket through `AuditRecorder.record`
+  (`src/sandfort/services/audit.py`), deletes those buckets and commits. A crash before the
+  commit leaves the buckets, and the next pass writes each row once. No driver call is made.
+- Row: action `sandbox.egress_summary`, `actor_type` `system`, `actor_id` null (as the
+  reconciler writes, `src/sandfort/workers/reconciler.py`), target the sandbox, outcome
+  `success`, because the row reports traffic and is not a refused API call. Details:
+
+```
+{"window_start": "2026-11-29T10:00:00Z", "window_end": "2026-11-29T11:00:00Z",
+ "allowed": 120, "denied": {"allowlist": 30, "cap_sandbox": 4}, "unknown": 0, "dropped": 1,
+ "cap_hits": 4, "carried": 0, "carried_from": null, "complete": false}
+```
+
+  `cap_hits` repeats `denied.cap_sandbox`. No key is in `DIGESTED_KEYS`, so redaction keeps
+  the counts. A destroyed sandbox still gets rows while its old credential makes attempts
+  (`credential_stale`, `policy_missing`), the case a reviewer most wants to see.
+
+Not the logs stream. `GET /v1/sandboxes/{id}/logs` serves the container's stdout and stderr,
+with the line timestamp as the SSE id for `?since=` (`src/sandfort/api/routes/sandbox_logs.py`).
+Proxy facts there would mix sources, add an event type clients do not expect and break
+resumption. The org reads `GET /v1/audit-events?action=sandbox.egress_summary&target_id=<id>`.
+
+### 16.5 Proxy restarts and lost counts
+
+A tally is placed by its end, so a decision in the last F seconds of a window can count in the
+next row, and one row is neither an exact count nor a lower bound for its window. Consecutive
+complete rows sum to a lower bound for the attributable decisions, give or take F at each edge.
+
+- The proxy keeps sealed tallies in a queue until acknowledged, with one body in flight. A
+  tally with more than 1024 entries is split into bodies sent one after another under
+  successive `seq` values, each with the tally's `span_s` and current `age_s`.
+- A send with no HTTP answer (refused, timeout) is resent with the same `seq` and a fresh nonce
+  at the next tick, without limit. Any answer other than a signed 200 (an unsigned 401 after a
+  secret mismatch, a 422, a 5xx) is resent at most 3 times, then its decision total goes into
+  the top-level `dropped` of the next body, `seq` advances, one log line names the status, and
+  the api sees the skipped `seq` as a gap.
+- The open tally and the queue together hold at most 65536 sandbox entries, the policy cache
+  bound of section 5.2. A new entry that does not fit discards the oldest queued tally, or with
+  an empty queue the least recently counted sandbox, into `dropped`. A crash loses the queue
+  and the open tally, and the new process draws a new `instance`.
+- A tally arriving after its window's deadline, as after an api outage of hours, joins the
+  receive-time bucket as `carried` (decisions) with `carried_from` (earliest window start), so
+  windows without rows during an outage do not read as windows without traffic.
+- The closer sets `complete` to false for carried counts, any `dropped` above 0 in a body
+  placed in the bucket, a `seq` gap from a contributing instance, and, for every bucket of the
+  window, a live instance (no `final`) with `acked_until` (latest tally end) before `window_end`. A
+  sandbox whose only counts in a window were in the last F seconds before a crash gets no row
+  and no mark. `docs/governance.md` states these limits next to the action.
+- An api or worker restart loses nothing, because buckets and reporters live in the database.
+
+### 16.6 Chain growth
+
+At most 3600 / W rows per sandbox per hour (1 at the default, 4 at W 900), since carried counts
+join an existing bucket. No traffic means no bucket and no row, and a heartbeat creates none. A
+closer pass locks each org row once on Postgres, and a smaller F adds upserts, never rows. 100
+busy sandboxes at the default add up to 2400 rows a day, pruned by `SANDFORT_AUDIT_RETENTION_DAYS`.
+
+### 16.7 Read auditing (list, export, verify)
+
+Before round 108, listing, exporting and verifying wrote no row. Phase 5 implements this section
+as follows (`src/sandfort/services/audit_reads.py`, `docs/governance.md`, Audit). The row's actor
+is the key, its target is the org, and the details are `filters` for an export and `route` plus
+`reads_coalesced` for a list or verify:
+
+- **Export** (`GET /v1/audit-events/export`) writes `audit.exported` with the filters and no
+  content, committed before the stream starts as `sandbox.logs.read` is
+  (`src/sandfort/api/routes/sandbox_logs.py`). Reason: the whole log leaves the system, the
+  rule that already records `snapshot.exported` and `volume.export`. An export without `to`
+  contains its own row, and its signed head names it.
+- **List and verify** write one `audit.read` row per API key and route per hour, the suppressed
+  calls counted as `reads_coalesced` in the next row, as `RefusalCoalescer` does
+  (`src/sandfort/services/admission.py`, per process, emptied by a restart). Reason: "who read
+  our audit log" is a reviewer question, but a review page or a cron verify polls, and a row per
+  call would make reading the log grow it. Verify computes its verdict after its own write.
+- The admin CLI (`audit-export`, `audit-verify`) reads the database directly and writes no row.
+
+### 16.8 Settings
+
+| Setting | Read by | Default | Effect |
+|---|---|---|---|
+| `SANDFORT_EGRESS_REPORT_S` | proxy | 0 (off), range 10 to 300 | F. Tally, report and heartbeat interval. Needs `SANDFORT_EGRESS_POLICY_URL` |
+| `SANDFORT_EGRESS_REPORT_ROUTE_ENABLED` | api | false | Mounts the report route, only together with `SANDFORT_EGRESS_SECRET` |
+| `SANDFORT_EGRESS_SUMMARY_WINDOW_S` | api worker | 3600, one of 900, 1800, 3600 | W. Windows align to UTC multiples of W |
+
+`src/sandfort/egress/proxy.py` had 398 lines. Since B13 phase 0 the code after a CONNECT has an
+outcome is in `src/sandfort/egress/after_admission.py` (proxy.py 380 lines), and B5 phase 1 made
+the three decision calls there go to the tally (`src/sandfort/egress/summary.py`) instead of
+`EgressMetrics`. The tally forwards each decision to the B21 counters unchanged. The report loop
+joins the `serving_metrics` line in `_serve`.
+
+### 16.9 Phases and tests
+
+Each phase is one `cco run` contract, test first, with the shared rules of section 13.
+
+1. **Proxy tally** (`src/sandfort/egress/summary.py`, new; done in round 108, the open tally is
+   in memory and nothing is sealed or sent yet). `tests/test_egress_summary_b5.py`:
+   counts land per sandbox only after a verified credential, a bad token with a real sandbox id
+   as username adds nothing to that sandbox, node-level classes are never per sandbox, the LRU
+   bound moves evicted counts to `dropped`, and the B21 counter values do not change for the
+   same traffic.
+2. **Wire and report route** (`src/sandfort/egress/report_wire.py`,
+   `src/sandfort/api/routes/egress_report.py`, the migration).
+   `tests/test_egress_report_wire_b5.py`: report keys differ from the policy keys, a policy
+   MAC fails on the report route and the reverse, the response binds to the request body.
+   `tests/test_egress_report_route_b5.py`: unsigned 401, stale header refused before the body
+   is read, 422 for a negative count, a bad class name or 1025 entries, an unknown class in
+   `unknown`, unknown ids ignored, a resent `seq` applied once, a gap marks the bucket, route
+   off is 404. On SQLite and the Postgres profile of `tests/test_postgres.py`: two overlapping
+   applies of one (instance, seq), the first held open until the second starts, apply once,
+   and two first reports of a new instance make one reporter row. Reasoned entry in
+   `tests/test_audit_route_coverage_r96.py`.
+3. **Closer and row** (`src/sandfort/workers/egress_summary.py`, new).
+   `tests/test_egress_summary_worker_b5.py`: no row for no traffic or heartbeats, one row per
+   sandbox per window, at most 4 per hour at W 900, a failed commit leaves the bucket and the
+   next pass writes one row, only the sandbox's org gets it, the details keys are the documented
+   set, `complete` false for each cause in 16.5, `verify_chain` passes. A tally that crosses a
+   window boundary lands in the window of its end, one delayed by one resend in its own window,
+   and one past the deadline in the receive-time bucket with `carried_from` set.
+4. **Proxy report client** (`src/sandfort/egress/report_client.py`, new).
+   `tests/test_egress_report_client_b5.py`: no answer is resent with the same `seq` without
+   limit, a bad signature is no acknowledgement, an unsigned 401 or a 422 is resent 3 times and
+   then moves to `dropped` with `seq` advanced, 3000 entries go out as three bodies under
+   successive `seq`, a full queue discards the oldest tally into `dropped`, one body in flight,
+   heartbeat and `final`, nothing sent with F at 0 or the policy URL unset.
+5. **Read auditing**. `tests/test_audit_read_rows_b5.py`: one `audit.exported` per export
+   before the first byte, the export contains its own row, list and verify coalesce per key and
+   route per hour with `reads_coalesced`, a label-scoped key still gets 403 and its
+   `request.denied` row.
+6. **Live check on the beta** (orchestrator, after the B21 owner step). With F 60 and W 900, a
+   loop of denied CONNECTs for 10 minutes gives one row per window, and its attributable counts
+   match the B21 counter deltas for that sandbox's classes within one report.
+
+Docs per phase: `docs/governance.md` (action, limits of 16.2 and 16.5, reads after phase 5),
+`docs/operations.md` (settings). Positioning keeps its rule against "egress visibility".
+
+### 16.10 Open questions
+
+1. Should a window with only allowed traffic write a row, or only one with a deny or drop?
+2. Does a label-scoped key, which gets 403 on audit routes (`docs/governance.md`), need a
+   per-sandbox read route for its own summaries?
+3. Should rows for a destroyed sandbox stop after some windows, and should the summary be an
+   org-level opt-in? Should a cap hit raise a webhook event, which section 1 rules out?
+4. Is one hour the right coalescing window for `audit.read`, or should it follow W?

@@ -36,11 +36,20 @@ HEAD_FIELDS = {
 }  # fmt: skip
 FILE_FIELDS = HEAD_FIELDS | {
     "rows_checked", "first_break", "unchained", "content_bound", "filtered",
+    "unfiltered",  # round 109: the signed completeness marker
 }  # fmt: skip
 NO_TRAILER = "does not end with an audit_head trailer line"
 
 
+LEGACY_HEAD = "--allow-legacy-head"
+SDK_LEGACY = {"expected_org_id": "org_1", "require_content_bound": False}
+
+
 def invoke(args, *, as_json=False):
+    # These heads predate the content binding (round 63): round 109 refuses them unless
+    # --allow-legacy-head (tests/test_cli_audit_strict_r109.py tests that default).
+    if args[:2] == ["audit", "verify-head"] and "--help" not in args:
+        args = [*args, LEGACY_HEAD]
     return RUNNER.invoke(create_app(), (["--json"] if as_json else []) + args)
 
 
@@ -144,8 +153,10 @@ def test_a_good_file_exits_0_and_shows_rows_and_signed_at(router, signer, export
     assert "rows_checked" in result.stdout
     assert "signed_at" in result.stdout and "2026-11-11" in result.stdout
     assert "first_break" not in result.stdout
-    # r63: success says what was proven; a head without the content binding is noted as legacy
-    assert result.stderr.count("\n") == 2
+    # r63: success says what was proven; a head without the content binding is noted as legacy.
+    # r109: a third line notes that no --expect-org was given.
+    assert result.stderr.count("\n") == 3
+    assert "note: no --expect-org" in result.stderr
     assert "legacy head: content not bound" in result.stderr
     assert "verified: the Ed25519 signature" in result.stderr
 
@@ -603,9 +614,7 @@ def test_a_deeply_nested_trailer_alone_exits_2(router, signer, tmp_path):
     assert "Traceback" not in result.output
 
 
-def test_a_deeply_nested_trailer_after_valid_rows_exits_3_as_no_trailer(
-    router, signer, tmp_path
-):
+def test_a_deeply_nested_trailer_after_valid_rows_exits_3_as_no_trailer(router, signer, tmp_path):
     trailer = '{"type":"audit_head","x":' + deep_text() + "}\n"
     path = write_raw(tmp_path, [encoded(row(1)), trailer.encode()])
 
@@ -635,7 +644,7 @@ def test_invalid_utf8_in_a_row_agrees_with_the_sdk(router, signer, tmp_path):
 
     result = verify(path, signer, as_json=True)
     with path.open(encoding="utf-8", errors="surrogateescape", newline="\n") as handle:
-        sdk = verify_export(handle, public_text(signer))
+        sdk = verify_export(handle, public_text(signer), **SDK_LEGACY)
 
     assert json.loads(result.stdout)["reason"] == sdk.reason == "malformed_row"
     assert json.loads(result.stdout)["bad_line"] == sdk.bad_line == 1
@@ -661,9 +670,7 @@ def test_invalid_utf8_in_the_trailer_after_valid_rows_exits_3_as_no_trailer(
     assert "no_trailer" in result.stderr
 
 
-def test_rows_without_a_hash_exit_3_as_unchained_rows_naming_the_line(
-    router, signer, export_file
-):
+def test_rows_without_a_hash_exit_3_as_unchained_rows_naming_the_line(router, signer, export_file):
     path = export_file([row(1, **UNHASHED), row(2, prev_hash=None), row(3)], head(signer, 3))
 
     result = verify(path, signer, as_json=True)
@@ -720,9 +727,7 @@ def test_junk_after_a_valid_trailer_exits_3_as_no_trailer(router, signer, tmp_pa
     assert "no_trailer" in result.stderr and "line 3" in result.stderr
 
 
-def test_an_extra_event_row_after_a_valid_trailer_exits_3_as_no_trailer(
-    router, signer, tmp_path
-):
+def test_an_extra_event_row_after_a_valid_trailer_exits_3_as_no_trailer(router, signer, tmp_path):
     path = write_raw(tmp_path, [*map(encoded, [row(1), head(signer, 1), row(2)])])
 
     result = verify(path, signer)

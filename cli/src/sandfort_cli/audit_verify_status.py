@@ -1,16 +1,19 @@
-"""Helpers of ``audit verify-head``: the public key from the server status (no login needed)
-and the success line that states what was proven."""
+"""Helpers of ``audit verify-head``: the public key from the server status (no login needed),
+the success line that states what was proven, and the note on a filtered export."""
 
 import os
+from collections.abc import Iterable
 from datetime import UTC, datetime
 
 import httpx
 from sandfort_sdk.audit_export import ExportVerification
 from sandfort_sdk.audit_head import HeadVerification, public_key_from_status
+from sandfort_sdk.audit_org import ANY_ORG, AnyOrg
 
 from sandfort_cli.config import BASE_URL_ENV, read_profile, stored_base_url, validate_base_url
-from sandfort_cli.output import CliError, cli_errors
+from sandfort_cli.output import CliError, cli_errors, shown
 from sandfort_cli.sandboxes import strip_userinfo
+from sandfort_cli.sanitise import caller_key
 
 EXIT_USAGE = 2
 STATUS_PATH = "/v1/status"
@@ -20,6 +23,37 @@ NOT_PROVEN = (
     "verify) and that this is the newest export"
 )
 SECONDS_PER = (("d", 86400), ("h", 3600), ("m", 60))
+FILTER_ORDER = ("from", "to", "request_id", "outcome")
+NOT_COMPLETE = "not the complete log"
+UNFILTERED_PROVEN = "the unfiltered marker (the server made the export without a filter)"
+COMPLETENESS_UNKNOWN = (
+    "and completeness: the head carries neither a filtered nor an unfiltered marker "
+    "(signed before round 109)"
+)
+UNBOUND_ORG_NOTE = (
+    "note: no --expect-org: a genuine export of any org signed by this key verifies (org_id "
+    "says whose); pass --expect-org <org_id>, or --any-org to check another org on purpose. "
+    "From sandfort-sdk 0.2.0 the command requires one of them"
+)
+FILTERED_NOTE = (
+    "note: filtered export ({bounds}): an export with a from, to, request_id or outcome filter "
+    f"is {NOT_COMPLETE}, and the linkage between neighbouring rows was not checked"
+)
+
+
+def org_policy(expected_org: str | None, any_org: bool) -> str | AnyOrg:
+    """The org the head must name, or ``ANY_ORG``; a usage error for an empty --expect-org or for
+    --expect-org together with --any-org. Without either the check names no org (deprecated)."""
+    if expected_org == "":
+        raise CliError("--expect-org must not be empty", client=True)
+    if expected_org is not None and any_org:
+        raise CliError("--any-org and --expect-org exclude each other", client=True)
+    return ANY_ORG if expected_org is None else expected_org
+
+
+def unbound_org_note() -> str:
+    """The stderr note of a check without --expect-org and without --any-org."""
+    return UNBOUND_ORG_NOTE
 
 
 def status_url() -> str:
@@ -71,10 +105,28 @@ def age_text(moment: datetime | None) -> str:
     return f"{seconds}s"
 
 
+def filters_text(filters: Iterable[tuple[str, str]] | None) -> str:
+    """The signed filters (``(name, value)`` pairs) as ``from=..., to=...``: the four known names
+    in that order, then any other name sorted; every name and value goes through the sanitiser."""
+    given = dict(filters or {})
+    names = [name for name in FILTER_ORDER if name in given]
+    names += sorted(name for name in given if name not in FILTER_ORDER)
+    key = caller_key()
+    return ", ".join(f"{shown(name, key)}={shown(given[name], key)}" for name in names)
+
+
+def filtered_note(result: ExportVerification) -> str:
+    """The stderr note on a filtered export: its signed bounds, and what that means."""
+    return FILTERED_NOTE.format(bounds=filters_text(result.filters))
+
+
 def proof_line(result: HeadVerification, expected_org: str | None = None) -> str:
     """One line on success: what the check proved (with the age of ``signed_at``) and what not.
 
-    With ``expected_org`` the line also says that the signed head names that org.
+    With ``expected_org`` the line also says that the signed head names that org. For a
+    filtered export the line names its bounds and says that it is not the complete log, for a
+    head marked unfiltered it names the marker, and for a head with neither marker it says that
+    completeness is not known.
     """
     signed = f"the Ed25519 signature (signed {age_text(result.signed_at)} ago)"
     if expected_org is not None:
@@ -87,6 +139,16 @@ def proof_line(result: HeadVerification, expected_org: str | None = None) -> str
     parts.append("each row's org and the last row")
     if not result.filtered:
         parts.append("the linkage between neighbouring rows")
+    if result.unfiltered:
+        parts.append(UNFILTERED_PROVEN)
     if result.new_rows is not None:
         parts.append(f"the earlier export as a prefix ({result.new_rows} new rows)")
-    return f"verified: {', '.join(parts)}; {NOT_PROVEN}"
+    unproven = NOT_PROVEN
+    if result.filtered:
+        unproven += (
+            f", and completeness: the export is filtered ({filters_text(result.filters)}), "
+            f"so it is {NOT_COMPLETE}"
+        )
+    elif not result.unfiltered:
+        unproven += f", {COMPLETENESS_UNKNOWN}"
+    return f"verified: {', '.join(parts)}; {unproven}"

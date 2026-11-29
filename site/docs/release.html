@@ -35,7 +35,7 @@
 <div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations">Runbook</a><a href="/security">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release" aria-current="page">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a></nav></div>
 <main id="main">
 <div class="frame"><div class="doc has-toc">
-<details class="toc"><summary>On this page</summary><ul><li><a href="#what-a-release-is">What a release is</a></li><li><a href="#how-artifacts-are-built-and-signed">How artifacts are built and signed</a></li><li><a href="#verify-a-download">Verify a download</a></li><li><a href="#release-note-file-and-build-info-stamp">Release note file and build-info stamp</a></li><li><a href="#self-host-from-the-server-wheel">Self-host from the server wheel</a></li><li><a href="#version-numbers">Version numbers</a></li><li><a href="#image-provenance">Image provenance</a></li><li><a href="#docs-site-specification-copy">Docs site specification copy</a></li><li><a href="#server-build">Server build</a></li><li><a href="#self-host-install-bundle">Self-host install bundle</a></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#what-a-release-is">What a release is</a></li><li><a href="#release-checklist">Release checklist</a></li><li><a href="#how-artifacts-are-built-and-signed">How artifacts are built and signed</a></li><li><a href="#verify-a-download">Verify a download</a></li><li><a href="#release-note-file-and-build-info-stamp">Release note file and build-info stamp</a></li><li><a href="#self-host-from-the-server-wheel">Self-host from the server wheel</a></li><li><a href="#version-numbers">Version numbers</a></li><li><a href="#image-provenance">Image provenance</a></li><li><a href="#docs-site-specification-copy">Docs site specification copy</a></li><li><a href="#server-build">Server build</a></li><li><a href="#self-host-install-bundle">Self-host install bundle</a></li></ul></details>
 <article class="prose">
 <h1 id="releases">Releases<a class="anchor" href="#releases" aria-label="Link to section: Releases">#</a></h1>
 <h2 id="what-a-release-is">What a release is<a class="anchor" href="#what-a-release-is" aria-label="Link to section: What a release is">#</a></h2>
@@ -46,6 +46,10 @@ a signed checksum file. Nothing is built from a dirty tree or from a commit that
 the tag.</p>
 <p>During the beta the code is delivered as these signed wheels and the repository is private.
 The license is source-available (FSL-1.1-Apache-2.0); see <code>LICENSE.md</code>.</p>
+<h2 id="release-checklist">Release checklist<a class="anchor" href="#release-checklist" aria-label="Link to section: Release checklist">#</a></h2>
+<ul>
+<li>Run the probe in &quot;Edge transport policy&quot; (<code>docs/operations.md</code>) and match its expected output.</li>
+</ul>
 <h2 id="how-artifacts-are-built-and-signed">How artifacts are built and signed<a class="anchor" href="#how-artifacts-are-built-and-signed" aria-label="Link to section: How artifacts are built and signed">#</a></h2>
 <p><code>deploy/release-wheels.sh &lt;tag&gt; [out-dir]</code> does the whole job. The output directory defaults to
 <code>dist/&lt;tag&gt;</code>. The maintainer runs it with the signing key in the environment:</p>
@@ -141,8 +145,9 @@ built by <code>deploy/release-wheels.sh</code> sits on a tagged commit, so its v
 <p>The API image is built from a checkout copy without git metadata, so the fallback would apply.
 <code>deploy/Dockerfile</code> therefore has the build argument <code>SANDFORT_VERSION</code> (empty by default). When
 it is set, the build exports <code>SETUPTOOLS_SCM_PRETEND_VERSION</code> with that value and the installed
-server package carries it, so <code>GET /v1/status</code> reports it. <code>deploy/redeploy-beta.sh api</code> computes
-the value from <code>git describe</code>: <code>0.1.0b61</code> when <code>HEAD</code> is the tag <code>v0.1.0-beta.61</code>, otherwise the
+server package carries it, so <code>GET /v1/status</code> reports it. The maintainer&#x27;s beta deploy script
+(<code>deploy/redeploy-beta.sh</code>, not part of the public tree) computes the value from <code>git describe</code>:
+<code>0.1.0b61</code> when <code>HEAD</code> is the tag <code>v0.1.0-beta.61</code>, otherwise the
 dev version for the next beta, for example <code>0.1.0b62.dev41</code> for 41 commits after that tag. It
 passes it with <code>--build-arg SANDFORT_VERSION=...</code> next to the build commit. The CI image workflow
 has to pass the same argument.</p>
@@ -161,8 +166,8 @@ or <code>null</code> when the file is absent or empty) next to <code>build_sha</
 <code>build_matches_image</code> is <code>true</code> when both are set and equal, <code>false</code> when they differ, and <code>null</code>
 when either is missing. A <code>false</code> value means the container runs an image that was not built from
 the commit it claims.</p>
-<p><code>deploy/redeploy-beta.sh api --image &lt;ref&gt;</code> deploys a CI-built image instead of building on the
-VM. The script:</p>
+<p>The same script, run as <code>redeploy-beta.sh api --image &lt;ref&gt;</code>, deploys a CI-built image instead of
+building on the VM. The script:</p>
 <ol>
 <li>Pulls the image on the VM and refuses it unless its <code>org.opencontainers.image.revision</code> label
 equals the commit being deployed.</li>
@@ -170,7 +175,7 @@ equals the commit being deployed.</li>
 API with <code>--no-build</code>.</li>
 <li>Downloads the live OpenAPI document and compares its paths with <code>openapi/sandfort.v1.json</code>.</li>
 </ol>
-<p><code>deploy/redeploy-beta.sh rollback</code> is the rollback target: it retags <code>sandfort-api:previous</code> as
+<p><code>redeploy-beta.sh rollback</code> is the rollback target: it retags <code>sandfort-api:previous</code> as
 the compose image name and recreates the API. The image that was running becomes the new
 <code>sandfort-api:previous</code>, so a second rollback swaps back. Add <code>--dry-run</code> to print the steps.</p>
 <h2 id="docs-site-specification-copy">Docs site specification copy<a class="anchor" href="#docs-site-specification-copy" aria-label="Link to section: Docs site specification copy">#</a></h2>

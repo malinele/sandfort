@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +32,11 @@ from sandfort.config import Settings
 from sandfort.db.unit_of_work import UnitOfWork
 from sandfort.domain.org import ApiKey, Org, Scope
 from sandfort.ids import new_api_key_id, new_org_id
+from sandfort.services.audit_reads import (
+    AUDIT_EXPORTED_ACTION,
+    AUDIT_READ_ACTION,
+    READ_COALESCE_WINDOW,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 7, 12, 0, tzinfo=UTC)
@@ -40,7 +45,13 @@ AUDIT = "/v1/audit-events"
 SCOPES = frozenset({Scope.AUDIT_READ, Scope.SANDBOXES_READ, Scope.SANDBOXES_WRITE})
 CONSOLE = "/console"
 Http = httpx.AsyncClient
-NOTE_1 = "A successful list, verify or export of audit events writes no audit row."
+# The wording follows the audit_reads constants: the action names and the one hour window.
+# The window is kept in memory by each server process, so the note says "in each server process".
+NOTE_1 = (
+    f"A list or verify of audit events writes at most one {AUDIT_READ_ACTION} row per key, "
+    "route and hour in each server process (a restart empties the limit), "
+    f"and each export writes one {AUDIT_EXPORTED_ACTION} row."
+)
 NOTE_2 = (
     "A request refused after its key was resolved, including a revoked or expired key, "
     "usually leaves a request.denied row, and a create refused by the key sandbox cap, "
@@ -157,6 +168,12 @@ async def test_page_note_states_which_requests_leave_an_audit_row(client: Http) 
     stale = ("A refused request still leaves", "Successful reads are not audited")
     for sentence in (*stale, "Listing, verifying and exporting audit events writes"):
         assert sentence not in text
+
+
+def test_note_one_names_the_actions_and_the_window_of_audit_reads() -> None:
+    assert AUDIT_READ_ACTION == "audit.read"
+    assert AUDIT_EXPORTED_ACTION == "audit.exported"
+    assert READ_COALESCE_WINDOW == timedelta(hours=1)  # the note says "hour"
 
 
 async def test_page_requests_one_newest_first_page(client: Http) -> None:
@@ -365,11 +382,12 @@ async def test_list_desc_returns_refusal_rows_with_status_and_error_code(
     client: Http, seeded: str
 ) -> None:
     rows = await newest_first(client, seeded)
-    first, last = rows[0], rows[-1]
-    assert (first["action"], first["outcome"]) == ("request.denied", "denied")
-    assert first["details"]["path"] == "/v1/sandboxes/sbx_missing/stop"
-    assert first["details"]["status"] == 404
-    assert first["details"]["error_code"] == "NOT_FOUND"
+    first, denied, last = rows[0], rows[1], rows[-1]
+    assert (first["action"], first["outcome"]) == ("audit.read", "success")  # this list
+    assert (denied["action"], denied["outcome"]) == ("request.denied", "denied")
+    assert denied["details"]["path"] == "/v1/sandboxes/sbx_missing/stop"
+    assert denied["details"]["status"] == 404
+    assert denied["details"]["error_code"] == "NOT_FOUND"
     assert last["action"] == "sandbox.create"
 
 
@@ -380,19 +398,30 @@ async def test_list_rows_carry_no_hash_fields(client: Http, seeded: str) -> None
 
 
 async def test_verify_names_the_newest_row_and_its_hash(client: Http, seeded: str) -> None:
-    rows = await newest_first(client, seeded)
     response = await get(client, f"{AUDIT}/verify", seeded)
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    assert data["ok"] is True and data["checked"] == 3
-    assert data["last_id"] == rows[0]["id"]
+    rows = await newest_first(client, seeded)  # this list writes its own row after the verify
+    assert data["ok"] is True and data["checked"] == 4  # 3 seeded and the verify's own row
+    assert len(rows) == 5
+    assert data["last_id"] == rows[1]["id"]
+    assert (rows[0]["action"], rows[1]["action"]) == ("audit.read", "audit.read")
+    assert rows[1]["details"] == {"route": "verify"}
     assert isinstance(data["last_hash"], str) and data["last_hash"]
 
 
-async def test_list_and_verify_write_no_audit_row(client: Http, seeded: str) -> None:
-    before = [row["id"] for row in await newest_first(client, seeded)]
+async def test_list_and_verify_write_one_read_row_each_and_repeats_write_none(
+    client: Http, seeded: str
+) -> None:
+    await newest_first(client, seeded)
     verify = await get(client, f"{AUDIT}/verify", seeded)
-    after = [row["id"] for row in await newest_first(client, seeded)]
+    after_first = [row["id"] for row in await newest_first(client, seeded)]
+    await get(client, f"{AUDIT}/verify", seeded)
+    after_repeat = await newest_first(client, seeded)
     assert verify.status_code == 200, verify.text
-    assert len(before) == 3
-    assert after == before
+    assert len(after_first) == 5  # 3 seeded, one list row, one verify row
+    assert [row["id"] for row in after_repeat] == after_first
+    routes = sorted(
+        row["details"]["route"] for row in after_repeat if row["action"] == "audit.read"
+    )
+    assert routes == ["list", "verify"]

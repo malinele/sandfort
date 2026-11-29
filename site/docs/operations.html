@@ -216,7 +216,15 @@ SANDFORT_DEFAULT_ISOLATION=gvisor</code></pre></div>
 tier&#x27;s runtime at startup.</p>
 <p><code>deploy/node-setup.sh</code> does not touch the firewall. Run <code>deploy/host-setup.sh</code> (sandbox egress
 rules) as root after the preparation, and again on every boot, for example from a systemd unit
-ordered <code>After=docker.service</code>; <code>deploy/host-setup.sh</code> rebuilds its chains on each run.
+ordered <code>After=docker.service</code>; <code>deploy/host-setup.sh</code> rebuilds its chains on each run. All
+the chains it owns are loaded with <code>iptables-restore --noflush</code> (<code>ip6tables-restore</code> for IPv6) as
+one transaction per family: <code>SANDFORT-EGRESS</code>, <code>SANDFORT-EGRESS-BUILD</code>, <code>SANDFORT-CONNCAP</code>,
+<code>SANDFORT-HOST-GUARD</code>, <code>SANDFORT-EGRESS-PROXY</code> and <code>SANDFORT-HOST-GUARD-PROXY</code> for IPv4, and
+<code>SANDFORT-EGRESS</code>, <code>SANDFORT-CONNCAP</code> and <code>SANDFORT-EGRESS-PROXY</code> for IPv6. A rerun never leaves
+a live chain without its rejects, the connection cap or the DNS sink exception. The jumps are
+installed after both restores, and a rerun leaves one jump per interface in both families.
+Both restore tools must be installed. A restore applies one family at a time, so a failure in
+the IPv6 restore comes after the IPv4 chains were already swapped.
 In <code>prod</code> the egress probe then checks the result at every start; see &quot;Production start gate&quot;.</p>
 <h3 id="daemon-settings-beyond-node-setupsh">Daemon settings beyond node-setup.sh<a class="anchor" href="#daemon-settings-beyond-node-setupsh" aria-label="Link to section: Daemon settings beyond node-setup.sh">#</a></h3>
 <p>Three Docker daemon options matter for the hardening described in <code>docs/architecture.md</code>
@@ -633,8 +641,9 @@ Ed25519 signature.</p>
 has no <code>id</code> field. It is the same <code>audit_head</code> line as the operator export writes (signed
 when the signing key is set) when the server has the chain key and the export holds at least
 one row (<code>src/sandfort/api/routes/audit.py</code>, <code>_export_lines</code>). The head names the last row of
-that export and binds its content (<code>row_count</code>, <code>first_row_id</code>, <code>export_sha256</code>); with a
-<code>request_id</code> or <code>outcome</code> filter it is marked <code>filtered: true</code>. An empty export, or a server
+that export and binds its content (<code>row_count</code>, <code>first_row_id</code>, <code>export_sha256</code>); with any of
+<code>from</code>, <code>to</code>, <code>request_id</code> or <code>outcome</code> it is marked <code>filtered: true</code>, and the file is not the
+complete log. An empty export, or a server
 without the chain key, ends in an <code>export_summary</code> line (<code>rows</code>, the row count, and <code>filters</code>,
 the filter names), which names no row and is not signed. The operator <code>audit-export</code> already carried the signed head line. A consumer that
 parses each line as a row must skip the last line.</p>
@@ -699,9 +708,12 @@ published only while heads are signed (<code>null</code> otherwise). Pin the fin
 take it from the release notes or the operator&#x27;s own channel, or from their <code>doctor</code>
 <code>audit keys</code> row, never only from the server being checked. Compare it with the
 <code>fingerprint</code> that <code>verify-head</code> prints (also on stderr after <code>sandfort audit export</code>).</p></li>
-<li><p>Export. Every non-empty export ends in a signed head; one cut by <code>request_id</code> or <code>outcome</code> is
-marked <code>filtered</code>, and <code>verify-head</code> then skips the neighbour-linkage check. An empty
-export ends with an unsigned <code>export_summary</code> line instead:</p>
+<li><p>Export. Every non-empty export ends in a signed head; one cut by any of <code>from</code>, <code>to</code>,
+<code>request_id</code> or <code>outcome</code> is marked <code>filtered</code>, <code>verify-head</code> then skips the neighbour-linkage
+check, and the file is not the complete log. A server older than the round 109 build
+(<code>v0.1.0-beta.91</code> and older) marked only <code>request_id</code> and <code>outcome</code> exports, so take a fresh
+export when you need the complete log. An empty export ends with an unsigned <code>export_summary</code>
+line instead:</p>
 <div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 11" data-copy>Copy</button></div><pre class="code"><code>sandfort audit export --output audit.ndjson</code></pre></div></li>
 <li><p>Check the file against the pinned key:</p>
 <div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 12" data-copy>Copy</button></div><pre class="code"><code>sandfort audit verify-head audit.ndjson --public-key &quot;$AUDIT_PUBLIC_KEY&quot;</code></pre></div>
@@ -810,7 +822,7 @@ a given node carries, and the example numbers in <code>deploy/k8s/configmap.yaml
 measurements. Size by measuring your own workload, tier and sandbox shapes.</p>
 <h3 id="controls-that-cap-a-node">Controls that cap a node<a class="anchor" href="#controls-that-cap-a-node" aria-label="Link to section: Controls that cap a node">#</a></h3>
 <p>All names are read from <code>SANDFORT_*</code> by <code>src/sandfort/config.py</code>.</p>
-<div class="tbl-wrap" role="region" aria-label="Table: Controls that cap a node" tabindex="0"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it enforces</th></tr></thead><tbody><tr><td><code>SANDFORT_HOST_CAPACITY_CPU_MILLICORES</code>, <code>SANDFORT_HOST_CAPACITY_MEMORY_MIB</code></td><td><code>0</code> (unguarded)</td><td>A create or start whose reservation would push the reserved totals past the capacity is refused with a 503 (&quot;host capacity exhausted&quot;). Disk is not part of this guard.</td></tr><tr><td><code>SANDFORT_HOST_OVERCOMMIT_FACTOR</code></td><td><code>1.0</code></td><td>Multiplies the capacity above: more than 1 admits more than the host has, less than 1 keeps headroom.</td></tr><tr><td><code>SANDFORT_MAX_SANDBOX_CPU_MILLICORES</code>, <code>_MEMORY_MIB</code>, <code>_DISK_GIB</code></td><td>4000, 8192, 20</td><td>Largest shape one sandbox may request.</td></tr><tr><td>Org quotas (<code>PUT /v1/org/quota</code>)</td><td>unlimited</td><td>Per-org <code>max_vcpus</code>, <code>max_memory_mib</code>, <code>max_disk_gib</code>, <code>max_sandboxes</code>; over the limit is 429 <code>QUOTA_EXCEEDED</code>.</td></tr><tr><td><code>SANDFORT_MAX_PTYS_PER_ORG</code>, <code>SANDFORT_MAX_ASYNC_COMMANDS_PER_ORG</code></td><td>8, 16</td><td>Live terminals and running async commands per org, per process.</td></tr><tr><td><code>SANDFORT_MAX_LOG_STREAMS_PER_ORG</code></td><td>16</td><td>Live log streams per org, per process, one shared cap across container-log follow (<code>GET .../logs?follow=true</code>), command-log follow and build-log SSE (<code>0</code> = no cap); over it is 503 <code>CAPACITY</code> with <code>Retry-After: 30</code>, and a refused container-log follow writes no audit row. Non-follow log reads are not counted.</td></tr><tr><td><code>SANDFORT_MAX_VOLUME_TRANSFERS_PER_ORG</code>, <code>SANDFORT_MAX_VOLUME_TRANSFERS</code></td><td>2, 8</td><td>Running volume exports and restores per org and in the process (<code>0</code> = no cap); over it is 409 <code>org_transfer_limit</code> or <code>transfer_limit</code>.</td></tr><tr><td><code>SANDFORT_RATE_LIMIT_REFILL_PER_S</code>, <code>SANDFORT_RATE_LIMIT_BURST</code></td><td>100, 1000</td><td>Token bucket per API key.</td></tr><tr><td><code>SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE</code></td><td><code>0</code> (off)</td><td>Failed authentications per client address: 401 answers to requests that carry an <code>Authorization</code> header, counted in a fixed 60 second window that starts at the first failure. At the limit, every request from that address with an <code>Authorization</code> header answers 429 <code>RATE_LIMITED</code> before the key is checked, a valid key included, until the window ends. Set it only when the server sees each client&#x27;s own address (see &quot;Behind a TLS-terminating proxy&quot;).</td></tr><tr><td><code>SANDFORT_DOCKER_THREAD_LIMIT</code>, <code>SANDFORT_DOCKER_BULK_THREADS</code></td><td>64, 48</td><td>Concurrent docker-py calls in the process (see &quot;Docker driver threads and shutdown&quot;).</td></tr><tr><td><code>SANDFORT_VOLUME_MAX_BYTES</code></td><td><code>0</code> (no limit)</td><td>Soft size limit per volume; see below.</td></tr><tr><td><code>SANDFORT_PREVIEW_MAX_CONCURRENT_PER_SANDBOX</code>, <code>SANDFORT_PREVIEW_MAX_CONCURRENT</code></td><td>768, 4096</td><td>Preview proxy requests in flight plus open preview websockets, per sandbox and per process (<code>0</code> = no cap). Over either cap the proxy answers 503 <code>CAPACITY</code> with <code>Retry-After: 1</code> before it opens an upstream connection. The defaults hold three browsers on one preview, see the load test bullet below.</td></tr><tr><td><code>SANDFORT_PREVIEW_RESPONSE_HEADER_TIMEOUT_S</code></td><td>300</td><td>Seconds the preview proxy waits for a sandbox&#x27;s response headers (<code>0</code> = no limit). When it fires the proxy answers 502 <code>BAD_GATEWAY</code> and frees the request&#x27;s slot. It does not bound a response body or a websocket once they stream.</td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: Controls that cap a node" tabindex="0"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it enforces</th></tr></thead><tbody><tr><td><code>SANDFORT_HOST_CAPACITY_CPU_MILLICORES</code>, <code>SANDFORT_HOST_CAPACITY_MEMORY_MIB</code></td><td><code>0</code> (unguarded)</td><td>A create or start whose reservation would push the reserved totals past the capacity is refused with a 503 (&quot;host capacity exhausted&quot;). Disk is not part of this guard.</td></tr><tr><td><code>SANDFORT_HOST_OVERCOMMIT_FACTOR</code></td><td><code>1.0</code></td><td>Multiplies the capacity above: more than 1 admits more than the host has, less than 1 keeps headroom.</td></tr><tr><td><code>SANDFORT_MAX_SANDBOX_CPU_MILLICORES</code>, <code>_MEMORY_MIB</code>, <code>_DISK_GIB</code></td><td>4000, 8192, 20</td><td>Largest shape one sandbox may request.</td></tr><tr><td>Org quotas (<code>PUT /v1/org/quota</code>)</td><td>unlimited</td><td>Per-org <code>max_vcpus</code>, <code>max_memory_mib</code>, <code>max_disk_gib</code>, <code>max_sandboxes</code>; over the limit is 429 <code>QUOTA_EXCEEDED</code>.</td></tr><tr><td><code>SANDFORT_MAX_PTYS_PER_ORG</code>, <code>SANDFORT_MAX_ASYNC_COMMANDS_PER_ORG</code></td><td>8, 16</td><td>Live terminals and running async commands per org, per process.</td></tr><tr><td><code>SANDFORT_MAX_LOG_STREAMS_PER_ORG</code></td><td>16</td><td>Live log streams per org, per process, one shared cap across container-log follow (<code>GET .../logs?follow=true</code>), command-log follow and build-log SSE (<code>0</code> = no cap); over it is 503 <code>CAPACITY</code> with <code>Retry-After: 30</code>, and a refused container-log follow writes no audit row. Non-follow log reads are not counted.</td></tr><tr><td><code>SANDFORT_MAX_VOLUME_TRANSFERS_PER_ORG</code>, <code>SANDFORT_MAX_VOLUME_TRANSFERS</code></td><td>2, 8</td><td>Running volume exports and restores per org and in the process (<code>0</code> = no cap); over it is 409 <code>org_transfer_limit</code> or <code>transfer_limit</code>.</td></tr><tr><td><code>SANDFORT_RATE_LIMIT_REFILL_PER_S</code>, <code>SANDFORT_RATE_LIMIT_BURST</code></td><td>100, 1000</td><td>Token bucket per API key.</td></tr><tr><td><code>SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE</code></td><td><code>0</code> (off)</td><td>Failed authentications per client address: 401 answers to requests that carry an <code>Authorization</code> header, counted in a fixed 60 second window that starts at the first failure. At the limit, every request from that address with an <code>Authorization</code> header answers 429 <code>RATE_LIMITED</code> before the key is checked, a valid key included, until the window ends. Set it only when the server sees each client&#x27;s own address (see &quot;Behind a TLS-terminating proxy&quot;).</td></tr><tr><td><code>SANDFORT_DOCKER_THREAD_LIMIT</code>, <code>SANDFORT_DOCKER_BULK_THREADS</code></td><td>64, 48</td><td>Concurrent docker-py calls in the process (see &quot;Docker driver threads and shutdown&quot;).</td></tr><tr><td><code>SANDFORT_VOLUME_MAX_BYTES</code></td><td><code>0</code> (no limit)</td><td>Soft size limit per volume; see below.</td></tr><tr><td><code>SANDFORT_PREVIEW_MAX_CONCURRENT_PER_SANDBOX</code>, <code>SANDFORT_PREVIEW_MAX_CONCURRENT</code></td><td>768, 4096</td><td>Preview proxy requests in flight plus open preview websockets, per sandbox and per process (<code>0</code> = no cap). Over either cap the proxy answers 503 <code>CAPACITY</code> with <code>Retry-After: 1</code> before it opens an upstream connection. The defaults hold three browsers on one preview, see the load test bullet below.</td></tr><tr><td><code>SANDFORT_PREVIEW_RESPONSE_HEADER_TIMEOUT_S</code></td><td>300</td><td>Seconds the preview proxy waits for a sandbox&#x27;s response headers (<code>0</code> = no limit). When it fires the proxy answers 502 <code>BAD_GATEWAY</code> and frees the request&#x27;s slot. It does not bound a response body or a websocket once they stream.</td></tr><tr><td><code>SANDFORT_PREVIEW_IDLE_TIMEOUT_S</code></td><td>300</td><td>Seconds an open preview response body or websocket may stay silent (<code>0</code> = no limit, at most 86400). A response body is idle when the sandbox sends no byte for that long, and the proxy then cuts the response without ending it. A websocket is idle when no data message crosses it in either direction for that long, and the proxy then closes it with code 1001. Pings do not count. Either way the slot is freed.</td></tr></tbody></table></div>
 <p>Read these limits as they are implemented:</p>
 <ul>
 <li><p><strong><code>SANDFORT_VOLUME_MAX_BYTES</code> is a soft limit, checked at mount time only.</strong> <code>0</code> means no
@@ -860,8 +872,10 @@ a request without a body waits for its response headers. A request with a body (
 not watched for a disconnect from the end of its body until its response headers arrive, so
 for it the header wait is what frees the slot when the sandbox never answers. Idle keep-alive
 connections hold no slot. An open websocket or server-sent event stream holds its slot while
-it is open: the proxy has no idle timeout and does not close a stream when its preview token
-expires (expiry is checked when a request or handshake starts). The caps are per process, and
+it is open and active. After <code>SANDFORT_PREVIEW_IDLE_TIMEOUT_S</code> seconds without data the proxy
+closes it and frees the slot (a stream that sends a byte now and then stays open for as long
+as it does). The proxy does not close a stream when its preview token expires (expiry is
+checked when a request or handshake starts). The caps are per process, and
 the web terminal page (<code>GET /terminal</code>) is not counted. A slot can hold a client connection
 and an upstream connection at once, so keep the process file descriptor limit well above
 twice <code>SANDFORT_PREVIEW_MAX_CONCURRENT</code>. <code>sandfort-server</code> raises its soft <code>RLIMIT_NOFILE</code> to
@@ -869,7 +883,15 @@ the hard limit at start-up (at most 1048576), because Docker gives a container a
 of 1024. It logs a warning when the limit stays below twice the process cap plus the upstream
 keep-alive pool plus 1024. Then raise the container&#x27;s <code>nofile</code> limit (<code>ulimits</code> in compose)
 or lower the cap. That figure is a lower bound: web terminal websockets (two descriptors each,
-not counted by the preview caps) and idle client connections only have the 1024 reserve. <code>uvicorn --factory sandfort.main:create_app</code> skips this step.</p></li>
+not counted by the preview caps) and idle client connections only have the 1024 reserve.
+Measured 2026-11-29 on one local host (<code>tests/fd_reserve_harness.py</code>, SQLite, fake driver, API
+and proxy in one process): a warm idle server holds 23 descriptors, an idle keep-alive client
+one, a preview stream two and a terminal websocket one (the Docker driver adds one exec socket,
+so two). With a Postgres pool (15) and the Docker client pool (64, <code>SANDFORT_DOCKER_THREAD_LIMIT</code>)
+the floor is about 100, and each org at every cap (8 terminals, 16 async commands, 16 log
+streams, 2 volume transfers) adds up to 84 at two descriptors each. The 1024 reserve
+therefore carries about ten orgs at every cap. With more active orgs, raise <code>nofile</code> further. This is one session, not a production figure.
+<code>uvicorn --factory sandfort.main:create_app</code> skips this step, so start with <code>sandfort-server</code> or <code>python -m sandfort.main</code> to get it.</p></li>
 <li><p><strong>The preview cap defaults come from a load test.</strong> A browser that cold loads a preview holds
 156 to 208 slots at its peak: a slot is freed only after the proxy&#x27;s relay task finishes, and
 each tab&#x27;s websocket holds one more. Two different browsers on one preview (a developer and a
@@ -1083,6 +1105,14 @@ points at, and leave it unset on api instances that face anything beyond the pri
 network. Without the flag (or without <code>SANDFORT_EGRESS_SECRET</code>) the route is not mounted
 and the proxy treats every policy as unavailable, which fails closed
 (<code>docs/egress-v2-design.md</code> section 3.6).</p>
+<p><code>egress_tls</code> (round 108, <code>docs/credential-injection-design.md</code> section 4.4) is an optional list of
+per-host rules on create, <code>PATCH</code> and the sandbox response. Today it changes nothing at the proxy
+except to close it: no proxy terminates TLS yet, so a sandbox created with <code>egress_tls</code> is stored
+and answered, but the v1 policy route reports it with an empty rule list and every current proxy
+refuses all of its traffic, the plain allowlist hosts included. The same flag mounts a second
+route, <code>POST /internal/egress/v2/policies</code>, whose records add the stored rules in <code>tls</code>. No proxy
+reads it yet. Create such a sandbox only to test the API shape. Migration <code>0029</code> adds the
+nullable <code>sandboxes.egress_tls</code> column and backfills nothing.</p>
 <p><strong>The proxy port must match the INPUT guard port.</strong> <code>3128</code> above is an example, not a fixed
 value. <code>deploy/host-setup.sh</code> opens exactly one tcp port to the proxy, on both INPUT
 (<code>SANDFORT-HOST-GUARD-PROXY</code>) and FORWARD (<code>SANDFORT-EGRESS-PROXY</code>). If the proxy listens on any
@@ -1094,9 +1124,9 @@ An explicit <code>SF_EGRESS_PROXY</code> without any port makes the script stop,
 differs between the two variables. <code>SANDFORT_EGRESS_PROXY_ADDRESS</code> on the api and
 <code>SANDFORT_EGRESS_LISTEN_PORT</code> on the proxy must name the same port.</p>
 <p>On the hosted beta the proxy is the <code>egress</code> service of the compose project, and
-<code>deploy/redeploy-beta.sh api</code> builds and recreates it together with <code>api</code>, then requires the
-container to run and its log to show <code>egress allowed ports:</code>. <code>redeploy-beta.sh egress</code> does only
-that part. Deploy any other way and a proxy from an older image keeps its old rules, so restart it
+the maintainer&#x27;s beta deploy script (not part of the public tree) builds and recreates it together
+with <code>api</code> when run as <code>redeploy-beta.sh api</code>, then requires the container to run and its log to
+show <code>egress allowed ports:</code>. <code>redeploy-beta.sh egress</code> does only that part. Deploy any other way and a proxy from an older image keeps its old rules, so restart it
 and read that startup line.</p>
 <p>Fail-closed behavior: with the proxy address or secret unset, an allowlisted create is refused
 (409), never run with open egress. If <code>sf-egress-net</code> is missing on a node, Docker rejects the
@@ -1257,8 +1287,8 @@ match the interface the sandboxes use: <code>sf-net</code> on <code>sf-br0</code
 creates the network; an existing network is reused and its real interface name is looked up.</p></li>
 <li><p><strong>Run it with <code>SF_EGRESS_PROXY</code> set</strong> to the address sandboxes reach the proxy on (an IPv4
 address, optionally <code>addr:port</code>), plus <code>SF_EGRESS_PROXY_PORT</code> when the address carries no port.
-This is the value of <code>SANDFORT_EGRESS_PROXY_ADDRESS</code> in the api&#x27;s env file. The redeploy
-script (<code>deploy/redeploy-beta.sh</code>) prints the exact command, which reads that variable:</p>
+This is the value of <code>SANDFORT_EGRESS_PROXY_ADDRESS</code> in the api&#x27;s env file. The maintainer&#x27;s
+redeploy script (not part of the public tree) prints the exact command, which reads that variable:</p>
 <div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 16" data-copy>Copy</button></div><pre class="code"><code>cd /path/to/sandfort/deploy
 sudo SF_EGRESS_PROXY=&quot;$(grep &#x27;^SANDFORT_EGRESS_PROXY_ADDRESS=&#x27; sandfort.env \
   | tail -n 1 | cut -d= -f2-)&quot; sh host-setup.sh</code></pre></div>
@@ -1278,15 +1308,21 @@ flows one sandbox address on <code>sf-net</code> may hold at once. The default i
 whole number from 1 to 100000, and <code>0</code> turns the cap off. The script reads it from the
 environment only, never from the env file. The helper <code>deploy/egress-conn-cap.sh</code> (keep it
 beside <code>host-setup.sh</code>) adds one rule to <code>SANDFORT-EGRESS</code> per IP family. It needs the kernel
-modules <code>xt_connlimit</code>, <code>xt_limit</code> and <code>xt_LOG</code>. Before it flushes any chain, the script tries
-those rules in a throwaway chain. If the kernel refuses them, it stops with
+modules <code>xt_connlimit</code>, <code>xt_limit</code> and <code>xt_LOG</code>. Before it touches any real chain, the script
+tries those rules in a throwaway chain. If the kernel refuses them, it stops with
 <code>connlimit, limit or LOG rule refused by the kernel</code>. The two fixes are <code>modprobe xt_connlimit</code>
 (and <code>xt_limit</code>, <code>xt_LOG</code>), or running with <code>SF_SANDBOX_CONN_LIMIT=0</code>. <code>docker0</code> (image builds)
 and <code>sf-br1</code> are not covered: the egress proxy caps only concurrent tunnels on <code>sf-br1</code>, not
 the rate of new flows or DNS packets to the sink, so neither bridge has a host conntrack
 bound. The summary line
 <code>connection cap: N tracked flows per sandbox address on sf-br0</code> is followed, where the kernel
-exposes the table, by <code>conntrack: max X, in use Y</code>.</p></li>
+exposes the table, by <code>conntrack: max X, in use Y</code>.
+The cap chain and its rule are loaded in the same <code>iptables-restore --noflush</code> transaction as
+the rejects of <code>SANDFORT-EGRESS</code>, so a rerun has no moment without them (both restore tools
+must be installed). If a restore fails, the script stops with <code>iptables-restore failed</code> (or
+<code>ip6tables-restore failed</code>) before it touches any jump, and the chains of the failed family
+stay as they were (IPv4 loads first). The rules live in the running kernel, so rerun the
+script after every boot.</p></li>
 <li><p><strong>What a capped sandbox sees.</strong> A new TCP connection to a public host and port fails with
 <code>Connection refused</code> while the flows the sandbox already holds keep working. A UDP or ICMP
 flow over the cap gets ICMP admin-prohibited (<code>No route to host</code>), the same error a blocked
@@ -1461,7 +1497,8 @@ works; remove the name and restart to recover them normally
 (<code>src/sandfort/services/volume_restore_recovery.py</code>).</p>
 <h2 id="release-page">Release page<a class="anchor" href="#release-page" aria-label="Link to section: Release page">#</a></h2>
 <p>For what a release is and how it is tagged, see <code>docs/release.md</code>.</p>
-<p>The maintainer&#x27;s docs site (<code>deploy/redeploy-beta.sh docs</code>) is served from two Kubernetes
+<p>The maintainer&#x27;s docs site (deployed with the maintainer&#x27;s beta deploy script, which is not part of
+the public tree) is served from two Kubernetes
 ConfigMaps, because one ConfigMap is limited to 1 MiB: <code>sandfort-docs</code> holds the pages and
 assets, <code>sandfort-docs-spec</code> holds <code>openapi.json</code>. The <code>sandfort-docs</code> Deployment mounts both as
 one projected volume. The script creates or replaces both ConfigMaps and patches the Deployment
@@ -1966,9 +2003,15 @@ restore from an export you took earlier. There is no automatic rollback.</li>
 <h2 id="status-notice">Status notice<a class="anchor" href="#status-notice" aria-label="Link to section: Status notice">#</a></h2>
 <p><code>GET /v1/status</code> is public (no API key) and answers, in the usual envelope:
 <code>status</code> (<code>ok</code> or <code>degraded</code>), <code>version</code> (the installed package version, <code>unknown</code> without
-package metadata), <code>build_sha</code> (<code>null</code> when unset), <code>started_at</code> (when this process started,
-UTC) and <code>notice</code> (<code>null</code> or <code>{message, updated_at}</code>). It is declared in the OpenAPI document
-without a security scheme. The Python SDK reads it with <code>client.status()</code>. <code>HEAD /v1/status</code>
+package metadata), <code>build_sha</code> (<code>null</code> when unset), <code>image_sha</code> (the commit baked into the
+container image, <code>null</code> when not baked in), <code>build_matches_image</code> (whether <code>build_sha</code> equals
+<code>image_sha</code>, <code>null</code> when either is unknown), <code>started_at</code> (when this process started, UTC),
+<code>notice</code> (<code>null</code> or <code>{message, updated_at}</code>), <code>audit_public_key</code> (the Ed25519 public key that
+verifies signed audit heads) and <code>audit_key_fingerprint</code> (the first 16 hex characters of the
+sha256 over the raw public key). Both audit fields are <code>null</code> unless heads are signed, which needs
+both audit keys set. The endpoint is public by design: deploy checks, the CLI login probe,
+operator notices and audit key pinning need to read it without an API key. It is declared in the
+OpenAPI document without a security scheme. The Python SDK reads it with <code>client.status()</code>. <code>HEAD /v1/status</code>
 answers 200 with the status and headers of the <code>GET</code> answer, content length included, and no
 body, for uptime probes; it is not listed in the OpenAPI document.</p>
 <p>Two settings feed it (<code>src/sandfort/config.py</code>, <code>src/sandfort/api/routes/health.py</code>):</p>
@@ -2045,7 +2088,7 @@ probe names the failing component in the error details.</li>
 (<code>create_sandbox</code>, <code>start_sandbox</code>, <code>stop_sandbox</code>, <code>run_code</code>, <code>run_command</code>,
 <code>upload_text_file</code>, <code>download_text_file</code>, <code>list_sandboxes</code>, <code>delete_sandbox</code>,
 <code>create_snapshot</code>, and the filesystem tools <code>list_directory</code>, <code>stat_path</code>, <code>make_directory</code>,
-<code>delete_path</code>, <code>upload_binary_file</code>, <code>download_binary_file</code>: 16 tools in all) to any MCP
+<code>delete_path</code>, <code>upload_binary_file</code>, <code>download_binary_file</code>, and from <code>sandfort-mcp</code> 0.1.2 <code>get_sandbox_briefing</code>: 17 tools in all) to any MCP
 client. <code>create_sandbox</code> takes optional <code>auto_stop_minutes</code>, <code>auto_delete_minutes</code>, <code>labels</code>,
 <code>block_network</code>, <code>egress_allowlist</code> and <code>isolation</code>, and an option left out keeps the server
 default (<code>isolation</code> left out uses the tier recorded on the snapshot, else the server

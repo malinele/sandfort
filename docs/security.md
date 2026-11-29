@@ -453,7 +453,8 @@ suppressed ones counted in `refusals_coalesced`. Some refusals leave no row: a b
 valid JSON, a `RATE_LIMITED` 429, and a missing, malformed or unknown key (see the governance
 page). A call that fails after it was accepted adds a failure row (`sandbox.failed`,
 `sandbox.reset_failed`). Read (`GET`) calls write no rows, except the few that read sandbox
-content. Details are redacted: no request bodies, and `command`, `args`, `cmd`, `stdin`, `code`
+content and the reads of the audit log (`audit.exported` for each export, `audit.read` at most
+once per key and route per hour, see the governance page). Details are redacted: no request bodies, and `command`, `args`, `cmd`, `stdin`, `code`
 and `token` keep only an unsalted `redacted-sha256:` digest and the byte length, so a guessable
 value can be confirmed by hashing a guess. Credentials are dropped. A row also stores the
 client `ip` and `user_agent`; both are

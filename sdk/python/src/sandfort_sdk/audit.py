@@ -12,6 +12,7 @@ import httpx
 
 from sandfort_sdk._transport import AsyncTransport, Reply, SyncTransport, stream_read_error
 from sandfort_sdk.audit_head import public_key_from_status
+from sandfort_sdk.audit_org import WHOAMI_PATH, org_from_whoami
 from sandfort_sdk.audit_verify import AsyncAuditVerifyMixin, AuditVerifyMixin
 from sandfort_sdk.models import AuditEvent, AuditPage, AuditVerifyResult, _as_list
 
@@ -118,6 +119,7 @@ class Audit(AuditVerifyMixin):
 
     def __init__(self, transport: SyncTransport) -> None:
         self._transport = transport
+        self._caller_org: str | None = None
 
     def list(
         self,
@@ -218,12 +220,20 @@ class Audit(AuditVerifyMixin):
         """``audit_public_key`` of ``GET /v1/status`` (urlsafe base64), ``None`` when unset."""
         return public_key_from_status(self._transport.request("GET", STATUS_PATH).data)
 
+    def caller_org(self) -> str:
+        """The org of this client's key (``GET /v1/auth/whoami``), read once and then kept."""
+        if self._caller_org is None:
+            reply = self._transport.request("GET", WHOAMI_PATH)
+            self._caller_org = org_from_whoami(reply.data)
+        return self._caller_org
+
 
 class AsyncAudit(AsyncAuditVerifyMixin):
     """Asynchronous audit client."""
 
     def __init__(self, transport: AsyncTransport) -> None:
         self._transport = transport
+        self._caller_org: str | None = None
 
     async def list(
         self,
@@ -326,3 +336,10 @@ class AsyncAudit(AsyncAuditVerifyMixin):
         """``audit_public_key`` of ``GET /v1/status`` (urlsafe base64), ``None`` when unset."""
         reply = await self._transport.request("GET", STATUS_PATH)
         return public_key_from_status(reply.data)
+
+    async def caller_org(self) -> str:
+        """The org of this client's key (``GET /v1/auth/whoami``), read once and then kept."""
+        if self._caller_org is None:
+            reply = await self._transport.request("GET", WHOAMI_PATH)
+            self._caller_org = org_from_whoami(reply.data)
+        return self._caller_org

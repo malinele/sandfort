@@ -12,6 +12,7 @@ import {
 import type { BinaryChannel } from "./fs.js";
 import { Fs } from "./fs.js";
 import { Git } from "./git.js";
+import type { EgressTlsRule } from "./egress-tls.js";
 import type { SandboxErrorCode } from "./error-codes.js";
 import type { Resources, SandboxInfo, VolumeMountInfo } from "./models.js";
 import {
@@ -42,11 +43,12 @@ import {
 } from "./sandbox-ops.js";
 import type { CallOptions } from "./resilience.js";
 import type { Transport } from "./transport.js";
+import { requirePathSegment } from "./validation.js";
 
 export const SANDBOXES_PATH = "/v1/sandboxes";
 
 export function sandboxPath(sandboxId: string, suffix = ""): string {
-  return `${SANDBOXES_PATH}/${encodeURIComponent(sandboxId)}${suffix}`;
+  return `${SANDBOXES_PATH}/${requirePathSegment(sandboxId, "sandboxId")}${suffix}`;
 }
 
 /**
@@ -76,6 +78,7 @@ export class Sandbox implements SandboxInfo {
   readonly volumes?: readonly VolumeMountInfo[] | undefined;
   readonly egressAllowlist?: readonly string[] | null | undefined;
   readonly egressPolicyGeneration: number;
+  readonly egressTls?: readonly EgressTlsRule[] | null | undefined;
   readonly #process: Process;
   readonly #fs: Fs;
   readonly #sessions: Sessions;
@@ -105,6 +108,7 @@ export class Sandbox implements SandboxInfo {
     this.volumes = info.volumes;
     this.egressAllowlist = info.egressAllowlist;
     this.egressPolicyGeneration = info.egressPolicyGeneration;
+    this.egressTls = info.egressTls;
     const toolboxPath = sandboxPath(info.id, "/toolbox");
     this.#process = new Process(transport, toolboxPath);
     this.#fs = new Fs(transport, binary, toolboxPath);

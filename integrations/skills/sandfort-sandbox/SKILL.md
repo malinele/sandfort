@@ -29,7 +29,7 @@ Look for the `sandfort-mcp` tools: `create_sandbox`, `run_code`, `run_command` a
 
 ## Workflow
 
-The server exposes 16 tools (`sandfort-mcp` 0.1.1 or newer). Every tool returns text. A failure comes back as `error: <message>`, not as an exception.
+The server exposes 17 tools (`sandfort-mcp` 0.1.2 or newer, 16 tools in 0.1.1 without `get_sandbox_briefing`). Every tool returns text. A failure comes back as `error: <message>`, not as an exception.
 
 | Step | Tool | Notes |
 |---|---|---|
@@ -47,6 +47,7 @@ The server exposes 16 tools (`sandfort-mcp` 0.1.1 or newer). Every tool returns 
 | Change | `make_directory(sandbox_id, path, parents=True)` | |
 | | `delete_path(sandbox_id, path, recursive=False)` | `recursive=True` removes a whole tree. |
 | Reuse | `create_snapshot(sandbox_id, name)` | Returns `{id, state}`. The state is `pending` until the commit finishes, then `ready`. |
+| Brief | `get_sandbox_briefing(sandbox_id)` | Returns a short text with the isolation tier, the resource and network limits and a few rules, built from the sandbox record only. It tells the agent the limits and does not enforce them. Needs `sandfort-mcp` 0.1.2 or newer. |
 | Clean up | `list_sandboxes()` | JSON array of `{id, name, state}`. Destroyed and deleting sandboxes are left out. |
 | | `delete_sandbox(sandbox_id)` | |
 
@@ -221,8 +222,8 @@ This section is for people who maintain the skill. It adds no instructions for t
 
 Claims in this file come from:
 
-- mcp_server/sandfort_mcp.py and mcp_server/README.md (the 16 tools, parameters, defaults, 1 MiB limit, error format, env variables, exit status 2)
-- mcp_server/pyproject.toml and PyPI (sandfort-mcp 0.1.1 in mcp_server/pyproject.toml and on PyPI, checked 2026-11-26, sandfort-sdk 0.1.0b83 checked 2026-11-25. 0.1.0b83 has create-time egress_allowlist and set_egress_allowlist)
+- mcp_server/sandfort_mcp.py and mcp_server/README.md (the 17 tools, parameters, defaults, 1 MiB limit, error format, env variables, exit status 2)
+- mcp_server/pyproject.toml and PyPI (sandfort-mcp 0.1.2 in mcp_server/pyproject.toml, PyPI last checked at 0.1.1 on 2026-11-26, sandfort-sdk 0.1.0b83 checked 2026-11-25. 0.1.0b83 has create-time egress_allowlist and set_egress_allowlist)
 - README.md (Quickstart commands, Limits, isolation tiers, Hosted evaluation instance, contact)
 - sdk/python/src/sandfort_sdk/client.py (create_sandbox arguments, set_egress_allowlist), sandbox.py, process.py
 - src/sandfort/toolbox/code_run.py (supported languages), src/sandfort/domain/isolation.py (DEFAULT_TIER = container)
@@ -230,4 +231,4 @@ Claims in this file come from:
 
 Update this file when CHANGELOG.md records a change to the MCP tool surface (new or removed tools, new create_sandbox parameters), to the egress allowlist (create-time or replace semantics), to the default isolation tier, to the PyPI release versions pinned above, or to the hosted beta terms or contact.
 
-Brand rules: context/brand-voice.md applies. No prices, no unverified metrics, state limits in the same text.
+Brand rules: no prices, no unverified metrics, state limits in the same text.

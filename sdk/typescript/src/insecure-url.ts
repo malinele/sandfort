@@ -1,7 +1,9 @@
 /**
  * Warns when `baseUrl` sends the api key over plain http to a host that is not loopback.
- * Silence it with a `process.on("warning")` listener that filters on the warning name, or with
- * `node --disable-warning=SANDFORT_INSECURE_BASE_URL`.
+ * `allowInsecureHttp: true` declares that the plain http base url is intended and keeps the
+ * client quiet. Without it a later minor release refuses such a url, so the warning names the
+ * flag. A `process.on("warning")` listener that filters on the warning name, or
+ * `node --disable-warning=SANDFORT_INSECURE_BASE_URL`, also silences it for now.
  */
 
 export const INSECURE_BASE_URL_WARNING = "InsecureBaseUrlWarning";
@@ -30,15 +32,21 @@ export function insecureHost(baseUrl: string): string | null {
   return host;
 }
 
-/** Emit `InsecureBaseUrlWarning` once for an `http://` base url to a remote host. */
-export function warnIfInsecureBaseUrl(baseUrl: string): void {
+/**
+ * Emit `InsecureBaseUrlWarning` once for an `http://` base url to a remote host, unless
+ * `allowInsecureHttp` is true.
+ */
+export function warnIfInsecureBaseUrl(baseUrl: string, allowInsecureHttp = false): void {
+  if (allowInsecureHttp) return;
   const host = insecureHost(baseUrl);
   if (host === null) return;
   // Browsers have no process, the warning is a Node feature.
   if (typeof process === "undefined") return;
   process.emitWarning(
     `baseUrl uses http:// for host '${host}', so the api key is sent in clear text. ` +
-      "Use https://, or filter InsecureBaseUrlWarning if the network is private and trusted.",
+      "Use https://, or pass allowInsecureHttp: true if the network is private and trusted. " +
+      "A later minor release will refuse an http:// base url to a remote host unless " +
+      "allowInsecureHttp is true.",
     { type: INSECURE_BASE_URL_WARNING, code: INSECURE_BASE_URL_CODE },
   );
 }

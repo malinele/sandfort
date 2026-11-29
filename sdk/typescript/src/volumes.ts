@@ -1,6 +1,7 @@
 /** Volume calls (create, list, get, delete), mirroring `sandfort_sdk.volumes.Volumes`. */
 
 import { ValidationError } from "./errors.js";
+import { requirePathSegment } from "./validation.js";
 import { callArgs, type CallOptions } from "./resilience.js";
 import { paginate, type Cursor } from "./pagination.js";
 import {
@@ -111,7 +112,7 @@ export function volumeCreateBody(
 }
 
 function volumePath(volumeId: string): string {
-  return `${VOLUMES_PATH}/${encodeURIComponent(volumeId)}`;
+  return `${VOLUMES_PATH}/${requirePathSegment(volumeId, "volumeId")}`;
 }
 
 export class Volumes {

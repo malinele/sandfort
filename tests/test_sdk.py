@@ -1075,7 +1075,7 @@ async def test_async_client_works_as_context_manager(api):
 PREVIEW_URL = f"{SANDBOX_URL}/preview-tokens"
 PREVIEW_PAYLOAD = {
     "token": "pvt_abc",
-    "url": f"http://3000-{SID}.preview.test?sandfort_preview_token=pvt_abc",
+    "url": f"http://3000-{SID}.preview.test/?sandfort_preview_token=pvt_abc",
     "port": 3000,
     "expires_at": "2026-11-05T12:00:00+00:00",
 }

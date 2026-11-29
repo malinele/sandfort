@@ -1,5 +1,6 @@
 """Round 103 (B27, client side): ``browser_url`` in the Python SDK, the CLI, the TS SDK and docs."""
 
+import dataclasses
 import json
 import re
 import sys
@@ -9,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "sdk" / "python" / "src"))
@@ -75,6 +77,54 @@ def test_the_four_positional_fields_still_build_a_preview_info() -> None:
     info = PreviewInfo(QUERY_URL, PLAIN_TOKEN, 3000, EXPIRES)
 
     assert info.browser_url is None
+
+
+SPECIAL_TOKEN = "pv/t+=Ab&c"  # url-encodes differently in a query and in a fragment
+
+
+@pytest.mark.parametrize("token", [PLAIN_TOKEN, SPECIAL_TOKEN])
+def test_repr_never_holds_the_token_or_its_encoded_form(token: str) -> None:
+    encoded = quote(token, safe="")
+    browser = f"{HOST}/__sandfort/preview#{HANDOFF_PARAM}={encoded}"
+    info = PreviewInfo(f"{HOST}/?{HANDOFF_PARAM}={encoded}", token, 3000, EXPIRES, browser)
+
+    for text in (repr(info), f"{info!r}", f"{info}", str([info])):
+        for secret in (token, encoded, quote_plus(token)):
+            assert secret not in text
+
+
+def test_repr_keeps_port_expiry_host_and_path_and_masks_the_token_places() -> None:
+    info = PreviewInfo.from_payload(payload(browser_url=BROWSER_URL))
+
+    text = repr(info)
+
+    assert text.startswith("PreviewInfo(")
+    assert "port=3000" in text
+    assert "expires_at=" in text and "2026" in text
+    assert f"{HOST}/?{HANDOFF_PARAM}=***" in text
+    assert f"{HOST}/__sandfort/preview#{HANDOFF_PARAM}=***" in text
+    assert "token='***'" in text
+
+
+def test_repr_without_a_browser_url_shows_none() -> None:
+    assert "browser_url=None" in repr(PreviewInfo.from_payload(payload()))
+
+
+def test_repr_masks_a_token_query_value_that_is_not_the_token_field() -> None:
+    other = PreviewInfo(f"{HOST}/?{HANDOFF_PARAM}=other-secret", PLAIN_TOKEN, 3000, EXPIRES)
+
+    assert "other-secret" not in repr(other)
+
+
+def test_the_real_values_stay_readable_and_the_class_stays_frozen_with_slots() -> None:
+    info = PreviewInfo.from_payload(payload(browser_url=BROWSER_URL))
+
+    assert (info.url, info.token, info.browser_url) == (QUERY_URL, PLAIN_TOKEN, BROWSER_URL)
+    assert "__slots__" in vars(PreviewInfo)
+    assert not hasattr(info, "__dict__")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        info.token = "x"  # type: ignore[misc]
+    assert info == PreviewInfo.from_payload(payload(browser_url=BROWSER_URL))
 
 
 # 2) CLI: browser_view --------------------------------------------------------------------------

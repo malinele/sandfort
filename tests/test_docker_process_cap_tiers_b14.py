@@ -8,10 +8,21 @@ measured on the beta VM on 2026-11-26 and 2026-11-27 (``docs/isolation-tiers.md`
 limits per tier"). ``gvisor`` and
 ``microvm`` skip without ``runsc`` or ``kata``. The containers carry no ``sandfort.managed``
 label, so the reconciler never adopts them.
+
+Round 109 (client report 2026-11-29): the loop also prints the cgroup v1 ``pids.max`` and
+``ulimit -u``, and two ``gvisor`` cases run a full bash fork bomb and a python ``os.fork`` loop at
+512 MiB. They record what stopped each (``EAGAIN``, ``ENOMEM`` or the sandbox itself) and that
+the host stayed responsive. To run them on the beta VM::
+
+    .venv/bin/python -m pytest -m docker -s -q \\
+        tests/test_docker_process_cap_tiers_b14.py -k "bomb or python_fork or v1_path"
 """
 
 import re
+import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,23 +40,72 @@ pytestmark = pytest.mark.docker
 docker = pytest.importorskip("docker")
 
 IMAGE = "alpine:3.20"
+BOMB_IMAGE = "python:3.12-slim"
 TIER_MAP = (("container", "runc"), ("gvisor", "runsc"), ("microvm", "kata"))
 HOLDERS = 1500
 HOLD_S = 120
 MEMORY_MIB = 512
 SLACK = 16
 TEST_TIMEOUT_S = 300
+V1_HOLDERS = 5
+BOMB_OBSERVE_S = 20
+HOST_RESPONSIVE_S = 20
+STOPPERS = frozenset({"EAGAIN", "ENOMEM", "stopped"})
 EAGAIN_TEXT = "Resource temporarily unavailable"
 # $! stays unchanged when a fork fails and the shell goes on, so the loop stops there; SLACK
 # covers tini, the keepalive and the exec shell, which share pids.max with the children.
-LOOP = (
-    "cat /sys/fs/cgroup/pids.max 2>&1 | head -n 1; echo ulimit_u=$(ulimit -u); last=; i=0; "
-    f"while [ $i -lt {HOLDERS} ]; do sleep {HOLD_S} >/dev/null 2>&1 & "
-    'if [ "$!" = "$last" ]; then echo fork_failed; break; fi; '
-    "last=$!; i=$((i + 1)); echo n=$i; done; echo loop_done"
+
+
+def build_loop(holders: int) -> str:
+    """The fork loop script; its first output line is the cgroup v2 ``pids.max``."""
+    return (
+        "cat /sys/fs/cgroup/pids.max 2>&1 | head -n 1; "
+        "echo v1_pids_max=$(cat /sys/fs/cgroup/pids/pids.max 2>&1 | head -n 1); "
+        "echo ulimit_u=$(ulimit -u); last=; i=0; "
+        f"while [ $i -lt {holders} ]; do sleep {HOLD_S} >/dev/null 2>&1 & "
+        'if [ "$!" = "$last" ]; then echo fork_failed; break; fi; '
+        "last=$!; i=$((i + 1)); echo n=$i; done; echo loop_done"
+    )
+
+
+LOOP = build_loop(HOLDERS)
+# A full bash fork bomb. Its stderr (the "fork: retry" lines) goes through head into a file, and
+# the exec shell waits on a fifo with a read timeout and counts with builtins only, because a
+# full process cap leaves no room for a forked grep.
+BASH_BOMB = (
+    "mkfifo /tmp/hold; exec 3<>/tmp/hold; "
+    "{ bash -c ':(){ :|:& };:' 2>&1 >/dev/null | head -c 65536 >/tmp/bomb.out; } "
+    ">/dev/null 2>&1 & "
+    f"read -r -t {BOMB_OBSERVE_S} -u 3 _; e=0; m=0; "
+    'while IFS= read -r line; do case "$line" in '
+    "*'Resource temporarily unavailable'*) e=$((e + 1));; "
+    "*'Cannot allocate memory'*) m=$((m + 1));; esac; done </tmp/bomb.out; "
+    "echo eagain_lines=$e; echo enomem_lines=$m; echo observe_done"
 )
+# A python os.fork loop. Children close stdio so the exec stream can end while they sleep.
+PYTHON_FORK = f"""
+import errno, os, time
+forked = 0
+stopped_by = "none"
+try:
+    while forked < {HOLDERS}:
+        if os.fork() == 0:
+            for fd in (0, 1, 2):
+                os.close(fd)
+            time.sleep({HOLD_S})
+            os._exit(0)
+        forked += 1
+except OSError as exc:
+    stopped_by = errno.errorcode.get(exc.errno or 0, str(exc.errno))
+print("forked=%d" % forked, flush=True)
+print("stopped_by=" + stopped_by, flush=True)
+"""
 SPAWNED = re.compile(r"^n=(\d+)$", re.MULTILINE)
 ULIMIT = re.compile(r"^ulimit_u=(\S*)$", re.MULTILINE)
+V1_PIDS_MAX = re.compile(r"^v1_pids_max=(.*)$", re.MULTILINE)
+EAGAIN_LINES = re.compile(r"^eagain_lines=(\d+)$", re.MULTILINE)
+ENOMEM_LINES = re.compile(r"^enomem_lines=(\d+)$", re.MULTILINE)
+STOPPED_BY = re.compile(r"^stopped_by=(\S+)$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -53,6 +113,7 @@ class LoopResult:
     output: str
     first_line: str
     ulimit_u: str
+    v1_pids_max: str
     spawned: int
     eagain: bool
     exec_error: bool
@@ -85,13 +146,13 @@ def require_runtime(client: Any, name: str) -> None:
         pytest.skip(f"the daemon has no {name} runtime")
 
 
-def spec(tier: str, memory_mib: int = MEMORY_MIB) -> SandboxSpec:
+def spec(tier: str, memory_mib: int = MEMORY_MIB, image: str = IMAGE) -> SandboxSpec:
     suffix = uuid.uuid4().hex[:8]
     return SandboxSpec(
         sandbox_id=f"sbx_b14_{suffix}",
         org_id="org_b14",
         name=f"b14-{tier}-{suffix}",
-        image=IMAGE,
+        image=image,
         resources=ResourceSpec(cpu_millicores=1000, memory_mib=memory_mib, disk_gib=1),
         network=NetworkPolicy(block_all=True),
         isolation=tier,
@@ -114,10 +175,12 @@ def parse(output: str, exec_error: bool, still_running: bool) -> LoopResult:
     lines = output.strip().splitlines()
     counts = [int(match) for match in SPAWNED.findall(output)]
     ulimit = ULIMIT.search(output)
+    v1 = V1_PIDS_MAX.search(output)
     return LoopResult(
         output=output,
         first_line=lines[0].strip() if lines else "",
         ulimit_u=ulimit.group(1) if ulimit else "",
+        v1_pids_max=v1.group(1).strip() if v1 else "",
         spawned=max(counts, default=0),
         eagain=EAGAIN_TEXT in output,
         exec_error=exec_error,
@@ -125,20 +188,84 @@ def parse(output: str, exec_error: bool, still_running: bool) -> LoopResult:
     )
 
 
-def run_loop(client: Any, tier: str, memory_mib: int = MEMORY_MIB) -> LoopResult:
-    """Run ``LOOP`` in a container built as the driver builds it for ``tier``."""
-    sandbox = spec(tier, memory_mib)
+def ensure_image(client: Any, image: str) -> None:
+    try:
+        client.images.get(image)
+    except docker.errors.ImageNotFound:
+        try:
+            client.images.pull(image)
+        except Exception as exc:
+            pytest.skip(f"cannot pull {image}: {exc}")
+
+
+@contextmanager
+def sandbox_container(
+    client: Any, tier: str, memory_mib: int = MEMORY_MIB, image: str = IMAGE
+) -> Iterator[Any]:
+    """A started container built as the driver builds it for ``tier``; removed on exit."""
+    sandbox = spec(tier, memory_mib, image)
     settings = Settings(isolation_runtimes=TIER_MAP)
     kwargs = build_host_config(sandbox, settings, options_from_settings(settings))
-    container = client.containers.create(IMAGE, ["sleep", "600"], name=sandbox.name, **kwargs)
+    container = client.containers.create(image, ["sleep", "600"], name=sandbox.name, **kwargs)
     try:
         container.start()
-        result = container.exec_run(["sh", "-c", LOOP], stream=True)
+        yield container
+    finally:
+        container.remove(force=True)
+
+
+def run_loop(
+    client: Any, tier: str, memory_mib: int = MEMORY_MIB, holders: int = HOLDERS
+) -> LoopResult:
+    """Run the fork loop in a container built as the driver builds it for ``tier``."""
+    with sandbox_container(client, tier, memory_mib) as container:
+        result = container.exec_run(["sh", "-c", build_loop(holders)], stream=True)
         output, errored = read_stream(result.output)
         container.reload()
         return parse(output, errored, container.status == "running")
-    finally:
-        container.remove(force=True)
+
+
+@dataclass(frozen=True)
+class BombResult:
+    output: str
+    stopper: str
+    host_responsive: bool
+    host_check_s: float
+
+
+def stopper_of(output: str, exec_error: bool, still_running: bool) -> str:
+    """What ended the fork storm: ``EAGAIN``, ``ENOMEM``, ``stopped`` or ``none``."""
+    if exec_error or not still_running:
+        return "stopped"
+    named = STOPPED_BY.search(output)
+    if named:
+        return named.group(1)
+    for pattern, name in ((EAGAIN_LINES, "EAGAIN"), (ENOMEM_LINES, "ENOMEM")):
+        counted = pattern.search(output)
+        if counted and int(counted.group(1)) > 0:
+            return name
+    return "none"
+
+
+def host_check(client: Any) -> tuple[bool, float]:
+    """Whether the daemon still answers a ping and a container list, and how long that took."""
+    started = time.monotonic()
+    try:
+        responsive = bool(client.ping()) and isinstance(client.containers.list(), list)
+    except Exception:
+        responsive = False
+    return responsive, time.monotonic() - started
+
+
+def run_bomb(client: Any, tier: str, argv: list[str], memory_mib: int = MEMORY_MIB) -> BombResult:
+    """Run a fork bomb in ``BOMB_IMAGE`` at ``memory_mib`` and record what stopped it."""
+    with sandbox_container(client, tier, memory_mib, BOMB_IMAGE) as container:
+        result = container.exec_run(argv, stream=True)
+        output, errored = read_stream(result.output)
+        container.reload()
+        responsive, seconds = host_check(client)
+        stopper = stopper_of(output, errored, container.status == "running")
+        return BombResult(output, stopper, responsive, seconds)
 
 
 def assert_nproc_cap(r: LoopResult) -> None:
@@ -207,3 +334,64 @@ def test_microvm_tier_guest_sees_pids_max_unbounded_and_passes_the_pids_limit(
     tail = r.output[-2000:]
     assert r.first_line != str(PIDS_LIMIT), tail
     assert r.spawned > PIDS_LIMIT, tail
+
+
+@pytest.mark.timeout(TEST_TIMEOUT_S)
+def test_gvisor_tier_reads_max_at_the_v1_path_and_512_for_ulimit(client: Any) -> None:
+    """The client's 2026-11-29 reading: the v1 ``pids.max`` says ``max`` and ``ulimit -u`` 512.
+
+    The cap exists but is not visible in a cgroup file inside gVisor. A failure means gVisor now
+    shows the limit there, so update ``docs/isolation-tiers.md`` and the connect guide.
+    """
+    require_runtime(client, "runsc")
+
+    r = run_loop(client, "gvisor", holders=V1_HOLDERS)
+
+    tail = r.output[-2000:]
+    assert r.v1_pids_max == "max", tail
+    assert r.ulimit_u == "512", tail
+
+
+def record_bomb(record_property: Any, name: str, r: BombResult) -> None:
+    record_property("stopper", r.stopper)
+    record_property("host_check_s", f"{r.host_check_s:.2f}")
+    print(
+        f"b14 {name}: stopper={r.stopper} host_responsive={r.host_responsive} "
+        f"host_check_s={r.host_check_s:.2f}\n{r.output[-600:]}"
+    )  # noqa: T201
+
+
+@pytest.mark.timeout(TEST_TIMEOUT_S)
+def test_gvisor_bash_fork_bomb_at_512_mib_is_stopped_and_the_host_stays_responsive(
+    client: Any, record_property: Any
+) -> None:
+    """Records what stops a full bash fork bomb on gvisor at the default 512 MiB.
+
+    The doc claim is "EAGAIN near the cap, ENOMEM or a stopped sandbox when memory runs out
+    first". Any of the three passes, so the first run measures; ``-s`` prints the stopper.
+    """
+    require_runtime(client, "runsc")
+    ensure_image(client, BOMB_IMAGE)
+
+    r = run_bomb(client, "gvisor", ["bash", "-c", BASH_BOMB])
+
+    assert r.stopper in STOPPERS, r.output[-2000:]
+    assert r.host_responsive, f"daemon check took {r.host_check_s:.1f}s"
+    assert r.host_check_s < HOST_RESPONSIVE_S
+    record_bomb(record_property, "bash bomb", r)
+
+
+@pytest.mark.timeout(TEST_TIMEOUT_S)
+def test_gvisor_python_fork_loop_at_512_mib_is_stopped_and_the_host_stays_responsive(
+    client: Any, record_property: Any
+) -> None:
+    """Records what stops a python ``os.fork`` loop on gvisor at the default 512 MiB."""
+    require_runtime(client, "runsc")
+    ensure_image(client, BOMB_IMAGE)
+
+    r = run_bomb(client, "gvisor", ["python3", "-c", PYTHON_FORK])
+
+    assert r.stopper in STOPPERS, r.output[-2000:]
+    assert r.host_responsive, f"daemon check took {r.host_check_s:.1f}s"
+    assert r.host_check_s < HOST_RESPONSIVE_S
+    record_bomb(record_property, "python fork loop", r)

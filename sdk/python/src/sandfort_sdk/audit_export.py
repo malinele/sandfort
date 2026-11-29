@@ -22,13 +22,14 @@ from typing import Any
 
 from sandfort_sdk.audit_continuation import HEAD_TYPE, MAX_LINE_CHARS, SUMMARY_TYPE, TRAILER_TYPES
 from sandfort_sdk.audit_head import (
-    EXPECTED_ORG_EMPTY,
     HeadVerification,
+    check_head,
     head_binding,
     head_is_filtered,
+    head_is_unfiltered,
     trusted_key_text,
-    verify_head,
 )
+from sandfort_sdk.audit_org import AnyOrg, ExpectedOrg, check_expected_org, org_or_warn
 from sandfort_sdk.audit_scan import (
     EMPTY_EXPORT,
     ExportScan,
@@ -49,6 +50,8 @@ REASON_COUNT_MISMATCH = "count_mismatch"
 REASON_FIRST_ROW_MISMATCH = "first_row_mismatch"
 REASON_ORG_MISMATCH = "org_mismatch"
 REASON_NOT_A_CONTINUATION = "not_a_continuation"
+REASON_FILTERED_EXPORT = "filtered_export"
+REASON_COMPLETENESS_UNKNOWN = "completeness_unknown"
 __all__ = [
     "EMPTY_EXPORT",
     "HEAD_TYPE",
@@ -96,7 +99,13 @@ class ExportVerification(HeadVerification):
     ``last_row_id`` is the id of the last event row (hashed or not), ``None`` without rows.
     ``bad_line`` is the 1-based line number behind ``"malformed_row"``, ``"misplaced_trailer"``,
     ``"unchained_rows"`` (the first row without a hash) or ``"no_trailer"`` (the last non-blank
-    line), else ``None``.
+    line), else ``None``. ``filters`` holds the signed ``filters`` of a filtered head as
+    ``(name, value)`` pairs sorted by name (the values of ``from``, ``to``, ``request_id`` and
+    ``outcome`` that were given, as the server wrote them; ``dict(result.filters)`` gives a
+    mapping), ``None`` for a head that is not filtered. ``unfiltered`` is true when the signed
+    head carries ``unfiltered: true`` (a server from round 109 on made the export without any
+    filter). ``"filtered_export"`` and ``"completeness_unknown"`` (the head carries neither
+    marker) are reasons only with ``require_unfiltered``, after every other check has passed.
     """
 
     rows: int = 0
@@ -108,6 +117,8 @@ class ExportVerification(HeadVerification):
     filtered: bool = False
     previous_rows: int | None = None
     new_rows: int | None = None
+    filters: tuple[tuple[str, str], ...] | None = None
+    unfiltered: bool = False
 
 
 def _content_reason(scan: ExportScan, head: dict[str, Any]) -> str | None:
@@ -157,6 +168,22 @@ def _file_reason(
     return None
 
 
+def _signed_filters(head: dict[str, Any]) -> tuple[tuple[str, str], ...] | None:
+    """The ``filters`` of a filtered head as sorted pairs; ``None`` when it is not filtered."""
+    if not head_is_filtered(head):
+        return None
+    return tuple(sorted((head.get("filters") or {}).items()))
+
+
+def _completeness_reason(head: dict[str, Any]) -> str | None:
+    """Why ``require_unfiltered`` refuses ``head``: filtered, or no marker at all."""
+    if head_is_filtered(head):
+        return REASON_FILTERED_EXPORT
+    if not head_is_unfiltered(head):
+        return REASON_COMPLETENESS_UNKNOWN
+    return None
+
+
 def _no_trailer_result(scan: ExportScan, public_key: str | bytes) -> ExportVerification:
     return ExportVerification(
         ok=False,
@@ -177,25 +204,51 @@ def export_result(
     public_key: str | bytes,
     *,
     allow_unchained: bool = False,
-    expected_org_id: str | None = None,
+    expected_org_id: ExpectedOrg = None,
+    require_unfiltered: bool = False,
+    require_content_bound: bool = True,
 ) -> ExportVerification:
     """The head signature of ``scan`` checked against ``public_key``, then the file checks.
 
     A scan without a usable trailer fails with ``"no_trailer"`` (the key is still validated);
     ``ValueError`` for an unusable ``public_key`` or an empty ``expected_org_id``. With
     ``expected_org_id`` a signed head of another org fails with ``"expected_org_mismatch"`` and
-    the file checks do not run.
+    the file checks do not run; without it an ``UnboundOrgWarning`` is emitted, as by
+    :func:`verify_export`. With ``require_unfiltered`` a head marked filtered fails with
+    ``"filtered_export"``, and one without the ``unfiltered`` marker with
+    ``"completeness_unknown"``, once every other check has passed. A head without a content
+    binding fails with ``"not_content_bound"`` unless ``require_content_bound`` is false.
     """
-    if expected_org_id == "":
-        raise ValueError(EXPECTED_ORG_EMPTY)
+    org = org_or_warn(expected_org_id, "export_result", stacklevel=2)
+    return _checked(
+        scan, public_key, allow_unchained, org, require_unfiltered, require_content_bound
+    )
+
+
+def _checked(
+    scan: ExportScan,
+    public_key: str | bytes,
+    allow_unchained: bool,
+    expected_org_id: str | AnyOrg,
+    require_unfiltered: bool,
+    require_content_bound: bool,
+) -> ExportVerification:
+    check_expected_org(expected_org_id)
     if scan.head is None:
         return _no_trailer_result(scan, public_key)
-    head = verify_head(scan.head, public_key, expected_org_id=expected_org_id)
+    head = check_head(
+        scan.head,
+        public_key,
+        expected_org_id=expected_org_id,
+        require_content_bound=require_content_bound,
+    )
     reason = head.reason
     if head.ok:
         reason = _content_reason(scan, scan.head) or _file_reason(
             scan, head, allow_unchained, scan.head
         )
+    if reason is None and require_unfiltered:
+        reason = _completeness_reason(scan.head)
     bad_line = {
         REASON_MALFORMED_ROW: scan.malformed_line,
         REASON_MISPLACED_TRAILER: scan.misplaced_line,
@@ -220,6 +273,8 @@ def export_result(
         filtered=head_is_filtered(scan.head),
         previous_rows=scan.previous_lines if continued else None,
         new_rows=scan.line_count - scan.previous_lines if continued else None,
+        filters=_signed_filters(scan.head),
+        unfiltered=head_is_unfiltered(scan.head),
     )
 
 
@@ -229,7 +284,9 @@ def verify_export(
     *,
     allow_unchained: bool = False,
     previous: str | Iterable[str] | None = None,
-    expected_org_id: str | None = None,
+    expected_org_id: ExpectedOrg = None,
+    require_unfiltered: bool = False,
+    require_content_bound: bool = True,
 ) -> ExportVerification:
     """Check an export file against its signed ``audit_head`` trailer.
 
@@ -269,15 +326,37 @@ def verify_export(
     With ``expected_org_id`` the signed head must name that org, else the reason is
     ``"expected_org_mismatch"`` (head-level, no ``bad_line``; the file checks do not run). Without
     it a genuinely signed export of another org verifies: ``org_id`` of the result tells whose it
-    is. Not to be confused with ``"org_mismatch"``, where a row's org differs from the head's.
+    is, and an :class:`~sandfort_sdk.audit_org.UnboundOrgWarning` says that sandfort-sdk 0.2.0
+    requires the argument. :data:`~sandfort_sdk.audit_org.ANY_ORG` accepts another org's export on
+    purpose, without the warning. Not to be confused with ``"org_mismatch"``, where a row's org
+    differs from the head's.
+
+    A signed, dated head without a content binding (beta.65 and beta.66 servers) fails with
+    ``"not_content_bound"`` at the head, so the file checks do not run.
+    ``require_content_bound=False`` accepts such an archived export with the legacy checks
+    described above.
+
+    Any of the ``from``, ``to``, ``request_id`` or ``outcome`` filters marks the server's head
+    filtered (servers from round 109 on; before that only ``request_id`` and ``outcome`` did):
+    ``filtered`` is true and ``filters`` holds the signed values. Such a file is not the complete
+    log. An export without any filter gets ``unfiltered: true`` instead (``unfiltered`` is true).
+    A head with neither marker was signed before round 109, when a ``from`` or ``to`` export was
+    not marked either, so it does not say whether the file is the complete log.
+    ``require_unfiltered=True`` accepts only the ``unfiltered`` marker: a filtered head fails with
+    ``"filtered_export"`` and a head with neither marker with ``"completeness_unknown"``, both
+    checked after the signature, the org and the file checks, so a tampered file keeps its own
+    reason.
 
     Raises ``ValueError`` for an unusable file or key: an empty file, a file without any valid
     event row whose last line is no usable ``audit_head``, a malformed key (see
     :func:`scan_export`), or an empty ``expected_org_id``.
     """
-    return export_result(
+    org = org_or_warn(expected_org_id, "verify_export", stacklevel=2)
+    return _checked(
         scan_export(lines, previous),
         public_key,
-        allow_unchained=allow_unchained,
-        expected_org_id=expected_org_id,
+        allow_unchained,
+        org,
+        require_unfiltered,
+        require_content_bound,
     )

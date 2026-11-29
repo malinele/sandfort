@@ -220,9 +220,33 @@ To read and verify an organization's audit log as a reviewer, see
   read sandbox content: `sandbox.logs.read` (`GET /v1/sandboxes/{id}/logs`),
   `toolbox.fs.list`, `toolbox.fs.stat`, `toolbox.fs.download`, `toolbox.git.status`,
   `snapshot.exported` (`GET /v1/snapshots/{id}/export`) and `volume.export`
-  (`GET /v1/volumes/{id}/export`).
-  Listing and reading sandboxes, snapshots, volumes, jobs, usage and audit events, and reading
-  session command logs, is not audited.
+  (`GET /v1/volumes/{id}/export`). Reading the audit log is audited too, as `audit.exported`
+  and `audit.read` (below).
+  Listing and reading sandboxes, snapshots, volumes, jobs and usage, and reading session
+  command logs, is not audited.
+- Reads of the audit log leave rows (`src/sandfort/services/audit_reads.py`). Each row has the
+  calling key as actor and the org as target.
+  - An export (`GET /v1/audit-events/export`) writes one `audit.exported` row. The row is
+    committed before the first byte is sent, so the export contains its own row when its
+    filters admit it. A filter that does not match the row, for example a `to` before the call or
+    an `outcome` other than `success`, leaves it out of that file, and it stays on the chain. The details are `filters`, the
+    `from`, `to`, `request_id` and `outcome` values given, as text. They never hold content.
+    Exports are not coalesced. A call refused before the stream starts, for example a `to`
+    that is not after `from`, writes no row. If the row cannot be written the export fails
+    with 500 and sends nothing.
+  - A list (`GET /v1/audit-events`) or a verify (`GET /v1/audit-events/verify`) writes an
+    `audit.read` row with `route` (`list` or `verify`) in the details. A review page or a cron
+    verify polls, so at most one row is written per API key and route per hour. The calls
+    suppressed in between are counted in the next row as `reads_coalesced` (absent when nothing
+    was suppressed), and a suppressed call leaves no row. A verify checks the row its own call
+    wrote. The row records that the key read, not the filters or the cursor of the call.
+    The coalescing map is in memory and per process, like the revoked key throttle, so a
+    restart empties it and each `api` process writes its own row per hour. A call refused before
+    it reads, such as a bad cursor, writes no row.
+  - A key with `sandbox_labels` still gets 403 on all three routes, and its refusal is the
+    usual `request.denied` row. No read row is written for it.
+  - The admin commands `audit-export` and `audit-verify` read the database directly and write
+    no row.
 - A sandbox reset (`POST /v1/sandboxes/{id}/reset`) is audited as `sandbox.reset` with the
   state it started from; a reset whose driver call fails also writes `sandbox.reset_failed`
   with the (truncated) driver message.
@@ -270,7 +294,7 @@ To read and verify an organization's audit log as a reviewer, see
   | `sandbox.start_refused` | a start refused for host capacity (503), outcome `denied` |
   | `sandbox.failed`, `sandbox.reset_failed` | a driver failure after the call was accepted |
   | `sandbox.auto_stopped`, `sandbox.auto_deleted` | the idle timers |
-  | `sandbox.resized`, `sandbox.egress_updated` | a resize, and a runtime egress allowlist replacement |
+  | `sandbox.resized`, `sandbox.egress_updated` | a resize, and a runtime egress allowlist replacement. When the `egress_tls` rules change, the `egress_updated` row also carries `old_egress_tls` and `new_egress_tls` (hosts, methods and path prefixes). The `sandbox.create` row carries `egress_tls` the same way |
   | `sandbox.preview_token_created` | a preview token minted. The row holds the port, `ttl_seconds` and `expires_at`, never the token or the URL |
   | `sandbox.drift_detected`, `sandbox.orphan_removed` | the reconciler: a sandbox that stopped unexpectedly, and a container with no sandbox that was removed. For a container that exited, the row carries `exit_code` (the daemon's recorded code, or `null`) and `oom_killed` (`true`, or `null` when the runtime did not report it) |
   | `sandbox.logs.read`, `sandbox.exec.replay` | a read of logs; a replayed idempotent exec |
@@ -289,6 +313,8 @@ To read and verify an organization's audit log as a reviewer, see
   | `scim_token.created`, `scim_token.revoked` | SCIM token admin |
   | `webhook.endpoint_created`, `webhook.endpoint_updated`, `webhook.endpoint_deleted`, `webhook.redelivered`, `webhook.endpoint_disabled` | webhook admin. An update row lists the names of the changed fields (`changed`) and whether the failure count was reset, never the URL or the secret. The last is written when delivery failures disable an endpoint |
   | `audit.chain_reanchored` | an operator acknowledges historical chain findings |
+  | `audit.exported` | an export of the audit log, written before its first byte. The row holds the filters given, never content |
+  | `audit.read` | a list or verify of the audit log, at most one per key and route per hour. `route` names which, `reads_coalesced` counts the calls suppressed since the last row |
   | `request.denied`, `request.failed` | a refusal after a valid key |
 - A revoked or expired key is refused with 401 and that refusal is recorded as
   `request.denied` on the key's organization: the actor is the key, the details carry the
@@ -346,10 +372,17 @@ To read and verify an organization's audit log as a reviewer, see
     `row_id`, `hash`), binds the content of the export (below) and carries an HMAC over those
     fields with the chain key (`hmac`). The REST export (`GET /v1/audit-events/export`) ends
     with the same kind of line whenever the export holds at least one row: it names the last row
-    of that export (the newest chain row unless `to` cut the export earlier). With a
-    `request_id` or `outcome` filter the head is marked `filtered: true` and carries `filters`
-    (the filter values, as text). Only an empty export, or a server without the chain key, ends
-    in an unsigned `export_summary` line (`rows`, `filters`).
+    of that export (the newest chain row unless `to` cut the export earlier). With any of the
+    `from`, `to`, `request_id` or `outcome` filters the head is marked `filtered: true` and
+    carries `filters` (the values given, as text), so a `to` bound that cuts the newest rows
+    shows in the signed head. Since round 109 an export without any of these filters, and every
+    operator `audit-export` head, is marked `unfiltered: true` instead, covered by the HMAC and
+    the signature like `filtered`. An export marked unfiltered runs from the oldest row the
+    server still holds to the newest row the server read when it signed the export. A head
+    signed before round 109 carries neither marker, also when `from` or `to` cut the export, so
+    the absence of `filtered` does not show that an export is complete. Only an empty export, or
+    a server without the chain key, ends in an unsigned `export_summary` line (`rows`,
+    `filters`).
     Consumers of an export must skip lines whose `type` is `audit_head` or `export_summary`
     (row lines have no `type` field).
   - Content binding (round 63 and later): the head also carries `row_count` (the number of event
@@ -358,9 +391,10 @@ To read and verify an organization's audit log as a reviewer, see
     trailing newline, in order; the trailer is not included). The server computes the digest
     while it streams the lines, in constant memory. In an operator `audit-export` of several
     orgs each head covers its own org's lines only. The three fields are covered by the HMAC
-    and by the Ed25519 signature below. A head without them (older servers) still parses and
-    verifies; `verify-head` then reports `content_bound` false and a stderr note, "legacy head:
-    content not bound".
+    and by the Ed25519 signature below. A head without them (older servers) still parses. Since
+    round 109 `verify-head` fails it as `not_content_bound` unless `--allow-legacy-head` is
+    given, and then reports `content_bound` false and a stderr note, "legacy head: content not
+    bound".
   - `audit-verify --head <export file>` checks every head's HMAC and that the live chain
     still reaches each head row with the same hash, which detects truncation of the newest
     rows; a bad HMAC is `head_invalid`, a missing or changed head row is `head_missing`. It
@@ -458,7 +492,13 @@ To read and verify an organization's audit log as a reviewer, see
      `signature` (does not verify), `key_mismatch` (the head names another public key than the
      one you trust), `undated` (the signature verifies but `signed_at` is absent, has no UTC
      offset or is before 1970-01-02) and `future_signed_at` (`signed_at` is more than 5
-     minutes ahead of the local clock).
+     minutes ahead of the local clock). With `--expect-org <org_id>`, `expected_org_mismatch`
+     comes after the signature and before `signed_at`: the signed head names another org, or
+     none. Last comes `not_content_bound` (round 109): the signature and `signed_at` hold, but
+     the head carries no content binding. Only beta.65 and beta.66 servers wrote such heads
+     (heads before beta.65 fail as `undated`). `--allow-legacy-head` (Python SDK
+     `require_content_bound=False`, TypeScript SDK `requireContentBound: false`) accepts it for
+     an archived export, with the legacy limits described below.
   2. When the head binds the content (round 63 and later), right after the signature:
      `count_mismatch` (the number of event lines differs from `row_count`: rows were removed or
      added), `content_mismatch` (the count is right, but the SHA-256 over the exact bytes of the
@@ -477,8 +517,8 @@ To read and verify an organization's audit log as a reviewer, see
   8. `chain_break`: a row's `prev_hash` is not the `hash` of the row before it in the file
      (the first row's `prev_hash` is not checked, since an export may start mid-chain). The
      first such row is reported as `first_break`. Not checked for a head marked `filtered`
-     (an export cut by `request_id` or `outcome` is not a contiguous run of the chain); the
-     output says so, and `first_break` stays null.
+     (an export with a `from`, `to`, `request_id` or `outcome` filter need not be a contiguous
+     run of the chain); the output says so, and `first_break` stays null.
   9. `unchained_rows`: a row carries no `hash`. Server exports always carry hashes, so this
      means rows were stripped of them. `--allow-unchained` accepts rows without a hash that
      come before the first hashed row (a prefix nobody has chained); they are counted, and a
@@ -488,11 +528,35 @@ To read and verify an organization's audit log as a reviewer, see
       export that starts at another row). On success the output reports `previous_rows` and
       `new_rows`, the number of rows added since. The earlier file is not itself verified;
       verify it on its own.
+  11. With `--require-complete` (SDK: `require_unfiltered=True`), only a head marked
+      `unfiltered` passes. `filtered_export`: the head is marked `filtered`, so the file is not
+      the complete log. `completeness_unknown`: the head carries neither marker, because a
+      server before round 109 signed it (such a server marked a `from` or `to` export with
+      nothing either), so take a new export. Both are checked last, so a tampered file keeps
+      its own reason.
+
+  The org (round 109). The server signs the heads of every org with one platform-wide key
+  (`SANDFORT_AUDIT_SIGNING_KEY`), so a genuine export of org B verifies under that key as well
+  as org A's. Only the `org_id` inside the signed head tells them apart. `verify-head` without
+  `--expect-org` still checks no org, so another org's file passes and `org_id` in the output
+  says whose it is, and the command prints a stderr note that from sandfort-sdk 0.2.0 it
+  requires `--expect-org` or `--any-org`. `--any-org` accepts any org on purpose and prints no
+  note. The SDK free functions behave the same way: without an org the Python `verify_head`,
+  `verify_export` and `export_result` emit `UnboundOrgWarning` (a `UserWarning`), and the
+  TypeScript `verifyHead` and `verifyExport` emit a process warning with code
+  `SANDFORT_UNBOUND_ORG`. sandfort-sdk 0.2.0 and `@sandfort/sdk` 0.3.0 require the org.
+  `ANY_ORG` (Python) and `anyOrg: true` (TypeScript) are the explicit way to check any org.
+  The `client.audit` facades of both SDKs default the expected org to the caller's own, which
+  they read once per facade from `GET /v1/auth/whoami` (`src/sandfort/api/routes/whoami.py`).
+  That route answers any valid key, an `audit:read`-only key included, with `org_id`, `key_id`
+  and the sorted `scopes`, and writes no audit row. A server before round 109 has no such route
+  and answers 404, so pass the org or `ANY_ORG` there. The key stays platform-wide: the org is
+  inside the signed payload, so a key per org would add key distribution without adding proof.
 
   One more reason replaces all of the above: `no_trailer`, when the file has event rows but
   its last line is not a usable `audit_head` (missing, junk, an extra row after the trailer);
   `first_break` is null there. `--head-only` checks the signature and `signed_at` alone and
-  skips the rows (not combinable with `--previous`).
+  skips the rows (not combinable with `--previous` or `--require-complete`).
 
   Exit codes. Exit 0 when every check passes. Exit 3 when a check fails; the reason is printed
   (`error: export not verified (<reason>)`), and `--json` carries it in `reason`. A file with a
@@ -506,9 +570,12 @@ To read and verify an organization's audit log as a reviewer, see
 
   On success the command prints one stderr line: what was proven (the signature with the age of
   `signed_at`, the content digest, count and first row, each row's org and the last row, the
-  linkage between neighbouring rows) and what was not (the keyed row hashes, and that this is
-  the newest export). A legacy head adds "legacy head: content not bound"; a filtered head
-  adds a note that linkage was not checked.
+  linkage between neighbouring rows) and what was not (the keyed row hashes, that this is the
+  newest export, for a filtered export that it is the complete log, and for a head with
+  neither marker that its completeness is known). A head marked unfiltered adds the marker to
+  what was proven. A legacy head accepted with `--allow-legacy-head` adds
+  "legacy head: content not bound". A filtered head adds a note that names its filters and says
+  that linkage was not checked.
 
   What it proves and what it does not. With a head from round 63 or later, a verified file is
   exactly the sequence of event lines the server signed at `signed_at`: the signed digest,
@@ -522,12 +589,16 @@ To read and verify an organization's audit log as a reviewer, see
   - Freshness. An older, genuinely signed export still verifies: check `signed_at`, and of two
     signed heads the later `signed_at` is the newer one. `--previous` shows that a later
     export extends an earlier one, not that it is the newest.
-  - For a legacy head (before round 63) the client check binds only the last row to the signed
-    head, plus the linkage between neighbouring rows: rows before the last can be replaced or
+  - For a legacy head (before round 63, accepted only with `--allow-legacy-head`) the client
+    check binds only the last row to the signed head, plus the linkage between neighbouring rows: rows before the last can be replaced or
     removed by someone who rewrites `prev_hash` and `hash` consistently, and an edit of a row's
     content that keeps its `hash` and `prev_hash` passes.
-  - A filtered export (`filtered: true`) binds its content but not that the rows are all of
-    the matching rows in the chain.
+  - A filtered export (`filtered: true`, set by any of `from`, `to`, `request_id` or `outcome`)
+    binds its content but not that the rows are all of the matching rows in the chain, and it
+    is not the complete log. `verify-head --require-complete` (Python SDK
+    `require_unfiltered=True`, TypeScript SDK `requireUnfiltered: true`) fails it with reason
+    `filtered_export`, and fails a head with neither marker with reason
+    `completeness_unknown`.
 
   `audit-verify --head <file> --public-key <key>` also checks each head's signature against
   the live chain; an unsigned head or a bad signature is `head_invalid`. It accepts heads with
@@ -539,9 +610,11 @@ To read and verify an organization's audit log as a reviewer, see
   `python -m sandfort.admin_cli doctor`.
 - An export ends in a signed head when the server has the chain key and the export holds at
   least one row (`src/sandfort/api/routes/audit.py`, `_export_lines`). The head names the last
-  row of the export and its digest; with a `request_id` or `outcome` filter it is marked
-  `filtered`. An empty export, or a server without the chain key, ends in an unsigned
-  `export_summary` that names no row, and `verify-head` exits 2 on it.
+  row of the export and its digest, and any of the `from`, `to`, `request_id` or `outcome`
+  filters marks it `filtered`. An export with none of them is marked `unfiltered`
+  (`src/sandfort/services/audit_head_markers.py`). An empty export, or a server without the
+  chain key, ends in an unsigned `export_summary` that names no row, and `verify-head` exits 2
+  on it.
 - `audit-verify` and an unkeyed newest row (`src/sandfort/services/audit_chain.py`): with the
   chain key set, a chain whose newest row is unkeyed is reported as a `hash_mismatch` finding
   and `audit-verify` exits 3. It is an alarm, not a calm verdict: either the key was enabled

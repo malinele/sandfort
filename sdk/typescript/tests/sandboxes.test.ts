@@ -201,9 +201,9 @@ describe("sandbox lifecycle calls", () => {
   it("percent-encodes the sandbox id in the path", async () => {
     const { client, requests } = clientFor([ok(sandbox("started"))]);
 
-    await client.getSandbox("a/b");
+    await client.getSandbox("a?b");
 
-    expect(at(requests, 0).url).toBe("http://sf.test/v1/sandboxes/a%2Fb");
+    expect(at(requests, 0).url).toBe("http://sf.test/v1/sandboxes/a%3Fb");
   });
 
   it("surfaces typed API errors", async () => {

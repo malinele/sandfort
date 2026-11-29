@@ -1,5 +1,6 @@
 """B27 addendum: the SDK warns when an http:// base url to a remote host would send the key."""
 
+import re
 import sys
 import warnings
 from collections.abc import Callable
@@ -152,3 +153,56 @@ def test_cli_open_client_is_quiet_for_loopback(
     cli_environment(monkeypatch, tmp_path, LOOPBACK_HTTP)
 
     assert record(lambda: config.open_client().close()) == []
+
+
+# --- phase 1 of the refusal (round 109): allow_insecure_http declares intent ---------------
+
+
+@pytest.mark.parametrize("url", REMOTE_CLIENT_URLS)
+def test_allow_insecure_http_silences_the_warning_of_the_client(url: str) -> None:
+    assert record(lambda: Client(url, KEY, allow_insecure_http=True).close()) == []
+
+
+@pytest.mark.parametrize("url", REMOTE_CLIENT_URLS)
+async def test_allow_insecure_http_silences_the_warning_of_the_async_client(url: str) -> None:
+    with warnings.catch_warnings(record=True) as records:
+        warnings.simplefilter("always")
+        client = AsyncClient(url, KEY, allow_insecure_http=True)
+    await client.aclose()
+
+    assert insecure(records or []) == []
+
+
+@pytest.mark.parametrize("url", [*QUIET_CLIENT_URLS, *REMOTE_CLIENT_URLS])
+def test_allow_insecure_http_is_a_keyword_that_any_base_url_accepts(url: str) -> None:
+    Client(url, KEY, allow_insecure_http=True).close()
+    with pytest.raises(TypeError):
+        Client(url, KEY, True)  # type: ignore[misc]  # keyword only: the third slot is timeout
+
+
+def test_the_flag_is_off_by_default_and_the_client_still_does_not_refuse() -> None:
+    found = record(lambda: Client(REMOTE_HTTP, KEY, allow_insecure_http=False).close())
+
+    assert len(found) == 1
+
+
+def test_the_warning_names_the_flag_and_the_planned_refusal() -> None:
+    found = record(lambda: warn_if_insecure_base_url(REMOTE_HTTP))
+
+    text = str(found[0].message)
+    assert "allow_insecure_http" in text
+    assert re.search(r"later minor release.{0,40}refus", text)
+    assert "clear text" in text
+    assert KEY not in text
+
+
+def test_the_function_stays_quiet_with_the_flag_for_a_remote_host() -> None:
+    assert record(lambda: warn_if_insecure_base_url(REMOTE_HTTP, allow_insecure_http=True)) == []
+
+
+def test_the_flag_never_turns_a_warning_into_an_error_for_loopback() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", InsecureBaseUrlWarning)
+        Client(LOOPBACK_HTTP, KEY, allow_insecure_http=True).close()
+        with pytest.raises(InsecureBaseUrlWarning):
+            Client(REMOTE_HTTP, KEY)

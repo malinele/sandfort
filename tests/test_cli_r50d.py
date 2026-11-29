@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "sdk" / "python" / "src"))
 sys.path.insert(0, str(ROOT / "cli" / "src"))
 
 import pytest  # noqa: E402
-from sandfort_cli import cmd_cmd, exec_cmd, keys, sandboxes  # noqa: E402
+from sandfort_cli import cmd_cmd, create_cmd, exec_cmd, keys, sandbox_cmd  # noqa: E402
 from sandfort_cli.main import create_app  # noqa: E402
 from sandfort_sdk import NotFound  # noqa: E402
 from sandfort_sdk.models import ExecResult, PreviewInfo  # noqa: E402
@@ -102,7 +102,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> FakeClient:
         fake.opened += 1
         yield fake
 
-    for module in (sandboxes, exec_cmd, cmd_cmd, keys):
+    for module in (create_cmd, sandbox_cmd, exec_cmd, cmd_cmd, keys):
         monkeypatch.setattr(module, "open_client", opened)
     return fake
 

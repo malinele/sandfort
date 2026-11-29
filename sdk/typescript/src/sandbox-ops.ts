@@ -8,6 +8,7 @@
  * transport and a function that wraps a returned record into a `Sandbox` handle.
  */
 
+import { egressTlsPayload, type EgressTlsRule } from "./egress-tls.js";
 import { InvalidResponseError, TransportError, withRequestId } from "./errors.js";
 import { eventJson, streamedError, withReplyId } from "./contexts.js";
 import {
@@ -24,11 +25,11 @@ import {
   type SandboxInfo,
 } from "./models.js";
 import { callArgs, type CallOptions } from "./resilience.js";
-import { withHiddenSecret } from "./secret.js";
+import { withHiddenSecret, withMaskedUrls } from "./secret.js";
 import { SseDecoder, type SseFrame } from "./sse.js";
 import { streamReadFailure } from "./stream-failure.js";
 import type { Transport } from "./transport.js";
-import { fail, requireInteger, requireNonBlank } from "./validation.js";
+import { fail, requireInteger, requireNonBlank, requirePathSegment } from "./validation.js";
 import type { Sandbox } from "./sandbox.js";
 
 const SANDBOXES = "/v1/sandboxes";
@@ -82,6 +83,13 @@ export interface UpdateSandboxOptions extends CallOptions {
    * policy forbids the change. The proxy applies the new list within its cache window.
    */
   egressAllowlist?: readonly string[];
+  /**
+   * Replaces the `egressTls` rules of a sandbox created with them (an empty list counts), and
+   * raises `egressPolicyGeneration` by 1 when they change. A sandbox created without `egressTls`
+   * answers 409 `INVALID_STATE`, a host that is not an entry of the allowlist the sandbox ends
+   * up with answers 422, and `null` is not accepted: the rules cannot be removed.
+   */
+  egressTls?: readonly EgressTlsRule[];
 }
 
 /** New resources of a stopped sandbox; fields left out keep their value. */
@@ -102,14 +110,15 @@ export interface PreviewToken {
   /**
    * Not enumerable: it stays out of `JSON.stringify`, `Object.keys` and `console.log`, and a
    * copy (spread, `Object.assign`, `structuredClone`) does not carry it. Read it at once.
+   * `JSON.stringify` and `util.inspect` print `url` and `browserUrl` with `***` for the token.
    */
   readonly token: string;
   url: string;
   /**
    * Set only when the server's preview origin is HTTPS. Open it in a browser: the token sits in
    * its fragment, so no request line or access log holds it. Use `url` or the
-   * `Sandfort-Preview-Token` request header from scripts. Enumerable like `url`, and it holds
-   * the same token, so do not log it.
+   * `Sandfort-Preview-Token` request header from scripts. Enumerable like `url`. A spread or
+   * `Object.assign` copy does not keep the masking of either, so do not log such a copy.
    */
   browserUrl?: string;
   port: number;
@@ -164,7 +173,7 @@ function requireLabels(labels: Readonly<Record<string, string>>): void {
 }
 
 export function updateBody(options: UpdateSandboxOptions): Record<string, unknown> {
-  const { labels, autoStopMinutes, autoDeleteMinutes, egressAllowlist } = options;
+  const { labels, autoStopMinutes, autoDeleteMinutes, egressAllowlist, egressTls } = options;
   if (labels !== undefined && labels !== null) requireLabels(labels);
   if (egressAllowlist !== undefined && !Array.isArray(egressAllowlist)) {
     fail("egressAllowlist must be an array of host names, domains or CIDR ranges");
@@ -180,10 +189,11 @@ export function updateBody(options: UpdateSandboxOptions): Record<string, unknow
     auto_delete_minutes: autoDeleteMinutes,
     public: options.public,
     egress_allowlist: egressAllowlist === undefined ? undefined : [...egressAllowlist],
+    egress_tls: egressTls === undefined ? undefined : egressTlsPayload(egressTls),
   });
   if (Object.keys(body).length === 0) {
     fail(
-      "updateSandbox needs at least one of labels, autoStopMinutes, autoDeleteMinutes, public, egressAllowlist",
+      "updateSandbox needs at least one of labels, autoStopMinutes, autoDeleteMinutes, public, egressAllowlist, egressTls",
     );
   }
   return body;
@@ -220,12 +230,13 @@ export function previewTokenFromPayload(data: unknown): PreviewToken {
   const raw = asRecord(data, what);
   const token = requiredString(raw, "token", what);
   const browserUrl = optionalString(raw, "browser_url");
-  const info = {
+  const fields = {
     url: requiredString(raw, "url", what),
     ...(browserUrl === undefined ? {} : { browserUrl }),
     port: requiredNumber(raw, "port", what),
     expiresAt: requiredTimestamp(raw["expires_at"], what),
   };
+  const info = withMaskedUrls(fields, ["url", "browserUrl"], token);
   return withHiddenSecret(info, "token", token) as PreviewToken;
 }
 
@@ -296,7 +307,7 @@ export class SandboxOps {
   }
 
   /** Replace the container with a fresh one from the same image (a started or stopped sandbox). */
-  reset(sandboxId: string, call: CallOptions = {}): Promise<Sandbox> {
+  async reset(sandboxId: string, call: CallOptions = {}): Promise<Sandbox> {
     return this.#sandbox("POST", this.#path(sandboxId, "/reset"), { ...callArgs(call) });
   }
 
@@ -347,8 +358,7 @@ export class SandboxOps {
   }
 
   #path(sandboxId: string, tail = ""): string {
-    requireNonBlank(sandboxId, "sandboxId");
-    return `${SANDBOXES}/${encodeURIComponent(sandboxId)}${tail}`;
+    return `${SANDBOXES}/${requirePathSegment(sandboxId, "sandboxId")}${tail}`;
   }
 
   async *#follow(
@@ -357,14 +367,13 @@ export class SandboxOps {
     commandId: string,
     options: FollowCommandLogsOptions,
   ): AsyncGenerator<FollowLogEvent, void, undefined> {
-    requireNonBlank(sessionId, "sessionId");
-    requireNonBlank(commandId, "commandId");
+    const session = requirePathSegment(sessionId, "sessionId");
+    const command = requirePathSegment(commandId, "commandId");
     if (options.offset !== undefined) {
       requireInteger(options.offset, "offset", 0, Number.MAX_SAFE_INTEGER);
     }
     const toolbox = this.#path(sandboxId, "/toolbox/process/sessions");
-    const command = `${encodeURIComponent(sessionId)}/commands/${encodeURIComponent(commandId)}`;
-    const path = `${toolbox}/${command}/logs/follow`;
+    const path = `${toolbox}/${session}/commands/${command}/logs/follow`;
     const response = await this.#transport.openStream("GET", path, {
       query: { offset: options.offset },
       ...callArgs(options),

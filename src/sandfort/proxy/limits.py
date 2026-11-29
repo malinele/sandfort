@@ -21,6 +21,7 @@ from anyio.lowlevel import checkpoint
 from starlette.types import Receive, Send
 
 from sandfort.config import Settings
+from sandfort.proxy.idle import next_chunk
 from sandfort.proxy.streaming import _until_done
 
 logger = logging.getLogger(__name__)
@@ -72,11 +73,20 @@ class PreviewSlot:
 class PreviewLimits:
     """Counts the open preview requests and bridges per sandbox and in the process."""
 
-    def __init__(self, per_sandbox: int, total: int, header_timeout_s: float = 0.0) -> None:
+    def __init__(
+        self,
+        per_sandbox: int,
+        total: int,
+        header_timeout_s: float = 0.0,
+        idle_timeout_s: float = 0.0,
+    ) -> None:
         if per_sandbox < 0 or total < 0:
             raise ValueError("preview concurrency caps must be 0 (no cap) or more")
         if header_timeout_s < 0:
             raise ValueError("the preview header wait must be 0 (no bound) or more seconds")
+        if idle_timeout_s < 0:
+            raise ValueError("the preview idle bound must be 0 (no bound) or more seconds")
+        self.idle_timeout_s = idle_timeout_s  # seconds without data, 0 = no bound
         self.per_sandbox = per_sandbox
         self.total = total
         self.header_timeout_s = header_timeout_s  # seconds, 0 = no bound
@@ -89,6 +99,7 @@ class PreviewLimits:
             settings.preview_max_concurrent_per_sandbox,
             settings.preview_max_concurrent,
             settings.preview_response_header_timeout_s,
+            settings.preview_idle_timeout_s,
         )
 
     def active(self, sandbox_id: str | None = None) -> int:
@@ -165,25 +176,30 @@ async def send_upstream(
     return responses[0]
 
 
-async def relay_response_body(response: httpx.Response, send: Send, receive: Receive) -> None:
-    """Send the upstream body until it ends or the client disconnects.
+async def relay_response_body(
+    response: httpx.Response, send: Send, receive: Receive, idle_s: float = 0.0
+) -> None:
+    """Send the upstream body until it ends, the client disconnects or it is idle for ``idle_s``.
 
     uvicorn drops writes to a closed connection without cancelling the app, so an endless
-    upstream body would keep relaying after the client left. An upstream error mid-body is
-    logged and cuts the response.
+    upstream body would keep relaying after the client left. An upstream error mid-body, or
+    ``idle_s`` seconds without a chunk (0 is no bound), is logged and cuts the response.
     """
     async with anyio.create_task_group() as group:
-        group.start_soon(_until_done, group.cancel_scope, partial(_relay, response, send))
+        group.start_soon(_until_done, group.cancel_scope, partial(_relay, response, send, idle_s))
         group.start_soon(_until_done, group.cancel_scope, partial(_disconnected, receive))
 
 
-async def _relay(response: httpx.Response, send: Send) -> None:
+async def _relay(response: httpx.Response, send: Send, idle_s: float) -> None:
+    chunks = response.aiter_raw()
     try:
-        async for chunk in response.aiter_raw():
+        while (chunk := await next_chunk(chunks, idle_s)) is not None:
             await send({"type": "http.response.body", "body": chunk, "more_body": True})
         await send({"type": "http.response.body", "body": b"", "more_body": False})
     except httpx.HTTPError as exc:  # mid-body: the status is sent, so the response is cut
         logger.warning("preview upstream stream broke: %s", type(exc).__name__)
+    except TimeoutError:  # the same cut: no end of body is sent, so the client sees a break
+        logger.warning("preview upstream stream idle for %s s, closed", idle_s)
 
 
 async def _disconnected(receive: Receive) -> None:

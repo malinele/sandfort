@@ -1,4 +1,9 @@
-"""Warn when ``base_url`` sends the api key over plain http to a host that is not loopback."""
+"""Warn when ``base_url`` sends the api key over plain http to a host that is not loopback.
+
+Deprecation, phase 1: ``allow_insecure_http=True`` on the clients declares the choice and
+silences the warning. A later minor release (sandfort-sdk 0.2.0) refuses such a url unless
+that flag is set. Nothing is refused yet.
+"""
 
 import ipaddress
 import warnings
@@ -11,7 +16,8 @@ CALLER_STACKLEVEL = 3
 
 class InsecureBaseUrlWarning(UserWarning):
     """``base_url`` is ``http://`` for a host that is not loopback, so ``Authorization`` is sent
-    in clear text. Use ``https://``, or filter this class for a trusted private network."""
+    in clear text. Use ``https://``, or pass ``allow_insecure_http=True`` for a trusted private
+    network. A later minor release refuses the url without that flag."""
 
 
 def insecure_host(base_url: str) -> str | None:
@@ -37,14 +43,21 @@ def insecure_host(base_url: str) -> str | None:
     return host
 
 
-def warn_if_insecure_base_url(base_url: str, *, stacklevel: int = CALLER_STACKLEVEL) -> None:
-    """Emit :class:`InsecureBaseUrlWarning` for an ``http://`` base url to a remote host."""
+def warn_if_insecure_base_url(
+    base_url: str, *, allow_insecure_http: bool = False, stacklevel: int = CALLER_STACKLEVEL
+) -> None:
+    """Emit :class:`InsecureBaseUrlWarning` for an ``http://`` base url to a remote host.
+
+    ``allow_insecure_http=True`` means the caller chose it, so nothing is emitted.
+    """
     host = insecure_host(base_url)
-    if host is None:
+    if host is None or allow_insecure_http:
         return
     warnings.warn(
         f"base_url uses http:// for host {host!r}, so the api key is sent in clear text. "
-        "Use https://, or filter InsecureBaseUrlWarning if the network is private and trusted.",
+        "Use https://, or pass allow_insecure_http=True if the network is private and trusted. "
+        "A later minor release will refuse an http:// base_url to a remote host unless "
+        "allow_insecure_http=True is passed.",
         InsecureBaseUrlWarning,
         stacklevel=stacklevel,
     )

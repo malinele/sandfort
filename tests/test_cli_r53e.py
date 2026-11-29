@@ -270,8 +270,10 @@ def command_data(variant: str, state: str) -> dict[str, Any]:
 
 
 def cmd_start_built(variant: str) -> Built:
+    # The session id goes into the next request path, and the SDK refuses an id that holds a
+    # slash (B66), so the hostile id keeps its terminal sequences but not the url with slashes.
     session = {
-        "id": text("ses", variant),
+        "id": text("ses", variant).split(" https:")[0],
         "sandbox_id": SID,
         "state": "open",
         "created_at": CREATED,

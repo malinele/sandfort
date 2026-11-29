@@ -18,6 +18,7 @@ from rich.console import Console
 from rich.text import Text
 from sandfort_sdk import (
     ApiError,
+    InvalidPathSegment,
     InvalidResponseError,
     IsolationInfo,
     RequestTimedOut,
@@ -1229,11 +1230,14 @@ def _exception_chain(exc: BaseException) -> Iterator[BaseException]:
 
 def never_sent(exc: BaseException) -> bool:
     """True when no request of the failed step reached the server: a connect failure, a timeout
-    before sending, a :class:`CliError` with ``client=True`` unless an SDK error in its chain
-    reached the server. An ambiguous name is found in a list reply, so it is never one."""
+    before sending, an id refused as a path segment, a :class:`CliError` with ``client=True``
+    unless an SDK error in its chain reached the server. An ambiguous name is found in a list
+    reply, so it is never one."""
     if isinstance(exc, CliError):
         chained = (e for e in _exception_chain(exc) if isinstance(e, SandfortSDKError))
         return exc.client and all(never_sent(e) for e in chained)
+    if isinstance(exc, InvalidPathSegment):
+        return True
     if isinstance(exc, RequestTimedOut):
         return not exc.request_sent
     return isinstance(exc, TransportError) and isinstance(exc.__cause__, httpx.ConnectError)

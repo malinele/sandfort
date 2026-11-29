@@ -10,7 +10,7 @@ URL that a log or a browser history can keep. Section 10 records what the code d
 - `POST /v1/sandboxes/{id}/preview-tokens` mints a token bound to the org, the sandbox and one
   port, multi-use until `expires_at` (60 seconds to 7 days, `MAX_TTL_S` in
   `src/sandfort/api/routes/sandbox_preview.py`). `preview_url` there returns
-  `<scheme>://<port>-<sandbox-id>.<preview domain>?sandfort_preview_token=<token>`. The store
+  `<scheme>://<port>-<sandbox-id>.<preview domain>/?sandfort_preview_token=<token>`. The store
   is in memory and keeps only a SHA-256 digest (`InMemoryPreviewTokenStore`,
   `src/sandfort/proxy/tokens.py`, built in `src/sandfort/api/wiring.py`). Nothing revokes a token.
 - The proxy reads the token from the `TOKEN_PARAM` query parameter or the `__Host-` cookie

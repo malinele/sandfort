@@ -90,6 +90,10 @@ class SandboxRow(TimestampMixin, VersionMixin, Base):
     egress_allowlist: Mapped[list[str] | None] = mapped_column(
         JSON(none_as_null=True), nullable=True
     )
+    # JSON list of {host, methods, path_prefixes} rules; SQL NULL: the sandbox has no egress_tls.
+    egress_tls: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     # The snapshot id or image reference the create named; NULL for older rows or no snapshot.
     snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Why the sandbox stopped (domain STOP_CAUSES, never "unknown"); NULL when not stopped.

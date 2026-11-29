@@ -13,13 +13,20 @@ import {
 import {
   NO_STATUS_KEY,
   STATUS_KEY,
-  checkExpectedOrg,
+  checkHead,
   parseHead,
-  verifyHead,
   type HeadRecord,
   type HeadVerification,
   type VerifyHeadOptions,
 } from "./audit-head.js";
+import {
+  ANY_ORG_CHECK,
+  WHOAMI_PATH,
+  checkOrgOptions,
+  orgFromWhoami,
+  type OrgCheck,
+  type OrgOptions,
+} from "./audit-org.js";
 import { scanExport } from "./audit-scan.js";
 import {
   auditEventFromPayload,
@@ -119,6 +126,8 @@ function auditExportQuery(filters: AuditExportFilters): Query {
 
 export class Audit {
   readonly #transport: Transport;
+  /** The caller's org from `GET /v1/auth/whoami`, kept after the first read. */
+  #callerOrg: string | null = null;
 
   constructor(transport: Transport) {
     this.#transport = transport;
@@ -175,34 +184,59 @@ export class Audit {
    * Check the Ed25519 signature of an export's `audit_head` trailer line (see `verifyHead`).
    * `publicKey` is the trust anchor, or `"status"` to read it from `GET /v1/status` (one request,
    * made only for that value, and only after the line parsed). Throws `ValidationError` when the
-   * server publishes no key. `expectedOrgId` makes a signed head of another org fail with
-   * `"expected_org_mismatch"`; an empty one throws `ValidationError` before any request.
+   * server publishes no key. The signed head must name `expectedOrgId`, by default the caller's
+   * own org from `GET /v1/auth/whoami` (read on the first call that needs it, then kept), else the
+   * reason is `"expected_org_mismatch"`. `anyOrg: true` accepts any org and makes no request. An
+   * empty `expectedOrgId`, or one with `anyOrg`, throws `ValidationError` before any request. A
+   * server without the whoami route (before round 109) answers 404: pass the org or `anyOrg`.
+   * `requireContentBound: false` accepts a head of beta.65 or beta.66 (`"not_content_bound"`).
    */
   async verifyHead(
     headLine: string | HeadRecord,
     publicKey: TrustedKey,
     options: VerifyHeadOptions & CallOptions = {},
   ): Promise<HeadVerification> {
-    if (publicKey !== STATUS_KEY) return verifyHead(headLine, publicKey, options);
+    checkOrgOptions(options);
     parseHead(headLine); // a bad line fails before any request
-    checkExpectedOrg(options.expectedOrgId); // before the status request
-    return verifyHead(headLine, await this.#statusKey(options), options);
+    const key = publicKey === STATUS_KEY ? await this.#statusKey(options) : publicKey;
+    const org = await this.#expectedOrg(options, options);
+    return checkHead(headLine, key, org, options.requireContentBound ?? true);
   }
 
   /**
    * Check an export against its signed trailer (see `verifyExport`). `lines` is the whole body or
    * its lines, e.g. `client.audit.exportLines()`. `publicKey` is the trust anchor, or `"status"`
-   * to read it from `GET /v1/status` once the file has been read.
+   * to read it from `GET /v1/status` once the file has been read. The org defaults to the
+   * caller's, as for `verifyHead`, and `anyOrg: true` accepts any org. `requireUnfiltered` fails a
+   * filtered export with `"filtered_export"` and a head without the `unfiltered` marker with
+   * `"completeness_unknown"`. `requireContentBound: false` accepts a head that binds no content.
    */
   async verifyExport(
     lines: LineSource,
     publicKey: TrustedKey,
     options: VerifyExportOptions & CallOptions = {},
   ): Promise<ExportVerification> {
-    checkExpectedOrg(options.expectedOrgId);
+    checkOrgOptions(options);
     const scan = await scanExport(lines, options.previous ?? null);
     const key = publicKey === STATUS_KEY ? await this.#statusKey(options) : publicKey;
-    return exportResult(scan, key, options.allowUnchained ?? false, options.expectedOrgId);
+    return exportResult(scan, key, {
+      allowUnchained: options.allowUnchained ?? false,
+      expectedOrg: await this.#expectedOrg(options, options),
+      requireUnfiltered: options.requireUnfiltered ?? false,
+      requireContentBound: options.requireContentBound ?? true,
+    });
+  }
+
+  /** The org to check: the named one, `ANY_ORG_CHECK` for `anyOrg`, else the caller's (read once). */
+  async #expectedOrg(options: OrgOptions, call: CallOptions): Promise<OrgCheck> {
+    checkOrgOptions(options);
+    if (typeof options.expectedOrgId === "string") return options.expectedOrgId;
+    if (options.anyOrg === true) return ANY_ORG_CHECK;
+    if (this.#callerOrg === null) {
+      const reply = await this.#transport.request("GET", WHOAMI_PATH, { ...callArgs(call) });
+      this.#callerOrg = orgFromWhoami(reply);
+    }
+    return this.#callerOrg;
   }
 
   async #statusKey(call: CallOptions): Promise<string> {

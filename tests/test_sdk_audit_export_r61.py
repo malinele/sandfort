@@ -8,6 +8,7 @@ to the previous one. Signed fixtures use a test Ed25519 key, as in ``test_sdk_au
 
 import base64
 import dataclasses
+import functools
 import hashlib
 import json
 import sys
@@ -23,13 +24,36 @@ import pytest  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat  # noqa: E402
 from sandfort_sdk import (  # noqa: E402
+    ANY_ORG,
     AsyncAudit,
     Audit,
     ExportVerification,
     HeadVerification,
-    verify_export,
 )
+from sandfort_sdk import verify_export as sdk_verify_export  # noqa: E402
 from sandfort_sdk._transport import AsyncTransport, SyncTransport, client_kwargs  # noqa: E402
+
+# These heads predate the content binding (round 63): the file checks below run with the
+# beta.65/66 escape and without the org check. Round 109 tests both defaults.
+LEGACY: dict[str, Any] = {"expected_org_id": ANY_ORG, "require_content_bound": False}
+
+
+@functools.wraps(sdk_verify_export)
+def verify_export(*args: Any, **kwargs: Any) -> ExportVerification:
+    return sdk_verify_export(*args, **{**LEGACY, **kwargs})
+
+
+class LegacyAudit(Audit):
+    @functools.wraps(Audit.verify_export)
+    def verify_export(self, *args: Any, **kwargs: Any) -> ExportVerification:
+        return super().verify_export(*args, **{**LEGACY, **kwargs})
+
+
+class LegacyAsyncAudit(AsyncAudit):
+    @functools.wraps(AsyncAudit.verify_export)
+    async def verify_export(self, *args: Any, **kwargs: Any) -> ExportVerification:
+        return await super().verify_export(*args, **{**LEGACY, **kwargs})
+
 
 BASE = "http://sandfort.test"
 KEY = "sf_test_key"
@@ -372,7 +396,7 @@ def sync_audit(handler: Handler) -> Audit:
     transport._http = httpx.Client(
         transport=httpx.MockTransport(handler), **client_kwargs(BASE, KEY, TIMEOUT_S)
     )
-    return Audit(transport)
+    return LegacyAudit(transport)
 
 
 def async_audit(handler: Handler) -> AsyncAudit:
@@ -380,7 +404,7 @@ def async_audit(handler: Handler) -> AsyncAudit:
     transport._http = httpx.AsyncClient(
         transport=httpx.MockTransport(handler), **client_kwargs(BASE, KEY, TIMEOUT_S)
     )
-    return AsyncAudit(transport)
+    return LegacyAsyncAudit(transport)
 
 
 def test_sync_facade_with_an_explicit_key_makes_no_request(signer: Signer, key: str) -> None:
@@ -794,9 +818,7 @@ def test_an_undecodable_row_is_malformed_row_on_the_str_path(signer: Signer, key
     assert result.reason == "malformed_row" and result.bad_line == 2
 
 
-def test_an_undecodable_row_is_malformed_row_on_the_iterable_path(
-    signer: Signer, key: str
-) -> None:
+def test_an_undecodable_row_is_malformed_row_on_the_iterable_path(signer: Signer, key: str) -> None:
     body = [surrogate_row(1) + "\n", *lines([row(2)], head(signer, 2))]
 
     result = verify_export(body, key)

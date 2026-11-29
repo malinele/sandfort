@@ -31,7 +31,14 @@ SIGNED_AT = "2026-11-11T04:00:00+00:00"
 SEED_PREV = "00" * 32
 
 
+LEGACY_HEAD = "--allow-legacy-head"
+
+
 def invoke(args, *, as_json=False):
+    # These heads predate the content binding (round 63): round 109 refuses them unless
+    # --allow-legacy-head (tests/test_cli_audit_strict_r109.py tests that default).
+    if args[:2] == ["audit", "verify-head"] and "--help" not in args:
+        args = [*args, LEGACY_HEAD]
     return RUNNER.invoke(create_app(), (["--json"] if as_json else []) + args)
 
 
@@ -145,6 +152,20 @@ def test_head_only_json_carries_the_head_org_id(router, signer, export_file):
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["org_id"] == "org_1"
+
+
+def test_without_an_org_flag_a_foreign_org_export_still_passes_with_the_note(
+    router, signer, export_file
+):
+    # B60 phase 1 keeps the CLI open without --expect-org and --any-org (deprecated, warned):
+    # a genuine export of another org verifies and only the stderr note flags it.
+    result = verify(org_export(export_file, signer, org="org_2"), signer)
+
+    assert result.exit_code == 0, result.output
+    document = json.loads(result.stdout)
+    assert document["ok"] is True
+    assert document["org_id"] == "org_2"
+    assert "note: no --expect-org" in result.stderr
 
 
 # --- --expect-org ------------------------------------------------------------------------------

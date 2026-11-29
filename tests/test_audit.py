@@ -36,6 +36,8 @@ from sandfort.services.audit import DIGEST_PREFIX, AuditRecorder, redact_details
 from sandfort.services.audit_chain import ChainPolicy, FindingKind, export_line, link_hash
 from sandfort.services.audit_chain_head import HEAD_TYPE, SUMMARY_TYPE
 
+pytestmark = pytest.mark.usefixtures("reads_unaudited")
+
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 10, 30, 12, 0, tzinfo=UTC)
 PEPPER = "test-pepper"
@@ -313,15 +315,15 @@ async def test_denial_audit_failure_keeps_the_normal_error_response(
     assert "failed to audit a denied request" in caplog.text
 
 
-async def test_get_requests_produce_no_audit_row(
+async def test_sandbox_get_requests_produce_no_audit_row(
     app: FastAPI, client: httpx.AsyncClient, org_id: str, key: str
 ) -> None:
+    """Reads of the audit log leave rows, covered by ``tests/test_audit_read_rows_b5.py``."""
     sandbox_id = await create_sandbox(client, key)
     before = len(await rows(app, org_id))
 
     await send(client, "GET", BASE, key, status=200)
     await send(client, "GET", f"{BASE}/{sandbox_id}", key, status=200)
-    await send(client, "GET", AUDIT_URL, key, status=200)
 
     assert len(await rows(app, org_id)) == before
 

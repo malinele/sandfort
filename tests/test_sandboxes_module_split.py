@@ -128,6 +128,7 @@ COMMAND_FIELDS = (
     "spec_hash",
     "egress_allowlist",
     "isolation",
+    "egress_tls",
 )
 
 COMMAND_DEFAULTS = (
@@ -143,6 +144,7 @@ COMMAND_DEFAULTS = (
     False,
     (),
     False,
+    None,
     None,
     None,
     None,

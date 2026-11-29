@@ -55,6 +55,9 @@ Start the server (interactive OpenAPI docs are served at `/docs`):
 .venv/bin/python -m uvicorn --factory sandfort.main:create_app --port 8000
 ```
 
+`uvicorn --factory` does not raise the open-file limit. Start with `sandfort-server` or
+`python -m sandfort.main` to get it (this matters once the preview proxy holds many streams).
+
 In a second terminal, use the SDK. Replace the key with the one `bootstrap` printed:
 
 ```python
@@ -96,7 +99,7 @@ The gate scripts in `examples/` (`quickstart.py` and `gate2.py` to `gate10.py`) 
 | Audit | Per-org hash-chained audit log; every non-GET route writes an audit row (meta-test; named exceptions, see `docs/governance.md`); `audit-verify` and `audit-export` admin commands; `audit-export` appends signed head lines that `audit-verify --head` checks for truncation | `src/sandfort/services/audit_chain.py`, `src/sandfort/admin_cli.py` |
 | Operations | `/metrics` (Prometheus), `/healthz`, `/readyz`; OpenTelemetry tracing; JSON logs with request id; process roles `api`, `worker`, `all`; Kubernetes kit for one sandbox node in `deploy/k8s/` (single pod, role `all`; multi-node manifests are not shipped); runbook in `docs/operations.md`; SQLite for development, Postgres for production | `docs/operations.md`, `deploy/` |
 | Extensibility | Frozen driver protocols (`src/sandfort/drivers/base.py`), entry-point registry and a driver conformance suite. The only production driver is Docker | `src/sandfort/drivers/` |
-| Interfaces | 91 HTTP operations on 70 paths in the exported OpenAPI spec (counted 2026-11-22; includes `/healthz` and `/readyz`; excludes the PTY WebSocket, `/metrics`, the preview proxy, the web terminal, `/v1/nodes` and the SCIM routes). Python SDK (sync and async), TypeScript SDK (subset, see below), CLI `sandfort`, an MCP server over stdio | `openapi/sandfort.v1.json`, `sdk/`, `cli/`, `mcp_server/sandfort_mcp.py` |
+| Interfaces | 92 HTTP operations on 71 paths in the exported OpenAPI spec (counted 2026-11-29; includes `/healthz` and `/readyz`; excludes the PTY WebSocket, `/metrics`, the preview proxy, the web terminal, `/v1/nodes` and the SCIM routes). Python SDK (sync and async), TypeScript SDK (subset, see below), CLI `sandfort`, an MCP server over stdio | `openapi/sandfort.v1.json`, `sdk/`, `cli/`, `mcp_server/sandfort_mcp.py` |
 
 ### Isolation tiers
 
@@ -140,7 +143,7 @@ If you want to try the API before installing anything, the maintainer runs an in
 - **Python SDK** (`sdk/python/`, sync `Client` and async `AsyncClient`): lifecycle, exec, code contexts, fs, git, PTY, snapshots, image DSL, volumes, members, usage report. Requires Python 3.12. Published on PyPI as `sandfort-sdk` (pre-release, current version 0.1.0b83: `pip install --pre sandfort-sdk`); installing from a checkout also works.
 - **TypeScript SDK** (`sdk/typescript/`, `@sandfort/sdk`, ESM only, Node 20.3 or newer): lifecycle (create with `egressAllowlist`, get, list, start, stop, delete), update, reset, resize, isolation info, preview token, exec, code-run, code contexts, sessions and async commands with SSE follow, fs, git, snapshots (including export), volumes, API keys, webhooks, audit (list, chain verification, NDJSON export, and client-side verification of the signed `audit_head` trailer with `verifyHead` and `verifyExport`), interactive PTY (0.1.9), image builder (0.1.10), usage and status. No jobs, org quota, members, SSO or SCIM (checked 2026-11-24).
 - **CLI** `sandfort` (`cli/src/sandfort_cli/`): `login`, `sandbox`, `snapshot`, `volume`, `members`, `key`, `usage`, `quota`, `webhook`, `audit` (list, verify, verify-head, export), `cmd`, `preview`, `exec`, `cp`, `shell`, `version`, and a global `--json` flag.
-- **MCP server** over stdio (`mcp_server/sandfort_mcp.py`, 16 tools): create (with optional timers, labels, network block, egress allowlist and isolation tier), start and stop, run_code, run_command, upload and download of text and binary files (1 MiB limit in both directions, text uploads count UTF-8 bytes, binary transfer is base64), directory list/stat/mkdir/delete, sandbox list, delete, snapshot.
+- **MCP server** over stdio (`mcp_server/sandfort_mcp.py`, 17 tools from `sandfort-mcp` 0.1.2): create (with optional timers, labels, network block, egress allowlist and isolation tier), start and stop, run_code, run_command, upload and download of text and binary files (1 MiB limit in both directions, text uploads count UTF-8 bytes, binary transfer is base64), directory list/stat/mkdir/delete, sandbox list, delete, snapshot, and `get_sandbox_briefing` (a short text about the sandbox limits, needs a `sandfort-sdk` that includes `sandfort_sdk.briefing`).
 
 ## Development
 
@@ -153,7 +156,7 @@ If you want to try the API before installing anything, the maintainer runs an in
 .venv/bin/lint-imports                        # import-linter layering contracts
 ```
 
-Docker-dependent tests are marked `@pytest.mark.docker`, so CI without Docker stays green. The layering contracts live under `[tool.importlinter]` in `pyproject.toml`. The full design (modules, REST API, data model, phases) is in `docs/architecture.md`; the delivery plan is in `docs/PLAN.md`; the roadmap, including what is explicitly unscheduled, is in `docs/roadmap.md`.
+Docker-dependent tests are marked `@pytest.mark.docker`, so CI without Docker stays green. The layering contracts live under `[tool.importlinter]` in `pyproject.toml`. The full design (modules, REST API, data model, phases) is in `docs/architecture.md`, and the roadmap, including what is explicitly unscheduled, is in `docs/roadmap.md`.
 
 ## Status
 

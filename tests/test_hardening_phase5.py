@@ -261,7 +261,7 @@ def test_host_script_has_the_egress_proxy_chain_and_variable() -> None:
     assert "127.*)" in script and "SF_ALLOW_LOOPBACK_PROXY" in script
     assert "loopback and sandboxes cannot reach loopback" in script
     assert '-d "$EGRESS_PROXY" --dport "$EGRESS_PROXY_PORT" \\\n        -j RETURN' in script
-    assert '-A "$PROXY_CHAIN" -j REJECT' in script
+    assert 'rs_rule iptables "$PROXY_CHAIN" -j REJECT' in script
     assert EGRESS_NETWORK_NAME in script
 
 

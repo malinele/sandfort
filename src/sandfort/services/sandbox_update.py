@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from typing import Any
 
+from sandfort.domain.egress_tls import EgressTlsRule
 from sandfort.domain.sandbox import Sandbox, SandboxState
 from sandfort.errors import InvalidState
 from sandfort.services.egress_update import EgressUpdate, plan_egress_update
@@ -27,6 +28,7 @@ class SandboxUpdateMixin(SandboxCreateRulesMixin):
         auto_delete_minutes: int | None = None,
         public: bool | None = None,
         egress_allowlist: tuple[str, ...] | None = None,
+        egress_tls: tuple[EgressTlsRule, ...] | None = None,
     ) -> Sandbox:
         self._validate_minutes(auto_stop_minutes, auto_delete_minutes)
         self._validate_labels(labels)
@@ -47,10 +49,13 @@ class SandboxUpdateMixin(SandboxCreateRulesMixin):
             note = AuditNote(actor_id, "sandbox.update", dict(changes))
             # the egress change, when the request carries an effective one
             plan: EgressUpdate | None = None
-            if egress_allowlist is not None:  # None: the field was absent
-                plan = plan_egress_update(current, egress_allowlist, actor_id, self._settings)
+            if egress_allowlist is not None or egress_tls is not None:  # None: field absent
+                plan = plan_egress_update(
+                    current, egress_allowlist, actor_id, self._settings, tls=egress_tls
+                )
             if plan is not None:
                 changes["egress_allowlist"] = plan.allowlist
+                changes["egress_tls"] = plan.egress_tls
                 changes["egress_policy_generation"] = plan.generation
             if labels is not None:  # replacing user labels keeps the platform's reserved ones
                 reserved = {k: v for k, v in current.labels.items() if is_reserved_label(k)}

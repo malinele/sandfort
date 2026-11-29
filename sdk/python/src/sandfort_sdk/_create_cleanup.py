@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 
+from sandfort_sdk.egress_tls import EgressTlsRule, rules_payload
 from sandfort_sdk.exceptions import (
     NotFound,
     RequestTimedOut,
@@ -368,6 +369,7 @@ def create_body(
     egress_allowlist: Sequence[str] | None = None,
     isolation: str | None = None,
     inherit_resources: bool = False,
+    egress_tls: Sequence[EgressTlsRule] | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "name": name,
@@ -381,6 +383,7 @@ def create_body(
         "public": public,
         "volumes": None if mounts is None else mounts_payload(mounts),
         "egress_allowlist": None if egress_allowlist is None else list(egress_allowlist),
+        "egress_tls": None if egress_tls is None else rules_payload(egress_tls),
         "isolation": isolation,
         "inherit_resources": True if inherit_resources else None,
     }

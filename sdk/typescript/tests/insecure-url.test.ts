@@ -59,6 +59,53 @@ describe("insecureHost", () => {
   });
 });
 
+describe("allowInsecureHttp", () => {
+  it.each(REMOTE)("keeps the client quiet for %s", async (baseUrl) => {
+    const found = await captureWarnings(
+      () =>
+        new SandfortClient({
+          baseUrl,
+          apiKey: KEY,
+          fetch: stub([]).fetch,
+          allowInsecureHttp: true,
+        }),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it("still sends requests to the remote http host", async () => {
+    const { fetch, requests } = stub([ok(sandboxPayload())]);
+    const client = new SandfortClient({
+      baseUrl: "http://sandfort.test",
+      apiKey: KEY,
+      fetch,
+      allowInsecureHttp: true,
+    });
+    await client.getSandbox("sbx_1");
+    expect(requests[0]?.url).toBe("http://sandfort.test/v1/sandboxes/sbx_1");
+  });
+
+  it.each([false, undefined])("warns when it is %s", async (flag) => {
+    const options = {
+      baseUrl: "http://sandfort.test",
+      apiKey: KEY,
+      fetch: stub([]).fetch,
+      ...(flag === undefined ? {} : { allowInsecureHttp: flag }),
+    };
+    const found = await captureWarnings(() => new SandfortClient(options));
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain("allowInsecureHttp");
+    expect(found[0]?.message).toContain("A later minor release will refuse");
+  });
+
+  it("is the second argument of warnIfInsecureBaseUrl", async () => {
+    const quiet = await captureWarnings(() => warnIfInsecureBaseUrl("http://sandfort.test", true));
+    const loud = await captureWarnings(() => warnIfInsecureBaseUrl("http://sandfort.test", false));
+    expect(quiet).toEqual([]);
+    expect(loud).toHaveLength(1);
+  });
+});
+
 describe("client base url warning", () => {
   it.each(REMOTE)("warns once for %s, over several calls", async (baseUrl) => {
     const { fetch } = stub([ok(sandboxPayload())]);
@@ -74,13 +121,15 @@ describe("client base url warning", () => {
     expect(w?.message).not.toContain(KEY);
   });
 
-  it("builds the exact message", async () => {
+  it("builds the exact message, naming the flag and the later refusal", async () => {
     const options = { baseUrl: "http://sandfort.test", apiKey: KEY, fetch: stub([]).fetch };
     const found = await captureWarnings(() => new SandfortClient(options));
     expect(found).toHaveLength(1);
     expect(found[0]?.message).toBe(
       "baseUrl uses http:// for host 'sandfort.test', so the api key is sent in clear text. " +
-        "Use https://, or filter InsecureBaseUrlWarning if the network is private and trusted.",
+        "Use https://, or pass allowInsecureHttp: true if the network is private and trusted. " +
+        "A later minor release will refuse an http:// base url to a remote host unless " +
+        "allowInsecureHttp is true.",
     );
   });
 

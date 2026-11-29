@@ -17,7 +17,8 @@ forwarded request header (a Referer, or an edge's X-Url) and from uvicorn's log 
 and websocket bridge holds a concurrency slot (``limits``): above the per-sandbox or the process
 cap the answer is 503 ``CAPACITY``. No shared cache may keep an HTTP answer of a private sandbox
 (``caching``). No answer, websocket ones too, relays an app's ``X-Accel-*`` header but
-``X-Accel-Buffering: no`` (``streaming``).
+``X-Accel-Buffering: no`` (``streaming``), nor its ``Server`` and ``Date`` (``responses``). A body
+stream or websocket silent for ``preview_idle_timeout_s`` is closed (``idle``).
 The upstream request carries the headers the client sent plus the three ``X-Forwarded-*`` ones
 the proxy sets, nothing httpx adds on its own (default headers, cookie jar).
 """
@@ -39,7 +40,7 @@ from sandfort.config import Settings
 from sandfort.domain.sandbox import Sandbox, SandboxState
 from sandfort.drivers.base import EndpointDriver
 from sandfort.drivers.errors import DriverError
-from sandfort.proxy import handoff, paths, routing, streaming, terminal
+from sandfort.proxy import handoff, paths, routing, terminal
 from sandfort.proxy.answers import _header, _headers, _reject, _Rejected, refuse_cross_site
 from sandfort.proxy.caching import answer_cache_headers
 from sandfort.proxy.hygiene import (
@@ -48,7 +49,9 @@ from sandfort.proxy.hygiene import (
     is_credential_header,
     strip_header_token,
 )
+from sandfort.proxy.idle import IdleWatch, close_idle
 from sandfort.proxy.limits import PreviewBusy, PreviewLimits, relay_response_body, send_upstream
+from sandfort.proxy.responses import response_headers
 from sandfort.proxy.streaming import (
     HOP_BY_HOP,
     _client_to_upstream,
@@ -67,7 +70,6 @@ from sandfort.proxy.tokens import (
     has_query_token,
     split_cookie_token,
     split_query_token,
-    strip_cookie_domain,
     token_cookie,
 )
 
@@ -142,18 +144,6 @@ def _drop_unsent_defaults(
     """
     for name in (set(client.headers.keys()) | {"cookie"}) - sent:
         request.headers.pop(name, None)
-
-
-def _response_headers(response: httpx.Response, cookie: str | None) -> list[tuple[bytes, bytes]]:
-    skipped = HOP_BY_HOP | _connection_listed(response.headers.get("connection"))
-    headers = [
-        (key, strip_cookie_domain(value) if key.lower() == b"set-cookie" else value)
-        for key, value in response.headers.raw
-        if key.decode("latin-1").lower() not in skipped and not streaming.edge_control(key, value)
-    ]
-    if cookie is not None:
-        headers.append((b"set-cookie", cookie.encode("latin-1")))
-    return headers
 
 
 def _refusing_cookie_jar() -> CookieJar:
@@ -318,12 +308,12 @@ class PreviewProxy:
         token, secure = upstream.token_from_query, scope.get("scheme") == "https"
         cookie = None if token is None else token_cookie(token, secure=secure)  # None: malformed
         try:
-            sent = _response_headers(response, cookie)
+            sent = response_headers(response, cookie)
             token_url = upstream.token_in_query  # no-store: the URL still carries the token
             headers = answer_cache_headers(sent, private=upstream.private, token_url=token_url)
             status = response.status_code
             await send({"type": "http.response.start", "status": status, "headers": headers})
-            await relay_response_body(response, send, receive)  # stops early on a disconnect
+            await relay_response_body(response, send, receive, self._limits.idle_timeout_s)
         finally:
             await response.aclose()
 
@@ -345,13 +335,17 @@ class PreviewProxy:
             logger.warning("preview upstream websocket failed: %s", type(exc).__name__)
             await _reject(scope, send, _Rejected(502, BAD_GATEWAY, UNREACHABLE_MESSAGE))
             return
-        inbound = partial(_client_to_upstream, receive, connection)
-        outbound = partial(_upstream_to_client, connection, send)
+        idle = IdleWatch(self._limits.idle_timeout_s)
+        inbound = partial(_client_to_upstream, idle.receiving(receive), connection)
+        outbound = partial(_upstream_to_client, connection, idle.sending(send))
         try:
             await send({"type": "websocket.accept", "subprotocol": connection.subprotocol})
             async with anyio.create_task_group() as group:
                 group.start_soon(_until_done, group.cancel_scope, inbound)
                 group.start_soon(_until_done, group.cancel_scope, outbound)
+                group.start_soon(_until_done, group.cancel_scope, idle.run)
+            if idle.expired:  # no data either way for the bound: tell the client, then close
+                await close_idle(send)
         finally:
             await connection.close()
 

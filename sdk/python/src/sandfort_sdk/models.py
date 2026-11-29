@@ -6,6 +6,8 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Any
 
+from sandfort_sdk._redact import REDACTED, redact_token
+from sandfort_sdk.egress_tls import EgressTlsRule, parse_rules
 from sandfort_sdk.exceptions import InvalidResponseError
 
 COMMAND_RUNNING = "running"
@@ -190,6 +192,9 @@ class SandboxInfo:
     # Allowed egress entries; None when the sandbox has no allowlist or the server does not
     # report one, () when every connection is blocked.
     egress_allowlist: tuple[str, ...] | None = None
+    # Per-host TLS rules; None when the sandbox was created without egress_tls or the server
+    # does not report it. Appended last so earlier positions stay stable.
+    egress_tls: tuple[EgressTlsRule, ...] | None = None
 
     @classmethod
     def from_payload(cls, data: Any) -> "SandboxInfo":
@@ -234,10 +239,11 @@ class SandboxInfo:
                 )
             ),
             egress_allowlist=_egress_allowlist(raw.get("egress_allowlist")),
+            egress_tls=parse_rules(raw.get("egress_tls")),
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class PreviewInfo:
     """A minted preview token and the URL that reaches one port of a sandbox through the proxy.
 
@@ -251,6 +257,17 @@ class PreviewInfo:
     port: int
     expires_at: datetime
     browser_url: str | None = None
+
+    def __repr__(self) -> str:
+        """Port, expiry and the url host and path; the token is ``***`` wherever it appears."""
+        url, browser_url = (
+            None if value is None else redact_token(value, self.token)
+            for value in (self.url, self.browser_url)
+        )
+        return (
+            f"PreviewInfo(url={url!r}, token={REDACTED!r}, port={self.port!r}, "
+            f"expires_at={self.expires_at!r}, browser_url={browser_url!r})"
+        )
 
     @classmethod
     def from_payload(cls, data: Any) -> "PreviewInfo":

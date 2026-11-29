@@ -381,8 +381,9 @@ delivery package. In an MCP client that takes a JSON config, run it with <code>u
 and a <code>create_sandbox</code> that takes only <code>name</code> and <code>snapshot</code>.</p>
 <p>From version 0.1.1 the server has 16 tools: create, start, stop, list and delete for sandboxes,
 <code>create_snapshot</code>, <code>run_code</code>, <code>run_command</code> and eight file tools (text and binary upload and
-download, <code>list_directory</code>, <code>stat_path</code>, <code>make_directory</code>, <code>delete_path</code>). What an agent needs to
-know:</p>
+download, <code>list_directory</code>, <code>stat_path</code>, <code>make_directory</code>, <code>delete_path</code>). Version 0.1.2 adds a
+17th, <code>get_sandbox_briefing</code>, which needs a <code>sandfort-sdk</code> that includes <code>sandfort_sdk.briefing</code>.
+What an agent needs to know:</p>
 <ul>
 <li><code>create_sandbox</code> takes the optional <code>auto_stop_minutes</code>, <code>auto_delete_minutes</code>, <code>labels</code>,
 <code>block_network</code>, <code>egress_allowlist</code> and <code>isolation</code>. An option left out keeps the server default.</li>
@@ -1166,7 +1167,12 @@ commands under <a href="#5-beta-limits">Beta limits</a>.</li>
 the name of one of your organization&#x27;s snapshots (REST: the <code>snapshot</code> field of <code>POST /v1/sandboxes</code>). A snapshot name of your organization is used before an image of the same name; a
 value that matches no snapshot of yours is treated as an image reference. The outcome is the same as
 a create by the snapshot&#x27;s id: a snapshot that is not <code>ready</code> is refused, and so is one outside a
-label-scoped key&#x27;s scope. With the default <code>wait=True</code>, an unresolvable reference makes the create
+label-scoped key&#x27;s scope. A value that matches no visible snapshot, a deleted one included, is
+pulled as an image reference, and the create fails in the job as <code>image_not_found</code> when no such
+image exists. Operators limit which registries a server pulls from with
+<code>SANDFORT_ALLOWED_REGISTRIES</code>, and an empty list allows any registry. A mistyped or deleted
+snapshot name that is also the name of a public repository can therefore pull and run that image
+when its registry is allowed. With the default <code>wait=True</code>, an unresolvable reference makes the create
 call raise <code>SandboxFailedError</code>, and the message carries the reason <code>no such image or snapshot: &lt;reference&gt;</code>. With <code>wait=False</code> the call returns a sandbox object that is in the <code>error</code> state with
 that same reason. <code>SandboxFailedError</code> carries <code>sandbox_id</code>, <code>state</code>, <code>code == &quot;SANDBOX_FAILED&quot;</code>,
 <code>error_reason</code>, <code>error_code</code>, <code>deleted</code> and <code>request_id</code> (the <code>x-request-id</code> of the reply that
@@ -2027,16 +2033,23 @@ sandfort sandbox isolation</code></pre></div>
 <p>How the <code>gvisor</code> tier behaves differently from <code>container</code>:</p>
 <ul>
 <li><code>uname -r</code> inside the sandbox reports a gVisor kernel (<code>4.19.0-gvisor</code>), not the host&#x27;s.</li>
-<li>Exceeding the memory or process limit usually stops the whole sandbox, not just one process (the
-limits count gVisor&#x27;s own host processes). The command then reports &quot;the sandbox stopped while
-running this command: it exceeded its memory or process limit; start it again&quot; with exit code 137.
-The sandbox moves to the state <code>stopped</code> with an <code>error_reason</code> that explains why, its files are
+<li>Exceeding the memory limit usually stops the whole sandbox, not just one process (the limits
+count gVisor&#x27;s own host processes). The command then reports &quot;the sandbox stopped while running
+this command: it exceeded its memory or process limit; start it again&quot; with exit code 137. The
+sandbox moves to the state <code>stopped</code> with an <code>error_reason</code> that explains why, its files are
 kept, and starting it again works. Sometimes only the offending process is killed instead: the
-command exits with 137 and an empty stderr, and the sandbox is still <code>started</code>. Hitting the
-process limit can also just make new process creation fail (fork errors such as ENOMEM) without
-stopping anything. Because the outcomes differ, check <code>sandbox_stopped</code> in the exec result after
-any exit code 137 before you continue. On the <code>container</code> tier only the offending process is
-killed.</li>
+command exits with 137 and an empty stderr, and the sandbox is still <code>started</code>. Because the
+outcomes differ, check <code>sandbox_stopped</code> in the exec result after any exit code 137 before you
+continue. On the <code>container</code> tier only the offending process is killed.</li>
+<li>The process limit works differently: the guest cap is an <code>nproc</code> limit of 512 per uid, which
+<code>ulimit -u</code> shows. In one measurement on the hosted beta (2026-11-27) a fork loop of light
+children failed with <code>EAGAIN</code> near 509 children and the sandbox kept running. A fork loop of full bash or python copies can fail with <code>ENOMEM</code>, or the sandbox can stop,
+before 512 processes. What stops it first is not measured yet: it may be the 512 MiB memory
+default or the host process limit. A larger <code>memory_mib</code> may help for fork-heavy work, but its
+effect on this is not measured. While the cap is full, exec calls can also fail with <code>EAGAIN</code>. Recover with stop and start, or with reset.
+The cgroup file <code>/sys/fs/cgroup/pids/pids.max</code> reads <code>max</code> inside the sandbox, so read the limit
+with <code>ulimit -u</code> instead. The cap counts threads and is per uid, so code that switches uid can
+reach the host process limit instead, which stops the whole sandbox.</li>
 <li>Streamed log events can split a line across events. Join the text of consecutive events rather
 than parsing each event as a line.</li>
 <li>Large writes count toward the memory limit. gVisor keeps file data in sandbox memory, so writing
@@ -2921,7 +2934,8 @@ and <code>timeout_s</code>. Do not rely on a misspelt parameter being refused on
 unknown ones.</p></li>
 <li><p><strong>Security headers.</strong> Every answer of the API carries <code>X-Content-Type-Options: nosniff</code>,
 <code>X-Frame-Options: DENY</code> and <code>Referrer-Policy: no-referrer</code>, and JSON (and empty) answers also
-carry <code>Content-Security-Policy: default-src &#x27;none&#x27;; frame-ancestors &#x27;none&#x27;</code>. Pages the API serves
+carry <code>Content-Security-Policy: default-src &#x27;none&#x27;; frame-ancestors &#x27;none&#x27;</code>. JSON and empty
+answers also carry <code>Cache-Control: no-store</code> unless the route sets its own value. Pages the API serves
 as HTML keep their own policy. <code>/docs</code> (Swagger UI) and <code>/redoc</code> (Redoc) load pinned builds from
 <code>cdn.jsdelivr.net</code>. The builds are <code>swagger-ui-dist@5.17.14</code> and <code>redoc@2.2.0</code>. They load with
 Subresource Integrity hashes. The pages contain no inline script. The Swagger UI bootstrap is a
@@ -3161,6 +3175,10 @@ request carries the token in more than one place, the proxy uses only the first 
 query and the cookie, in that order. A header token is never set as a cookie.
 On a plain-HTTP preview origin the reply has no <code>browser_url</code>, because the cookie needs HTTPS, and
 <code>url</code> is the only URL.</p>
+<p>Send a preview token only over https, because a token sent over plain http has already crossed the
+network in clear. On the hosted beta the edge answers plain http with a redirect to https that
+keeps the query, so the token of <code>url</code> comes back in the <code>Location</code> header. Open <code>browser_url</code> in
+a browser, because a browser never sends its fragment to a server.</p>
 <p>Treat <code>url</code> and <code>browser_url</code> as credentials. Whoever holds either can open that port of the
 sandbox, as often as they like, until <code>expires_at</code>. The lifetime is <code>ttl_seconds</code>: 1 hour by
 default, at least 60 seconds and at most 7 days. No endpoint revokes a token before it expires, so
@@ -3178,10 +3196,14 @@ query, so <code>url</code> keeps working. The reasoning behind the handoff page 
 <code>details.stop_cause</code>. Start the sandbox and ask again.</p>
 <p>Expiry is checked when a request or a websocket handshake starts. A page, an event stream or a
 websocket that is already open keeps running after <code>expires_at</code>, and the next request on that URL
-answers 401. Tokens are kept in the memory of the server process, so a server restart ends every
-preview URL. While the sandbox is not started its preview URLs answer 404, and a URL that has not
-expired works again once you start the sandbox. A deleted sandbox ends its URLs for good. Previews
-of a public sandbox need no token, so for them only the sandbox state counts.</p>
+answers 401. An open stream or websocket that stays silent is closed by the server. The default
+is 300 seconds without a byte from your app (for a websocket, without a data message in either
+direction), and the operator sets it with <code>SANDFORT_PREVIEW_IDLE_TIMEOUT_S</code> (<code>0</code> turns it off).
+A response closed this way is cut without its end, and a websocket closes with code 1001, so a
+client should reconnect. Tokens are kept in the memory of the server process, so a server restart
+ends every preview URL. While the sandbox is not started its preview URLs answer 404, and a URL
+that has not expired works again once you start the sandbox. A deleted sandbox ends its URLs for
+good. Previews of a public sandbox need no token, so for them only the sandbox state counts.</p>
 <h2 id="5-beta-limits">5. Beta limits<a class="anchor" href="#5-beta-limits" aria-label="Link to section: 5. Beta limits">#</a></h2>
 <ul>
 <li><p><strong>Audit chain incident (fixed).</strong> Before 2026-11-04, concurrent appends under load forked the
@@ -3418,12 +3440,14 @@ fields.</p>
 <code>id</code> field and is told apart from the rows by its <code>type</code>:</p>
 <ul>
 <li><code>audit_head</code>: a signed head over the last row (<code>org_id</code>, <code>row_id</code>, <code>hash</code>, <code>hmac</code>; with an
-Ed25519 signing key also <code>alg</code>, <code>public_key</code>, <code>signature</code> and <code>signed_at</code>). It
-appears when the server has a chain key and the export is unfiltered and unbounded (no
-<code>request_id</code>, <code>outcome</code> or <code>to</code> that cuts off the newest row).</li>
-<li><code>export_summary</code>: the row count (<code>rows</code>) and the filter names (<code>filters</code>). It appears in
-every other case: a filtered export, an empty one, or a server without a chain key. It
-names no row and is not signed.</li>
+Ed25519 signing key also <code>alg</code>, <code>public_key</code>, <code>signature</code> and <code>signed_at</code>). It appears
+whenever the server has a chain key and the export holds at least one row. Any of <code>from</code>,
+<code>to</code>, <code>request_id</code> or <code>outcome</code> adds <code>filtered: true</code> and <code>filters</code> to the head, and a reader
+then checks the content binding but not the linkage of the rows. A head with no filter
+carries a signed <code>unfiltered: true</code> instead, and <code>--require-complete</code> (Python SDK
+<code>require_unfiltered</code>, TypeScript SDK <code>requireUnfiltered</code>) accepts only that.</li>
+<li><code>export_summary</code>: the row count (<code>rows</code>) and the filter names (<code>filters</code>). It appears only
+for an empty export or a server without a chain key. It names no row and is not signed.</li>
 </ul>
 <p>A consumer that parses each line as a row must skip the last line:</p>
 <div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 66" data-copy>Copy</button></div><pre class="code"><code>lines = [json.loads(x) for x in body.splitlines() if x.strip()]
@@ -3470,8 +3494,14 @@ names the option. Before this, the last value won without a word.</li>
 <p><strong>Checking a signed head (<code>verify-head</code>).</strong> Every non-empty export ends with an <code>audit_head</code>
 trailer. It carries <code>alg</code> (<code>ed25519</code>), <code>public_key</code>, <code>signature</code> and <code>signed_at</code> next to
 <code>org_id</code>, <code>row_id</code>, <code>hash</code> and <code>hmac</code>, and also <code>row_count</code>, <code>first_row_id</code> and
-<code>export_sha256</code> (the SHA-256 of the event lines). An export cut by <code>request_id</code> or <code>outcome</code> is
-marked <code>filtered: true</code>; the check then skips the linkage of adjacent rows. The server signs the
+<code>export_sha256</code> (the SHA-256 of the event lines). An export given any of <code>from</code>, <code>to</code>,
+<code>request_id</code> or <code>outcome</code> is marked <code>filtered: true</code>, and the check then skips the linkage of
+adjacent rows. A filtered export is not the complete log, and <code>verify-head</code> exits 0 on it unless
+you ask otherwise. Add <code>--require-complete</code> (Python SDK <code>require_unfiltered=True</code>, TypeScript SDK
+<code>requireUnfiltered: true</code>) to fail it with the reason <code>filtered_export</code>. A server older than the
+round 109 build (<code>v0.1.0-beta.91</code> and older) marked only <code>request_id</code> and <code>outcome</code> exports, so a
+head without <code>filtered</code> from such a server does not prove that the export had no <code>from</code> or <code>to</code>.
+Take a fresh export from an updated server when you need the complete log. The server signs the
 head when the operator set <code>SANDFORT_AUDIT_SIGNING_KEY</code>. <code>GET /v1/status</code> (no key needed)
 returns the matching <code>audit_public_key</code>, an Ed25519 public key as urlsafe base64, or <code>null</code>
 when there is no signing key, and <code>audit_key_fingerprint</code>. Check the head with the public key
@@ -3489,11 +3519,12 @@ exact prefix of this one (the lines are identical), so nothing before it was cha
 <p>Exit codes: <code>0</code> every check passes. <code>3</code> a check fails; the reason is printed. <code>2</code> the check
 cannot run: the file or the <code>--previous</code> file is missing or unreadable, the file is empty, it
 has no valid row and no usable head, the <code>--previous</code> file holds no event rows, its last line is
-an <code>export_summary</code>, <code>--head-only</code> is used without a trailer or together with <code>--previous</code>,
+an <code>export_summary</code>, <code>--head-only</code> is used without a trailer or together with <code>--previous</code> or
+<code>--require-complete</code>,
 <code>--public-key</code> is bad, or no key is
 available (the server publishes none and you gave none). Each reason below gives exit <code>3</code>.
 The checks run in this order:</p>
-<div class="tbl-wrap" role="region" aria-label="Table: 5. Beta limits" tabindex="0"><table><thead><tr><th scope="col">Reason</th><th scope="col">The check fails when</th></tr></thead><tbody><tr><td><code>unsigned</code></td><td>The head has no Ed25519 signature</td></tr><tr><td><code>key_mismatch</code></td><td>The head names another public key than the one you trust</td></tr><tr><td><code>signature</code></td><td>The signature does not verify</td></tr><tr><td><code>undated</code></td><td><code>signed_at</code> is absent, has no UTC offset, or is before 1970-01-02</td></tr><tr><td><code>future_signed_at</code></td><td><code>signed_at</code> is more than 5 minutes ahead of now</td></tr><tr><td><code>count_mismatch</code></td><td>The number of event lines differs from <code>row_count</code> (rows removed or added)</td></tr><tr><td><code>content_mismatch</code></td><td>The count is right, but the SHA-256 of the event lines differs from <code>export_sha256</code> (a line edited or reordered)</td></tr><tr><td><code>first_row_mismatch</code></td><td>The first row is not the <code>first_row_id</code> of the head</td></tr><tr><td><code>malformed_row</code></td><td>A line is not a valid event row (see the list below the table)</td></tr><tr><td><code>misplaced_trailer</code></td><td><code>audit_head</code> or <code>export_summary</code> is not the last line</td></tr><tr><td><code>org_mismatch</code></td><td>A row belongs to another organization than the head</td></tr><tr><td><code>truncated</code></td><td>The last row is not the row the head names</td></tr><tr><td><code>head_mismatch</code></td><td>The last row has another hash than the head</td></tr><tr><td><code>chain_break</code></td><td>A <code>prev_hash</code> is not the previous row&#x27;s hash (skipped if filtered)</td></tr><tr><td><code>unchained_rows</code></td><td>A row has no hash (accepted with <code>--allow-unchained</code>)</td></tr><tr><td><code>not_a_continuation</code></td><td>With <code>--previous</code>, the earlier export is not an exact prefix</td></tr><tr><td><code>no_trailer</code></td><td>There are rows, but the last line is no usable <code>audit_head</code></td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: 5. Beta limits" tabindex="0"><table><thead><tr><th scope="col">Reason</th><th scope="col">The check fails when</th></tr></thead><tbody><tr><td><code>unsigned</code></td><td>The head has no Ed25519 signature</td></tr><tr><td><code>key_mismatch</code></td><td>The head names another public key than the one you trust</td></tr><tr><td><code>signature</code></td><td>The signature does not verify</td></tr><tr><td><code>undated</code></td><td><code>signed_at</code> is absent, has no UTC offset, or is before 1970-01-02</td></tr><tr><td><code>future_signed_at</code></td><td><code>signed_at</code> is more than 5 minutes ahead of now</td></tr><tr><td><code>count_mismatch</code></td><td>The number of event lines differs from <code>row_count</code> (rows removed or added)</td></tr><tr><td><code>content_mismatch</code></td><td>The count is right, but the SHA-256 of the event lines differs from <code>export_sha256</code> (a line edited or reordered)</td></tr><tr><td><code>first_row_mismatch</code></td><td>The first row is not the <code>first_row_id</code> of the head</td></tr><tr><td><code>malformed_row</code></td><td>A line is not a valid event row (see the list below the table)</td></tr><tr><td><code>misplaced_trailer</code></td><td><code>audit_head</code> or <code>export_summary</code> is not the last line</td></tr><tr><td><code>org_mismatch</code></td><td>A row belongs to another organization than the head</td></tr><tr><td><code>truncated</code></td><td>The last row is not the row the head names</td></tr><tr><td><code>head_mismatch</code></td><td>The last row has another hash than the head</td></tr><tr><td><code>chain_break</code></td><td>A <code>prev_hash</code> is not the previous row&#x27;s hash (skipped if filtered)</td></tr><tr><td><code>unchained_rows</code></td><td>A row has no hash (accepted with <code>--allow-unchained</code>)</td></tr><tr><td><code>not_a_continuation</code></td><td>With <code>--previous</code>, the earlier export is not an exact prefix</td></tr><tr><td><code>no_trailer</code></td><td>There are rows, but the last line is no usable <code>audit_head</code></td></tr><tr><td><code>filtered_export</code></td><td>Only with <code>--require-complete</code>: the head is marked <code>filtered</code>, so the file is not the complete log (checked last)</td></tr></tbody></table></div>
 <p>Verify an export byte for byte as downloaded. If a tool changed the file to CRLF line endings or
 added a BOM, the check fails, usually as <code>content_mismatch</code>, and the CLI adds a hint that names
 the change.</p>

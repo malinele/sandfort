@@ -52,3 +52,19 @@ def reopen_docker_lanes() -> Iterator[None]:
 def selected_driver(request: pytest.FixtureRequest) -> str:
     """The ``--driver`` value."""
     return str(request.config.getoption(DRIVER_OPTION))
+
+
+@pytest.fixture
+def reads_unaudited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Switch the audit routes' read rows off (``audit.exported``, ``audit.read``).
+
+    For tests of the chain, export and verify mechanics that seed an exact set of rows and count
+    them back. The rows themselves are covered by ``tests/test_audit_read_rows_b5.py``.
+    """
+    from sandfort.services.audit_reads import AuditReadRows
+
+    async def no_row(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(AuditReadRows, "read", no_row)
+    monkeypatch.setattr(AuditReadRows, "exported", no_row)

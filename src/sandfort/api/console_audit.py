@@ -157,7 +157,9 @@ tr.protection td{border-bottom-color:#d29922}
 AUDIT_BODY = (
     '<h2>Audit (newest 20)</h2><table id="audit"></table>\n'
     '<p id="audit-note">'
-    "A successful list, verify or export of audit events writes no audit row. "
+    "A list or verify of audit events writes at most one audit.read row per key, "
+    "route and hour in each server process (a restart empties the limit), "
+    "and each export writes one audit.exported row. "
     "A request refused after its key was resolved, including a revoked or expired key, "
     "usually leaves a request.denied row, and a create refused by the key sandbox cap, "
     "or a create or start refused for host capacity, leaves a sandbox.create_refused or "

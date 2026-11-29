@@ -7,6 +7,7 @@
  */
 
 import { InvalidResponseError, TransportError, ValidationError, withRequestId } from "./errors.js";
+import { requirePathSegment } from "./validation.js";
 import { eventJson, withReplyId } from "./contexts.js";
 import { Image } from "./image.js";
 import { requiredString } from "./models.js";
@@ -101,8 +102,7 @@ function buildEventFromFrame(frame: SseFrame): BuildLogEvent | undefined {
 }
 
 function buildLogsPath(snapshotId: string): string {
-  if (snapshotId.trim() === "") throw new ValidationError("'snapshotId' must not be empty");
-  return `${IMAGE_BUILDS_PATH}/${encodeURIComponent(snapshotId)}/logs`;
+  return `${IMAGE_BUILDS_PATH}/${requirePathSegment(snapshotId, "snapshotId")}/logs`;
 }
 
 /**

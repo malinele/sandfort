@@ -283,9 +283,9 @@ describe("followBuildLogs", () => {
   it("encodes the snapshot id in the path", async () => {
     const { client, requests } = clientFor([sse([frame("state", { state: "ready" })])]);
 
-    await collect(client.followBuildLogs("a/b c"));
+    await collect(client.followBuildLogs("a?b c"));
 
-    expect(at(requests, 0).url).toBe(`http://sf.test${SPEC_PATH}/a%2Fb%20c/logs`);
+    expect(at(requests, 0).url).toBe(`http://sf.test${SPEC_PATH}/a%3Fb%20c/logs`);
   });
 
   it("raises a blank id as ValidationError on the first read, before sending", async () => {

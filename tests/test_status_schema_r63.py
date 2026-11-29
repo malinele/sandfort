@@ -9,9 +9,12 @@ import pytest
 
 from sandfort.api import openapi
 from sandfort.api.app import create_app
+from sandfort.api.schemas.status import StatusResponse
 from sandfort.config import Settings
 
 STATUS = "/v1/status"
+OPERATIONS_DOC = Path(__file__).resolve().parents[1] / "docs" / "operations.md"
+STATUS_HEADING = "## Status notice"
 OLD_KEYS = {
     "status",
     "version",
@@ -129,3 +132,19 @@ async def test_live_answer_validates_and_keeps_its_keys(body: dict[str, Any]) ->
     assert body["data"]["status"] == "degraded"
     assert set(body["data"]["notice"]) == {"message", "updated_at"}
     assert set(schema["properties"]) == set(body["data"])
+
+
+def operations_status_section() -> str:
+    """The "Status notice" section of the runbook, up to the next level-2 heading."""
+    text = OPERATIONS_DOC.read_text(encoding="utf-8")
+    start = text.index(STATUS_HEADING)
+    end = text.index("\n## ", start + len(STATUS_HEADING))
+    return text[start:end]
+
+
+def test_runbook_status_section_names_every_status_field() -> None:
+    section = operations_status_section()
+
+    missing = [name for name in StatusResponse.model_fields if f"`{name}`" not in section]
+
+    assert not missing, f"docs/operations.md Status notice section lacks: {missing}"

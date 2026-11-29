@@ -4,6 +4,7 @@
  * snake_case names. Unset options are omitted, as in the python sdk's `create_body`.
  */
 
+import { egressTlsPayload, type EgressTlsRule } from "./egress-tls.js";
 import { compact, type Resources } from "./models.js";
 import { fail, requireInteger, requireMountPath, requireNonBlank } from "./validation.js";
 
@@ -44,6 +45,8 @@ export interface CreateFields {
   isolation?: IsolationTier;
   resources?: ResourceRequest;
   egressAllowlist?: readonly string[];
+  /** Per-host TLS rules next to `egressAllowlist`; each host must be one of its plain host names. */
+  egressTls?: readonly EgressTlsRule[];
   /** Fill resource fields you leave out from the snapshot's recorded resources (a field you set always wins). */
   inheritResources?: boolean;
 }
@@ -176,6 +179,7 @@ export function createBody(
     public: fields.public,
     volumes: mounts.length === 0 ? undefined : mounts.map(mountPayload),
     egress_allowlist: fields.egressAllowlist === undefined ? undefined : [...fields.egressAllowlist],
+    egress_tls: fields.egressTls === undefined ? undefined : egressTlsPayload(fields.egressTls),
     isolation: fields.isolation,
     inherit_resources: fields.inheritResources,
   });

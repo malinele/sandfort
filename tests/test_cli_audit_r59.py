@@ -77,7 +77,14 @@ def verify_json(**extra):
     return {**base, **extra}
 
 
+LEGACY_HEAD = "--allow-legacy-head"
+
+
 def invoke(args, *, as_json=False):
+    # These heads predate the content binding (round 63): round 109 refuses them unless
+    # --allow-legacy-head (tests/test_cli_audit_strict_r109.py tests that default).
+    if args[:2] == ["audit", "verify-head"] and "--help" not in args:
+        args = [*args, LEGACY_HEAD]
     return RUNNER.invoke(create_app(), (["--json"] if as_json else []) + args)
 
 
@@ -1170,6 +1177,7 @@ HEAD_FIELDS = {
 # verify-head checks the rows too (round 61), so its json also carries the file checks
 FILE_FIELDS = HEAD_FIELDS | {
     "rows_checked", "first_break", "unchained", "content_bound", "filtered",
+    "unfiltered",  # round 109: the signed completeness marker
 }  # fmt: skip
 HEAD_ROW = "aud_042"
 HEAD_HASH = "ab" * 32

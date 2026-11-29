@@ -34,7 +34,8 @@ from sandfort_sdk._requests import (
 from sandfort_sdk._transport import DEFAULT_TIMEOUT_S, Reply, SyncTransport
 from sandfort_sdk.api_keys import ApiKeyInfo, ApiKeys, CreatedApiKey, RevokedApiKey
 from sandfort_sdk.audit import Audit
-from sandfort_sdk.egress import set_allowlist
+from sandfort_sdk.egress import set_allowlist, set_tls_rules
+from sandfort_sdk.egress_tls import EgressTlsRule
 from sandfort_sdk.exceptions import (
     AmbiguousSandboxName,
     InvalidResponseError,
@@ -139,6 +140,11 @@ class Client:
     free itself). A POST carrying an
     ``Idempotency-Key`` is also resent on a 409 ``in_progress`` (the first create is still
     running). Streams are never resent. The last attempt's error is raised as is.
+
+    ``allow_insecure_http=True`` declares that an ``http://`` ``base_url`` to a host that is not
+    loopback is intended (a trusted private network) and silences the
+    :class:`InsecureBaseUrlWarning`. Without it the warning says that a later minor release
+    refuses such a url.
     """
 
     def __init__(
@@ -148,8 +154,9 @@ class Client:
         *,
         timeout: float = DEFAULT_TIMEOUT_S,
         max_retries: int = DEFAULT_MAX_RETRIES,
+        allow_insecure_http: bool = False,
     ) -> None:
-        warn_if_insecure_base_url(base_url)
+        warn_if_insecure_base_url(base_url, allow_insecure_http=allow_insecure_http)
         self._transport = SyncTransport(base_url, api_key, timeout, max_retries=max_retries)
         self._members = Members(self._transport)
         self._snapshots = Snapshots(self._transport)
@@ -233,6 +240,7 @@ class Client:
         egress_allowlist: Sequence[str] | None = None,
         isolation: str | None = None,
         inherit_resources: bool = False,
+        egress_tls: Sequence[EgressTlsRule] | None = None,
         idempotency_key: str | None = None,
         wait: bool = True,
         wait_timeout_s: float = DEFAULT_WAIT_TIMEOUT_S,
@@ -249,6 +257,10 @@ class Client:
 
         ``egress_allowlist``: host names the sandbox may reach (through the egress proxy);
         ``None`` leaves the field out and keeps the server's default egress.
+
+        ``egress_tls``: :class:`EgressTlsRule` entries whose hosts must be plain host names of
+        ``egress_allowlist``; ``None`` leaves the field out. No proxy terminates TLS yet, so
+        every current proxy refuses the traffic of a sandbox created with it.
 
         ``isolation``: tier to run on (``"container"``, ``"gvisor"`` or ``"microvm"``; the
         server answers 422 for one it does not offer); ``None`` leaves the field out and the
@@ -296,6 +308,7 @@ class Client:
             egress_allowlist=egress_allowlist,
             isolation=isolation,
             inherit_resources=inherit_resources,
+            egress_tls=egress_tls,
         )
         if mounts is not None:
             body["volumes"] = mounts_wire(mounts)
@@ -511,6 +524,15 @@ class Client:
         :class:`ValidationFailed` (invalid entries).
         """
         return set_allowlist(self._transport, sandbox_id, entries)
+
+    def set_egress_tls(self, sandbox_id: str, rules: Sequence[EgressTlsRule]) -> Sandbox:
+        """Replace the ``egress_tls`` rules of a sandbox created with them (``[]`` counts).
+
+        Errors as for :meth:`set_egress_allowlist`, plus :class:`InvalidState` for a sandbox
+        created without ``egress_tls`` and :class:`Unprocessable` for a host that is not an
+        allowlist entry. ``None`` raises :class:`TypeError`: the rules cannot be removed.
+        """
+        return set_tls_rules(self._transport, sandbox_id, rules)
 
     def _act(self, method: str, path: str) -> Sandbox:
         reply = self._transport.request(method, path)

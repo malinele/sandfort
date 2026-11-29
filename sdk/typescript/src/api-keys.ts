@@ -16,7 +16,13 @@ import {
 import { callArgs, type CallOptions } from "./resilience.js";
 import { withHiddenSecret } from "./secret.js";
 import type { Transport } from "./transport.js";
-import { momentIso, requireInteger, requireNonBlank, requireStringList } from "./validation.js";
+import {
+  momentIso,
+  requireInteger,
+  requireNonBlank,
+  requirePathSegment,
+  requireStringList,
+} from "./validation.js";
 
 export const API_KEYS_PATH = "/v1/api-keys";
 export const API_KEY_LIST_STATUSES = ["active", "revoked"] as const;
@@ -170,8 +176,7 @@ export function apiKeyCreateBody(
 }
 
 function keyPath(keyId: string): string {
-  requireNonBlank(keyId, "keyId");
-  return `${API_KEYS_PATH}/${encodeURIComponent(keyId)}`;
+  return `${API_KEYS_PATH}/${requirePathSegment(keyId, "keyId")}`;
 }
 
 export class ApiKeys {

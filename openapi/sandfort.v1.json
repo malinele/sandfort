@@ -1713,6 +1713,21 @@
             "description": "Host names, leading-dot domains or CIDR ranges the sandbox may reach through the egress proxy. An empty list means no network at all (block-all). Omitting the field keeps the operator default.",
             "title": "Egress Allowlist"
           },
+          "egress_tls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EgressTlsRuleRequest"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opt-in per-host TLS rules next to `egress_allowlist`: a list of `{host, methods?, path_prefixes?}`. Each `host` must equal a plain host name in `egress_allowlist`, never a leading-dot domain or a CIDR range, and may appear once. `methods` are upper-case verbs and `path_prefixes` start with `/`. An empty list turns the mode on with no host. Needs an `egress_allowlist`. Omitting the field or sending null keeps today's behavior. No proxy terminates TLS yet. A sandbox created with `egress_tls` is accepted and stored, but every current egress proxy refuses its traffic, including the plain hosts of `egress_allowlist`, until a proxy that terminates TLS is deployed.",
+            "title": "Egress Tls"
+          },
           "env": {
             "additionalProperties": {
               "type": "string"
@@ -1791,7 +1806,7 @@
                 "type": "null"
               }
             ],
-            "description": "Snapshot id, snapshot name, or image reference. A snapshot name of the organization wins over an image of the same name.",
+            "description": "Snapshot id, snapshot name, or image reference. A snapshot name of the organization wins over an image of the same name. A value without the `snap_` prefix that matches no snapshot name visible to the key, including the name of a deleted snapshot or a mistyped name, is not refused at create: it is pulled as an image reference, and the create job fails as `image_not_found` when no such image exists. If a registry does serve an image under that name, that image runs. A `snap_` id that matches no visible snapshot is refused at create with 404. An image ID or a reserved repository reference is refused at create with 422. `SANDFORT_ALLOWED_REGISTRIES`, when the operator sets it, limits the registries an image reference may name (422 at create otherwise), and when it is empty any registry is allowed.",
             "title": "Snapshot"
           },
           "volumes": {
@@ -2001,6 +2016,95 @@
         ],
         "title": "DeliveryState",
         "type": "string"
+      },
+      "EgressTlsRuleRequest": {
+        "additionalProperties": false,
+        "description": "One terminated host; ``methods`` and ``path_prefixes`` narrow it when given.",
+        "properties": {
+          "host": {
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "methods": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Methods"
+          },
+          "path_prefixes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path Prefixes"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "title": "EgressTlsRuleRequest",
+        "type": "object"
+      },
+      "EgressTlsRuleView": {
+        "description": "A rule as a sandbox response reports it.",
+        "properties": {
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "methods": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Methods"
+          },
+          "path_prefixes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path Prefixes"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "title": "EgressTlsRuleView",
+        "type": "object"
       },
       "EndpointResponse": {
         "properties": {
@@ -3855,6 +3959,49 @@
           "success"
         ],
         "title": "Envelope[VolumeResponse]",
+        "type": "object"
+      },
+      "Envelope_WhoamiResponse_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhoamiResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Meta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "title": "Envelope[WhoamiResponse]",
         "type": "object"
       },
       "Envelope_dict_str__str__": {
@@ -6362,6 +6509,21 @@
             "description": "Version of the egress allowlist: 1 at create, plus 1 per PATCH that changes it. Null when egress_allowlist is null; 0 for a sandbox that predates egress v2 (reset it to upgrade its egress credential).",
             "title": "Egress Policy Generation"
           },
+          "egress_tls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EgressTlsRuleView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The per-host TLS rules, or null when the sandbox was created without `egress_tls`. No proxy terminates TLS yet. A sandbox created with `egress_tls` is accepted and stored, but every current egress proxy refuses its traffic, including the plain hosts of `egress_allowlist`, until a proxy that terminates TLS is deployed.",
+            "title": "Egress Tls"
+          },
           "env": {
             "additionalProperties": {
               "type": "string"
@@ -7149,6 +7311,21 @@
             "description": "Replaces the egress allowlist of a sandbox created with a non-empty one, and raises its egress_policy_generation by 1. Omitting the field keeps egress as it is, a list replaces the stored one, `[]` refuses every connection, and null is refused with 422: an allowlist cannot be removed. Only the database changes, so the proxy applies the new list within its cache window.",
             "title": "Egress Allowlist"
           },
+          "egress_tls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EgressTlsRuleRequest"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replaces the rules of a sandbox that was created with `egress_tls` (an empty list counts) and raises its egress_policy_generation by 1 when they change. A sandbox created without the field answers 409, because the trust setup cannot be added after create. Every host must be an entry of the allowlist the sandbox ends up with (the `egress_allowlist` of the same request when it is sent). null is refused with 422: the rules cannot be removed. Only the database changes, so the proxy applies the new rules within its cache window. No proxy terminates TLS yet. A sandbox created with `egress_tls` is accepted and stored, but every current egress proxy refuses its traffic, including the plain hosts of `egress_allowlist`, until a proxy that terminates TLS is deployed.",
+            "title": "Egress Tls"
+          },
           "labels": {
             "anyOf": [
               {
@@ -7401,6 +7578,35 @@
         ],
         "title": "VolumeState",
         "type": "string"
+      },
+      "WhoamiResponse": {
+        "properties": {
+          "key_id": {
+            "description": "The id of the key (or user session) that made the call.",
+            "title": "Key Id",
+            "type": "string"
+          },
+          "org_id": {
+            "description": "The org the key belongs to.",
+            "title": "Org Id",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "The key's scopes, sorted.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "org_id",
+          "key_id",
+          "scopes"
+        ],
+        "title": "WhoamiResponse",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -7973,7 +8179,7 @@
     },
     "/v1/audit-events/export": {
       "get": {
-        "description": "Export the org's audit events as NDJSON, one chained row per line.\n\nEach line carries the event plus its ``prev_hash`` and ``hash``, in chain order.\nThe optional ``from`` (inclusive) and ``to`` (exclusive) bound ``occurred_at``; the\noptional ``request_id`` and ``outcome`` keep only rows that match exactly, as in the list\nroute. Any other query parameter is rejected with 422 naming it.\n\nThe last line is always a trailer, told apart from rows by its `type` field:\n\n- `audit_head` (the line the operator `audit-export` writes: `org_id`, `row_id`, `hash`,\n  `hmac`) when the server has an audit chain key and the export holds at least one row. It\n  names the LAST ROW OF THIS EXPORT (`row_id`, `hash`), which is the org's newest chain row\n  unless a `to` bound cut the export earlier. `hmac` is HMAC-SHA256 with the chain key over\n  the row id and its hash (and the content fields below), so a holder of the key can detect\n  a truncated export and anchor `audit-verify --head` on it. The head also binds the\n  content of this export: `row_count` (the number of event lines above it), `first_row_id`\n  (the id of the first one) and `export_sha256` (hex SHA-256 over the exact UTF-8 bytes of\n  every event line, each with its trailing newline, in order; not the trailer). They are\n  covered by the HMAC and by the signature, so an auditor can recompute them from the file\n  and detect any added, removed, reordered or edited line. With a `request_id` or `outcome`\n  filter the export is not a contiguous run of the chain, so the head carries `filtered:\n  true` and `filters` (the filter values given, as text): a reader checks the content\n  binding but not the neighbour linkage of the rows.\n  When the server also has an audit signing key (an Ed25519 key), the head carries `alg`\n  (`ed25519`), `public_key` and `signature` (urlsafe base64) and `signed_at` (when the\n  server signed it, UTC ISO 8601 to the second, e.g. `2026-11-11T04:52:33+00:00`): a\n  signature over the canonical JSON (keys sorted, compact) of the head without `signature`\n  and `hmac`, so `signed_at` and the content fields are covered. An auditor checks it with\n  the public key alone (`audit_public_key` of `GET /v1/status`, the same key that signs),\n  which proves the export has the content the server signed at `signed_at`; of two signed\n  heads, the later `signed_at` is the newer one. The keyed row hashes themselves can only be\n  recomputed with the chain key.\n- `export_summary` (`rows`, the number of rows in this export, and `filters`, the sorted\n  names of the filters given) otherwise: an empty export, or a server without a chain key.\n  It names no row and is not signed.\n\nRows and trailer are read in one unit of work, so the head never names a row the export\ndid not include.\n\nA label-scoped API key gets 403 Forbidden: audit events are org-wide, not scoped to\nsandboxes.",
+        "description": "Export the org's audit events as NDJSON, one chained row per line.\n\nEach line carries the event plus its ``prev_hash`` and ``hash``, in chain order.\nThe optional ``from`` (inclusive) and ``to`` (exclusive) bound ``occurred_at``; the\noptional ``request_id`` and ``outcome`` keep only rows that match exactly, as in the list\nroute. Any other query parameter is rejected with 422 naming it.\n\nThe last line is always a trailer, told apart from rows by its `type` field:\n\n- `audit_head` (the line the operator `audit-export` writes: `org_id`, `row_id`, `hash`,\n  `hmac`) when the server has an audit chain key and the export holds at least one row. It\n  names the LAST ROW OF THIS EXPORT (`row_id`, `hash`), which is the org's newest chain row\n  unless a `to` bound cut the export earlier. `hmac` is HMAC-SHA256 with the chain key over\n  the row id and its hash (and the content fields below), so a holder of the key can detect\n  a truncated export and anchor `audit-verify --head` on it. The head also binds the\n  content of this export: `row_count` (the number of event lines above it), `first_row_id`\n  (the id of the first one) and `export_sha256` (hex SHA-256 over the exact UTF-8 bytes of\n  every event line, each with its trailing newline, in order; not the trailer). They are\n  covered by the HMAC and by the signature, so an auditor can recompute them from the file\n  and detect any added, removed, reordered or edited line. With any of the `from`, `to`,\n  `request_id` or `outcome` filters the head carries `filtered: true` and `filters` (the\n  values given, as text): the export is not the complete log, so a reader checks the content\n  binding but not the neighbour linkage of the rows. Without any filter the head carries\n  `unfiltered: true` instead and the export holds every row the server held for the org, from\n  the oldest one kept to the newest one it read (older heads carry neither marker).\n  When the server also has an audit signing key (an Ed25519 key), the head carries `alg`\n  (`ed25519`), `public_key` and `signature` (urlsafe base64) and `signed_at` (when the\n  server signed it, UTC ISO 8601 to the second, e.g. `2026-11-11T04:52:33+00:00`): a\n  signature over the canonical JSON (keys sorted, compact) of the head without `signature`\n  and `hmac`, so `signed_at` and the content fields are covered. An auditor checks it with\n  the public key alone (`audit_public_key` of `GET /v1/status`, the same key that signs),\n  which proves the export has the content the server signed at `signed_at`; of two signed\n  heads, the later `signed_at` is the newer one. The keyed row hashes themselves can only be\n  recomputed with the chain key.\n- `export_summary` (`rows`, the number of rows in this export, and `filters`, the sorted\n  names of the filters given) otherwise: an empty export, or a server without a chain key.\n  It names no row and is not signed.\n\nRows and trailer are read in one unit of work, so the head never names a row the export\ndid not include.\n\nA label-scoped API key gets 403 Forbidden: audit events are org-wide, not scoped to\nsandboxes.",
         "operationId": "export_audit_events",
         "parameters": [
           {
@@ -8224,6 +8430,57 @@
         },
         "security": [],
         "summary": "Exchange",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/whoami": {
+      "get": {
+        "description": "The org, key id and scopes of the key that makes the call. Any valid key may call it, an `audit:read`-only key included, and no audit row is written. The audit facades of the SDKs read `org_id` here to default the expected org of an offline export check. For a user session token `key_id` is the session's id.",
+        "operationId": "whoami",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_WhoamiResponse_"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorRetryAfter"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorRetryAfter"
+          }
+        },
+        "summary": "Whoami",
         "tags": [
           "auth"
         ]

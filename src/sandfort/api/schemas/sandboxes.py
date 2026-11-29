@@ -18,7 +18,16 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from sandfort.api.schemas.common import RequestModel
+from sandfort.api.schemas.egress_tls import (
+    EGRESS_TLS_CREATE,
+    EGRESS_TLS_RESPONSE,
+    EGRESS_TLS_UPDATE,
+    EgressTlsRuleRequest,
+    EgressTlsRuleView,
+    egress_tls_views,
+)
 from sandfort.api.schemas.mount_paths import check_mount_path
+from sandfort.api.schemas.snapshot_field import SNAPSHOT_FIELD_DESCRIPTION
 from sandfort.api.schemas.text_checks import (
     MAX_LABEL_KEY_LENGTH,
     MAX_LABEL_VALUE_LENGTH,
@@ -153,10 +162,7 @@ class CreateSandboxRequest(BaseModel):
         default=None,
         min_length=1,
         max_length=512,
-        description=(
-            "Snapshot id, snapshot name, or image reference. A snapshot name of the "
-            "organization wins over an image of the same name."
-        ),
+        description=SNAPSHOT_FIELD_DESCRIPTION,
     )
     resources: ResourceSpecRequest = Field(default_factory=ResourceSpecRequest)
     inherit_resources: StrictBool = Field(
@@ -185,6 +191,9 @@ class CreateSandboxRequest(BaseModel):
             "egress proxy. An empty list means no network at all (block-all). Omitting the "
             "field keeps the operator default."
         ),
+    )
+    egress_tls: list[EgressTlsRuleRequest] | None = Field(
+        default=None, description=EGRESS_TLS_CREATE
     )
 
     isolation: IsolationTier | None = Field(
@@ -262,6 +271,9 @@ class UpdateSandboxRequest(RequestModel):
             "is refused with 422: an allowlist cannot be removed. Only the database changes, "
             "so the proxy applies the new list within its cache window."
         ),
+    )
+    egress_tls: list[EgressTlsRuleRequest] | None = Field(
+        default=None, description=EGRESS_TLS_UPDATE
     )
 
     @field_validator("egress_allowlist")
@@ -366,6 +378,9 @@ class SandboxResponse(BaseModel):
             "egress proxy; null means the network policy default."
         ),
     )
+    egress_tls: list[EgressTlsRuleView] | None = Field(
+        default=None, description=EGRESS_TLS_RESPONSE
+    )
     egress_policy_generation: int | None = Field(
         default=None,
         description=(
@@ -468,6 +483,7 @@ def sandbox_response(sandbox: Sandbox, default_isolation: str = DEFAULT_TIER) ->
         job_id=None,
         node_id=None if label_scoped else sandbox.node_id,
         egress_allowlist=None if allowlist is None else list(allowlist),
+        egress_tls=egress_tls_views(sandbox.egress_tls),
         egress_policy_generation=None if allowlist is None else sandbox.egress_policy_generation,
         snapshot=None if label_scoped else sandbox.snapshot,
         created_at=sandbox.created_at,

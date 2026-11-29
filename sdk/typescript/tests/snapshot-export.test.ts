@@ -90,9 +90,9 @@ describe("snapshot export", () => {
   it("percent-encodes the snapshot id in the path", async () => {
     const { client, requests } = clientFor([tar([new Uint8Array([1])])]);
 
-    await collect(client.exportSnapshotStream("a/b c"));
+    await collect(client.exportSnapshotStream("a?b c"));
 
-    expect(new URL(at(requests, 0).url).pathname).toBe("/v1/snapshots/a%2Fb%20c/export");
+    expect(new URL(at(requests, 0).url).pathname).toBe("/v1/snapshots/a%3Fb%20c/export");
   });
 
   it("exportBytes equals the concatenated stream output", async () => {
@@ -208,7 +208,7 @@ describe("snapshot export", () => {
     const { client, requests } = clientFor([]);
 
     await expect(collect(client.exportSnapshotStream("  "))).rejects.toBeInstanceOf(ValidationError);
-    await expect(client.exportSnapshotBytes("")).rejects.toThrow("'snapshotId' must not be empty");
+    await expect(client.exportSnapshotBytes("")).rejects.toThrow("snapshotId must not be empty");
     expect(requests).toHaveLength(0);
   });
 

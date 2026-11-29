@@ -129,7 +129,7 @@ class FakeSandbox:
         if self.preview_error is not None:
             raise self.preview_error
         return PreviewInfo(
-            url=f"http://{port}-{SID}.preview.test?sandfort_preview_token=pvt_x",
+            url=f"http://{port}-{SID}.preview.test/?sandfort_preview_token=pvt_x",
             token="pvt_x",
             port=port,
             expires_at=EXPIRES,
@@ -403,7 +403,7 @@ def test_preview_prints_the_url_only(sandbox):
     result = run("preview", SID, "3000")
 
     assert result.exit_code == 0, result.output
-    assert result.stdout == f"http://3000-{SID}.preview.test?sandfort_preview_token=pvt_x\n"
+    assert result.stdout == f"http://3000-{SID}.preview.test/?sandfort_preview_token=pvt_x\n"
     assert sandbox.previews == [(3000, None)]
 
 
@@ -412,7 +412,7 @@ def test_preview_json_includes_token_and_expiry(sandbox):
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {
-        "url": f"http://8080-{SID}.preview.test?sandfort_preview_token=pvt_x",
+        "url": f"http://8080-{SID}.preview.test/?sandfort_preview_token=pvt_x",
         "token": "pvt_x",
         "port": 8080,
         "expires_at": "2026-11-05T12:00:00+00:00",
@@ -427,7 +427,7 @@ def test_preview_of_a_sandbox_that_is_not_started_prints_the_url_and_warns(sandb
     result = run("preview", SID, "3000")
 
     assert result.exit_code == 0, result.output
-    assert result.stdout == f"http://3000-{SID}.preview.test?sandfort_preview_token=pvt_x\n"
+    assert result.stdout == f"http://3000-{SID}.preview.test/?sandfort_preview_token=pvt_x\n"
     assert result.stderr == f"sandfort: the sandbox is {state}; the URL works after it is started\n"
 
 

@@ -234,9 +234,9 @@ describe("runInCodeContext", () => {
   it("sends timeoutS and encodes the context id", async () => {
     const { client, requests } = clientFor([ok(cellPayload())]);
 
-    await client.runInCodeContext("sbx_1", "a/b", "1", { timeoutS: 5 });
+    await client.runInCodeContext("sbx_1", "a?b", "1", { timeoutS: 5 });
 
-    expect(at(requests, 0).url).toBe(`${BASE}/a%2Fb/run`);
+    expect(at(requests, 0).url).toBe(`${BASE}/a%3Fb/run`);
     expect(JSON.parse(at(requests, 0).body ?? "")["timeout_s"]).toBe(5);
   });
 

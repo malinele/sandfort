@@ -5,20 +5,35 @@ the full ``create_app`` with the fake driver (``/docs`` touches no database).
 """
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
+import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.responses import PlainTextResponse, StreamingResponse
 
 from sandfort.api.app import create_app
+from sandfort.api.docs_pages import INIT_CACHE_CONTROL, SWAGGER_INIT_PATH
 from sandfort.api.errors import register_exception_handlers
 from sandfort.api.security_headers import CONTENT_SECURITY_POLICY_VALUE, SecurityHeadersMiddleware
+from sandfort.auth.api_keys import generate_api_key
 from sandfort.config import Settings
+from sandfort.db.unit_of_work import UnitOfWork
+from sandfort.domain.org import ApiKey, Org, Scope
+from sandfort.ids import new_api_key_id, new_org_id
 
 CSP = "content-security-policy"
 EXPECTED_CSP = "default-src 'none'; frame-ancestors 'none'"
 ROUTE_CSP = "default-src 'self'"
+CACHE = "cache-control"
+NO_STORE = "no-store"
+ROOT = Path(__file__).resolve().parents[1]
+NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+PEPPER = "test-pepper"
 
 
 def build_app() -> FastAPI:
@@ -53,6 +68,19 @@ def build_app() -> FastAPI:
     @app.get("/boom")
     async def boom_route() -> None:
         raise RuntimeError("secret detail")
+
+    @app.get("/own-cache")
+    async def own_cache_route() -> JSONResponse:
+        return JSONResponse({"ok": True}, headers={"Cache-Control": "private, max-age=60"})
+
+    @app.get("/sse")
+    async def sse_route() -> StreamingResponse:
+        async def events() -> AsyncIterator[bytes]:
+            yield b": hi\n\n"
+
+        return StreamingResponse(
+            events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
+        )
 
     @app.get("/stream")
     async def stream_route() -> StreamingResponse:
@@ -203,3 +231,119 @@ async def test_a_streamed_body_arrives_chunk_by_chunk() -> None:
                 seen.append(chunk)
 
     assert b"".join(seen) == b"abc"
+
+
+async def test_a_json_empty_error_and_500_answer_carry_no_store() -> None:
+    app = build_app()
+
+    for path in ("/json", "/problem", "/empty", "/missing", "/boom"):
+        response = await fetch(app, path)
+        assert response.headers[CACHE] == NO_STORE, path
+
+
+async def test_a_cache_control_a_route_set_is_kept() -> None:
+    response = await fetch(build_app(), "/own-cache")
+
+    assert response.headers[CACHE] == "private, max-age=60"
+
+
+async def test_a_streamed_event_stream_keeps_its_own_no_cache() -> None:
+    response = await fetch(build_app(), "/sse")
+
+    assert response.headers[CACHE] == "no-cache"
+
+
+async def test_html_and_plain_text_answers_get_no_cache_control_here() -> None:
+    app = build_app()
+
+    for path in ("/page", "/text", "/stream"):
+        response = await fetch(app, path)
+        assert CACHE not in response.headers, path
+
+
+@pytest.fixture
+async def real_app(tmp_path: Path) -> AsyncIterator[FastAPI]:
+    pytest.importorskip("aiosqlite")
+    pytest.importorskip("greenlet")
+    url = f"sqlite+aiosqlite:///{tmp_path / 'headers109.db'}"
+    config = Config(str(ROOT / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", url)
+    command.upgrade(config, "head")
+    application = create_app(Settings(driver="fake", database_url=url, api_key_pepper=PEPPER))
+    try:
+        yield application
+    finally:
+        await application.state.engine.dispose()
+
+
+@pytest.fixture
+async def auth(real_app: FastAPI) -> dict[str, str]:
+    org = Org(id=new_org_id(), name="Headers", slug="headers", created_at=NOW)
+    generated = generate_api_key(PEPPER)
+    key = ApiKey(
+        id=new_api_key_id(),
+        org_id=org.id,
+        name="headers",
+        prefix=generated.prefix,
+        secret_hash=generated.secret_hash,
+        scopes=frozenset(
+            {Scope.SANDBOXES_WRITE, Scope.SANDBOXES_READ, Scope.ORG_READ, Scope.AUDIT_READ}
+        ),
+        created_at=NOW,
+    )
+    async with UnitOfWork(real_app.state.session_factory) as uow:
+        await uow.orgs.add(org)
+        await uow.api_keys.add(key)
+        await uow.commit()
+    return {"Authorization": f"Bearer {generated.key}"}
+
+
+async def call(app: FastAPI, path: str, headers: dict[str, str] | None = None) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.get(path, headers=headers)
+
+
+async def test_authenticated_json_routes_answer_no_store(
+    real_app: FastAPI, auth: dict[str, str]
+) -> None:
+    for path in ("/v1/sandboxes", "/v1/org/quota"):
+        response = await call(real_app, path, auth)
+        assert response.status_code == 200, path
+        assert response.headers[CACHE] == NO_STORE, path
+
+
+async def test_the_401_and_404_error_envelopes_answer_no_store(
+    real_app: FastAPI, auth: dict[str, str]
+) -> None:
+    unauthorized = await call(real_app, "/v1/sandboxes")
+    missing = await call(real_app, "/v1/sandboxes/sbx_nope", auth)
+
+    assert unauthorized.status_code == 401
+    assert missing.status_code == 404
+    assert unauthorized.headers[CACHE] == NO_STORE
+    assert missing.headers[CACHE] == NO_STORE
+
+
+async def test_the_public_status_and_health_answers_answer_no_store(real_app: FastAPI) -> None:
+    for path in ("/v1/status", "/healthz"):
+        response = await call(real_app, path)
+        assert response.status_code == 200, path
+        assert response.headers[CACHE] == NO_STORE, path
+
+
+async def test_the_audit_export_keeps_its_own_no_store(
+    real_app: FastAPI, auth: dict[str, str]
+) -> None:
+    response = await call(real_app, "/v1/audit-events/export", auth)
+
+    assert response.status_code == 200
+    assert response.headers[CACHE] == NO_STORE
+    assert response.headers.get_list(CACHE) == [NO_STORE]
+
+
+async def test_the_docs_init_script_keeps_its_cache_control(real_app: FastAPI) -> None:
+    response = await call(real_app, SWAGGER_INIT_PATH)
+
+    assert response.status_code == 200
+    assert response.headers[CACHE] == INIT_CACHE_CONTROL

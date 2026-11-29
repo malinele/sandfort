@@ -10,7 +10,9 @@ from sandfort.config import Settings
 from sandfort.db.repositories.ports import UnitOfWorkPort
 from sandfort.drivers.base import SandboxDriver
 from sandfort.errors import InternalError
+from sandfort.services.admission import RefusalCoalescer
 from sandfort.services.audit import AuditRecorder
+from sandfort.services.audit_reads import READ_COALESCE_WINDOW, AuditReadRows
 from sandfort.services.sandboxes import SandboxService
 
 SETTINGS_ATTR = "settings"
@@ -18,6 +20,7 @@ UOW_FACTORY_ATTR = "uow_factory"
 DRIVER_ATTR = "driver"
 SANDBOX_SERVICE_ATTR = "sandbox_service"
 AUDIT_RECORDER_ATTR = "audit_recorder"
+AUDIT_READ_COALESCER_ATTR = "audit_read_coalescer"
 
 _DEFAULT_RECORDER = AuditRecorder(SystemClock())
 
@@ -56,3 +59,17 @@ def get_audit_recorder(request: Request) -> AuditRecorder:
     """The recorder on app state when wired, else a stateless system-clock recorder."""
     value = getattr(request.app.state, AUDIT_RECORDER_ATTR, None)
     return value if isinstance(value, AuditRecorder) else _DEFAULT_RECORDER
+
+
+def get_audit_read_rows(request: Request) -> AuditReadRows:
+    """The writer of read rows for the audit routes, with the process-wide hourly coalescer.
+
+    The coalescer is made on the first read and kept on app state, so an app that never wired
+    one (a bare router in a test) still coalesces.
+    """
+    state = request.app.state
+    coalescer = getattr(state, AUDIT_READ_COALESCER_ATTR, None)
+    if not isinstance(coalescer, RefusalCoalescer):
+        coalescer = RefusalCoalescer(SystemClock(), window=READ_COALESCE_WINDOW)
+        setattr(state, AUDIT_READ_COALESCER_ATTR, coalescer)
+    return AuditReadRows(get_audit_recorder(request), coalescer)

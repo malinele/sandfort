@@ -28,6 +28,8 @@ from sandfort.ids import AUDIT, new_api_key_id, new_id, new_org_id
 from sandfort.services.audit_chain import ChainPolicy
 from sandfort.services.audit_chain_head import HEAD_TYPE, SUMMARY_TYPE
 
+pytestmark = pytest.mark.usefixtures("reads_unaudited")
+
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 7, 12, 0, tzinfo=UTC)
 PEPPER = "test-pepper"

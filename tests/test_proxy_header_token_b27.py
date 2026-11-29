@@ -175,7 +175,7 @@ def test_browser_url_is_the_handoff_link_on_an_https_origin_only() -> None:
     assert browser_url(SETTINGS, sandbox_id, PORT, "tok") is None
     assert browser_url(plain, sandbox_id, PORT, "tok") is None
     assert preview_url(HTTPS_SETTINGS, sandbox_id, PORT, "tok") == (
-        f"https://{host}?sandfort_preview_token=tok"
+        f"https://{host}/?sandfort_preview_token=tok"
     )
 
 
@@ -203,7 +203,7 @@ async def test_a_plain_http_server_mints_no_browser_url(tmp_path: Path, origin: 
     assert minted.status_code == 201, minted.text
     data = minted.json()["data"]
     assert "browser_url" not in data
-    assert data["url"].endswith(f"?sandfort_preview_token={data['token']}")
+    assert data["url"].endswith(f"/?sandfort_preview_token={data['token']}")
 
 
 async def test_an_https_server_mints_a_browser_url_the_proxy_hands_off(
@@ -239,7 +239,7 @@ async def test_an_https_server_mints_a_browser_url_the_proxy_hands_off(
     assert data["browser_url"] == (
         f"https://{host}/__sandfort/preview#sandfort_preview_token={data['token']}"
     )
-    assert data["url"] == f"https://{host}?sandfort_preview_token={data['token']}"
+    assert data["url"] == f"https://{host}/?sandfort_preview_token={data['token']}"
     assert (name, token) == ("sandfort_preview_token", data["token"])
     assert page.status_code == 200
     assert exchanged.status_code == 204

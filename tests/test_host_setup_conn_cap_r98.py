@@ -32,6 +32,8 @@ STUBS = {
     "ip": "exit 0\n",
     "iptables": _IPTABLES_STUB,
     "ip6tables": _IPTABLES_STUB,
+    "iptables-restore": "cat >/dev/null\n",
+    "ip6tables-restore": "cat >/dev/null\n",
 }
 
 LIMIT_VAR = "SF_SANDBOX_CONN_LIMIT"
@@ -108,15 +110,18 @@ def test_helper_exists_and_is_valid_sh() -> None:
 
 
 @pytest.mark.parametrize("tool", ["iptables", "ip6tables"])
-def test_default_run_creates_the_cap_chain_before_any_jump_to_it(stub_bin: Path, tool: str) -> None:
+def test_default_run_loads_the_cap_chain_before_any_jump_to_it(stub_bin: Path, tool: str) -> None:
     result = run_script(stub_bin)
 
-    lines = family_rules(result, tool)
+    lines = rules(result)
     assert result.returncode == 0, result.stderr
-    created = lines.index(f"{tool} -N {CAP_CHAIN}")
-    jumps = [i for i, r in enumerate(lines) if f"-j {CAP_CHAIN}" in r]
-    assert jumps, "no rule jumps to the cap chain"
-    assert created < jumps[0]
+    declared = [i for i, r in enumerate(lines) if r.startswith(f"{tool}-restore --noflush")]
+    jumps = [i for i, r in enumerate(lines) if f"-j {EGRESS}" in r and "-I DOCKER-USER" in r]
+    assert declared, "the cap chain is not loaded through a restore"
+    assert jumps, "no jump to the egress chain"
+    assert declared[0] < jumps[0]
+    assert f"{CAP_CHAIN}" in lines[declared[0]]
+    assert f"{tool} -N {CAP_CHAIN}" not in lines
 
 
 def test_cap_chain_logs_then_resets_tcp_then_rejects_the_rest(stub_bin: Path) -> None:
@@ -206,7 +211,7 @@ def test_invalid_limit_exits_before_any_rule(stub_bin: Path, value: str) -> None
     assert LIMIT_VAR in result.stderr
 
 
-def test_rerun_flushes_the_existing_cap_chain(stub_bin: Path) -> None:
+def test_rerun_reloads_the_existing_cap_chain_without_flushing_it(stub_bin: Path) -> None:
     for name in ("iptables", "ip6tables"):
         write_stub(
             stub_bin,
@@ -219,9 +224,10 @@ def test_rerun_flushes_the_existing_cap_chain(stub_bin: Path) -> None:
     assert result.returncode == 0, result.stderr
     lines = rules(result)
     for tool in ("iptables", "ip6tables"):
-        assert f"{tool} -F {CAP_CHAIN}" in lines
+        assert f"{tool} -F {CAP_CHAIN}" not in lines
         assert f"{tool} -N {CAP_CHAIN}" not in lines
         assert len(connlimit_rules(result, tool)) == 1
+        assert len([r for r in lines if r.startswith(f"{tool}-restore --noflush")]) == 1
     assert not [r for r in lines if f"-X {CAP_CHAIN}" in r]
 
 
@@ -290,8 +296,10 @@ _CONNLIMIT_FAILS = (
 def test_zero_skips_the_probe_and_still_writes_rules(stub_bin: Path, tmp_path: Path) -> None:
     """With the cap off, a kernel without connlimit must not fail the run (non-dry)."""
     log = tmp_path / "log"
+    loaded = tmp_path / "loaded"
     for name in ("iptables", "ip6tables"):
         write_stub(stub_bin, name, f'echo "$*" >> {log}\n' + _CONNLIMIT_FAILS)
+    write_stub(stub_bin, "iptables-restore", f"cat >> {loaded}\n")
 
     result = run_script(stub_bin, env={LIMIT_VAR: "0"}, dry=False)
 
@@ -299,7 +307,7 @@ def test_zero_skips_the_probe_and_still_writes_rules(stub_bin: Path, tmp_path: P
     assert "connection cap: off" in result.stdout
     logged = log.read_text().splitlines()
     assert not [line for line in logged if f"{CAP_CHAIN}-PROBE" in line]
-    assert [line for line in logged if line.startswith(f"-A {EGRESS} ")]
+    assert f"-A {EGRESS} -j RETURN" in loaded.read_text().splitlines()
 
 
 @pytest.mark.parametrize("failing", ["iptables", "ip6tables"])

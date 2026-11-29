@@ -183,11 +183,11 @@ describe("getSnapshot and deleteSnapshot", () => {
     const { client, requests } = clientFor([ok(snapshot("ready")), ok(snapshot("deleting"))]);
 
     await client.getSnapshot("snap_1");
-    const deleted = await client.deleteSnapshot("a/b");
+    const deleted = await client.deleteSnapshot("a?b");
 
     expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
       "GET http://sf.test/v1/snapshots/snap_1",
-      "DELETE http://sf.test/v1/snapshots/a%2Fb",
+      "DELETE http://sf.test/v1/snapshots/a%3Fb",
     ]);
     expect(deleted.state).toBe("deleting");
   });

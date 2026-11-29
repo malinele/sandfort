@@ -204,7 +204,10 @@ def test_the_age_of_signed_at_is_shown(signer, write):
 def test_a_legacy_head_still_exits_0_with_the_content_not_bound_note(signer, write):
     rows = chain(3)
 
-    result = verify(write(rows, legacy_head(signer, 3)), signer, as_json=True)
+    # r109: only with --allow-legacy-head (tests/test_cli_audit_strict_r109.py has the default)
+    result = verify(
+        write(rows, legacy_head(signer, 3)), signer, "--allow-legacy-head", as_json=True
+    )
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["content_bound"] is False

@@ -49,6 +49,8 @@ from sandfort.services.audit_chain_head import (
     verify_head_signature,
 )
 
+pytestmark = pytest.mark.usefixtures("reads_unaudited")
+
 ROOT = Path(__file__).resolve().parents[1]
 PEPPER = "test-pepper"
 EXPORT = "/v1/audit-events/export"

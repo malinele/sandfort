@@ -1,9 +1,10 @@
-"""Egress allowlist updates: the shared request logic of ``Client`` and ``AsyncClient``."""
+"""Egress allowlist and TLS rule updates: the shared request logic of both clients."""
 
 from collections.abc import Sequence
 
 from sandfort_sdk._requests import sandbox_path
 from sandfort_sdk._transport import AsyncTransport, SyncTransport
+from sandfort_sdk.egress_tls import EgressTlsRule, rules_payload
 from sandfort_sdk.models import SandboxInfo
 from sandfort_sdk.sandbox import AsyncSandbox, Sandbox
 
@@ -33,5 +34,23 @@ async def aset_allowlist(
 ) -> AsyncSandbox:
     """Async twin of :func:`set_allowlist`."""
     body = allowlist_body(entries)
+    reply = await transport.request("PATCH", sandbox_path(sandbox_id), json=body)
+    return AsyncSandbox(SandboxInfo.from_payload(reply.data), transport)
+
+
+def set_tls_rules(
+    transport: SyncTransport, sandbox_id: str, rules: Sequence[EgressTlsRule]
+) -> Sandbox:
+    """Replace the ``egress_tls`` rules of ``sandbox_id`` and return the updated sandbox."""
+    body = {"egress_tls": rules_payload(rules)}
+    reply = transport.request("PATCH", sandbox_path(sandbox_id), json=body)
+    return Sandbox(SandboxInfo.from_payload(reply.data), transport)
+
+
+async def aset_tls_rules(
+    transport: AsyncTransport, sandbox_id: str, rules: Sequence[EgressTlsRule]
+) -> AsyncSandbox:
+    """Async twin of :func:`set_tls_rules`."""
+    body = {"egress_tls": rules_payload(rules)}
     reply = await transport.request("PATCH", sandbox_path(sandbox_id), json=body)
     return AsyncSandbox(SandboxInfo.from_payload(reply.data), transport)

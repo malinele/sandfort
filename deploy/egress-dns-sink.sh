@@ -14,7 +14,7 @@
 # address, optionally with ":53" (the sink listens on port 53 only). When it is unset the
 # script adds nothing and says so, which keeps v1 behaviour on upgrade.
 #
-# Needs from host-setup.sh: say, fail, run, is_ipv4, env_file_value, PROXY_HOST_CHAIN.
+# Needs from host-setup.sh: say, fail, rs_rule, is_ipv4, env_file_value, PROXY_HOST_CHAIN.
 
 DNS_SINK_VAR="SANDFORT_EGRESS_DNS_SINK_ADDRESS"
 DNS_SINK_PORT="53"
@@ -70,10 +70,11 @@ resolve_dns_sink() {
     say "DNS sink $DNS_SINK (source: $DNS_SINK_SOURCE)"
 }
 
-# add_dns_sink_exception CHAIN: the single exception, udp and tcp 53 to the sink address.
+# add_dns_sink_exception CHAIN: the single exception, udp and tcp 53 to the sink address, added
+# to the ruleset that host-setup.sh loads atomically (rs_rule), not appended to the live chain.
 # Does nothing when no sink is configured.
 add_dns_sink_exception() {
     [ -n "$DNS_SINK" ] || return 0
-    run iptables -A "$1" -p udp -d "$DNS_SINK" --dport "$DNS_SINK_PORT" -j RETURN
-    run iptables -A "$1" -p tcp -d "$DNS_SINK" --dport "$DNS_SINK_PORT" -j RETURN
+    rs_rule iptables "$1" -p udp -d "$DNS_SINK" --dport "$DNS_SINK_PORT" -j RETURN
+    rs_rule iptables "$1" -p tcp -d "$DNS_SINK" --dport "$DNS_SINK_PORT" -j RETURN
 }

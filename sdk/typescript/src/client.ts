@@ -41,7 +41,6 @@ import type {
 import type { SnapshotExportRequest } from "./snapshot-export.js";
 import type { BuildLogEvent, BuildSnapshotOptions, ImageSpecInput } from "./image-builds.js";
 import type { Image } from "./image.js";
-import { requireNonBlank } from "./validation.js";
 
 /** The client: sandbox and snapshot calls here, the rest (facades, volumes, ...) in `ClientBase`. */
 export class SandfortClient extends ClientBase {
@@ -71,15 +70,15 @@ export class SandfortClient extends ClientBase {
     return paginate((cursor) => this.listSandboxes({ ...filters, cursor }));
   }
 
-  deleteSandbox(sandboxId: string, call: CallOptions = {}): Promise<Sandbox> {
+  async deleteSandbox(sandboxId: string, call: CallOptions = {}): Promise<Sandbox> {
     return this.act("DELETE", sandboxPath(sandboxId), call);
   }
 
-  startSandbox(sandboxId: string, call: CallOptions = {}): Promise<Sandbox> {
+  async startSandbox(sandboxId: string, call: CallOptions = {}): Promise<Sandbox> {
     return this.act("POST", sandboxPath(sandboxId, "/start"), call);
   }
 
-  stopSandbox(sandboxId: string, call: CallOptions = {}): Promise<Sandbox> {
+  async stopSandbox(sandboxId: string, call: CallOptions = {}): Promise<Sandbox> {
     return this.act("POST", sandboxPath(sandboxId, "/stop"), call);
   }
 
@@ -193,8 +192,7 @@ export class SandfortClient extends ClientBase {
   }
 
   /** The entry of a path inside a sandbox (file, directory or symlink). */
-  statPath(sandboxId: string, path: string, call: CallOptions = {}): Promise<FileEntry> {
-    requireNonBlank(sandboxId, "sandboxId");
+  async statPath(sandboxId: string, path: string, call: CallOptions = {}): Promise<FileEntry> {
     return statEntry(this.transport, sandboxPath(sandboxId, "/toolbox"), path, call);
   }
 

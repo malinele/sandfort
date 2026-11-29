@@ -114,7 +114,7 @@ instance, not a benchmark:
 | Tier | `pids.max` inside | Fork loop |
 |---|---|---|
 | container (runc) | 512 | stopped at 511 children with `EAGAIN` |
-| gvisor (runsc) | cgroup files not visible, `ulimit -u` reads 512 | stopped at 509 children with `EAGAIN`, the sandbox kept running |
+| gvisor (runsc) | `/sys/fs/cgroup/pids/pids.max` reads `max`, `ulimit -u` reads 512 | stopped at 509 children with `EAGAIN`, the sandbox kept running |
 | microvm (Kata) | `max` | passed 1300 children, then the whole VM ended |
 
 - On the `container` tier the guest sees a process-count limit (`pids.max` 512). On `gvisor`
@@ -129,6 +129,16 @@ instance, not a benchmark:
   so with more than one uid the sandbox can again reach the host `pids_limit` of 1536 (about
   2 host threads per guest task, about 750 guest tasks) and die as a whole. When the cap is
   full, Sandfort's exec helper also gets `EAGAIN`, as on runc.
+- Reading the cap on `gvisor`. On `gvisor` the cgroup file `/sys/fs/cgroup/pids/pids.max` reads
+  `max`, because `runsc` applies the pids limit to the host cgroup of the Sentry and not to a
+  cgroup the guest can see. This was reported on the hosted beta on 2026-11-29, and
+  `test_gvisor_tier_reads_max_at_the_v1_path_and_512_for_ulimit` in
+  `tests/test_docker_process_cap_tiers_b14.py` pins it. The guest cap is the `nproc` rlimit of
+  512 per uid, so verify it with `ulimit -u` and a fork loop, not with `pids.max`. `nproc` counts
+  threads. Children that are full bash or python copies usually reach the 512 MiB memory default
+  first, so the fork fails with `ENOMEM` or the sandbox stops (inference from the memory default,
+  not measured). Raise `memory_mib` for fork-heavy work. While the cap is full the exec helper
+  also gets `EAGAIN`. Recover with stop and start, or with reset.
 - On `microvm` the guest kernel does not take the pids limit over, and the measured loop ended
   with the whole VM, not with a refusal of the 513th process. Exec reports it as described
   under "microVM (Kata): verified behavior". `--ulimit nproc` is visible in the Kata guest but
@@ -151,7 +161,11 @@ instance, not a benchmark:
   `test_gvisor_tier_cap_is_independent_of_the_memory_limit` (both skipped without `runsc`; the
   second runs at 2 GiB) and
   `test_microvm_tier_guest_sees_pids_max_unbounded_and_passes_the_pids_limit` (skipped without
-  `kata`). The gvisor and microvm tests run on the beta host, not in CI. The create options are
+  `kata`). The gvisor and microvm tests run on the beta host, not in CI. Three more gvisor cases
+  record the v1 `pids.max` reading and what stops a full bash fork bomb and a python `os.fork`
+  loop at 512 MiB (`test_gvisor_tier_reads_max_at_the_v1_path_and_512_for_ulimit`,
+  `test_gvisor_bash_fork_bomb_at_512_mib_is_stopped_and_the_host_stays_responsive` and
+  `test_gvisor_python_fork_loop_at_512_mib_is_stopped_and_the_host_stays_responsive`). The create options are
   pinned without a daemon in `tests/test_hardening_guest_nproc_b14.py`.
   `test_fork_bomb_exhausts_its_pid_budget_and_spares_the_host` in
   `tests/test_docker_hardening_phase5.py` still covers the daemon default runtime.
@@ -179,6 +193,33 @@ Measured on the same host, date and create options as above: a process calls
 - The `microvm` tier runs with the host user namespace option (`userns_mode=host`,
   `SANDFORT_USERNS_HOST_TIERS`), and the repository configures no seccomp profile inside the
   Kata guest.
+
+## Sandbox briefing for the agent
+
+A briefing is a short text that tells an agent what sandbox it works in. The first sentence
+names the sandbox type and isolation tier. A few lines list the resources and the network
+policy recorded for the sandbox, then a few rules follow, and the last line says to stop and
+report when a step needs more than the sandbox allows. Each tier has its own note: `container`
+shares the host kernel, `gvisor` is a user-space kernel and not a hardware boundary, and
+`microvm` is Kata Containers with its own guest kernel.
+
+Get it with the MCP tool `get_sandbox_briefing` (argument `sandbox_id`) or with
+`sandfort sandbox brief <sandbox>` (`--json` before the command prints `{"id", "briefing"}`).
+Both call `sandfort_sdk.briefing.build_briefing`, so they return the same text. There is no
+REST route for it.
+
+The text is built from the sandbox record alone: the isolation tier, the network policy
+(`block_all` or `egress_allowlist`) and the three resource numbers. It never reads the
+environment, the labels or the sandbox name, so it carries no `SANDFORT_` value, proxy URL
+or token. Allowlist entries are listed only when they look like a host name, a leading-dot
+domain or a CIDR range, and at most 20 of them.
+
+What it does not do: a briefing changes only what the agent knows, not what the boundary
+allows. Code that ignores it, or never sees it, runs under exactly the same limits. It is not
+a protection and does not replace the tiers, the egress allowlist or the quotas. Anthropic
+reported that a briefing of this kind made models less likely to reach outside their
+sandbox, measured on Claude models and not on Sandfort
+(https://safeguards.anthropic.com/2026/siren/, checked 2026-11-29).
 
 ## Contained, not hidden
 

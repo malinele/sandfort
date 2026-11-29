@@ -26,10 +26,13 @@ closed. Decisions are logged to stderr with the sandbox id, target host and ``ge
 credential; a refused name only as its length and a keyed digest (``sandfort.egress.logname``),
 repeated denies once per interval (``sandfort.egress.deny_log``). Every decision is also counted
 with bounded labels (``sandfort.egress.metrics``), served on loopback only when configured
-(``sandfort.egress.metrics_listener``). Reading the request is bounded by ``REQUEST_TIMEOUT_S``,
-everything after it by ``admission_cap_s``. ``SANDFORT_EGRESS_SECRET`` is required; the other
-settings are in ``sandfort.egress.proxy_limits`` and docs/operations.md. ``EgressProxy`` is
-permissive; ``ProxyConfig`` (re-exported) and ``EgressProxy.from_config`` are restrictive.
+(``sandfort.egress.metrics_listener``) and counted per verified sandbox in an in-memory tally
+(``sandfort.egress.summary``, nothing is reported yet). The dial, the 200 and relay, the deny and
+drop answers and the release of slots are in ``sandfort.egress.after_admission``. Reading the
+request is bounded by ``REQUEST_TIMEOUT_S``, everything after it by ``admission_cap_s``.
+``SANDFORT_EGRESS_SECRET`` is required; the other settings are in
+``sandfort.egress.proxy_limits`` and docs/operations.md. ``EgressProxy`` is permissive;
+``ProxyConfig`` (re-exported) and ``EgressProxy.from_config`` are restrictive.
 """
 
 import asyncio
@@ -51,10 +54,16 @@ from sandfort.egress.admission import (
     policy_client_from,
     wire_policy,
 )
+from sandfort.egress.after_admission import (
+    answer_denied,
+    dial,
+    finish,
+    note_dropped,
+    serve_admitted,
+)
 from sandfort.egress.auth import EgressCredential, authenticate, note_legacy
 from sandfort.egress.deny_log import DenyLog
 from sandfort.egress.dns_sink import serving_dns_sink
-from sandfort.egress.logname import redacted_name
 from sandfort.egress.metrics import EgressMetrics
 from sandfort.egress.metrics_listener import serving_metrics
 from sandfort.egress.pinning import PinStore
@@ -79,26 +88,19 @@ from sandfort.egress.relay import (
     Connection,
     Deny,
     Request,
-    close_writer,
     parse_target,
     read_request,
     relay,
-    send_error,
 )
 from sandfort.egress.rules import target_address
 from sandfort.egress.slots import ConnectionSlots
+from sandfort.egress.summary import EgressTally
 from sandfort.egress.tokens import LEGACY_TOKEN_CUTOVER
 from sandfort.egress.tunnels import TunnelRegistry, stop_sweeper, sweep_while_serving
 from sandfort.egress.upstream import (
     CONNECT_TIMEOUT_S as CONNECT_TIMEOUT_S,  # re-export: proxy.CONNECT_TIMEOUT_S still resolves
 )
-from sandfort.egress.upstream import (
-    AddressCheck,
-    Resolver,
-    open_pinned,
-    open_tunnel,
-    vet_address,
-)
+from sandfort.egress.upstream import AddressCheck, Resolver, open_tunnel
 from sandfort.webhooks.ssrf import IpAddress, check_address, resolve_host
 
 __all__ = [
@@ -160,6 +162,7 @@ class EgressProxy:
         self._secret = secret
         self._deny_log = deny_log or DenyLog()
         self.metrics = EgressMetrics()
+        self.tally = EgressTally(self.metrics)
         self._resolver = resolver
         self._checker = checker
         self._denied = tuple(denied_networks)
@@ -255,40 +258,27 @@ class EgressProxy:
             self._slots.enter(writer, seen)
             request = await asyncio.wait_for(read_request(reader), REQUEST_TIMEOUT_S)
             upstream = await asyncio.wait_for(self._admit(request, seen), self._admission_cap_s)
-            _log.info("allow sandbox=%s host=%r gen=%s", seen.sandbox_id, seen.host, seen.gen)
-            self.metrics.allowed()
-            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-            await writer.drain()
-            await relay((reader, writer), upstream, self._idle_timeout_s)
-        except Deny as deny:
-            self.metrics.denied(deny)
-            self._deny_log.log(seen.sandbox_id, deny, seen.gen, lambda: self._logged_host(seen))
-            await send_error(writer, deny)
-        except (OSError, TimeoutError):
-            self.metrics.dropped(admitted=seen.tunnel is not None)
-            _log.info(
-                "drop sandbox=%s host=%s reason=connection error",
-                seen.sandbox_id,
-                self._logged_host(seen),
+            await serve_admitted(
+                reader,
+                writer,
+                upstream,
+                seen,
+                tally=self.tally,
+                idle_timeout_s=self._idle_timeout_s,
             )
+        except Deny as deny:
+            await answer_denied(
+                writer,
+                deny,
+                seen,
+                tally=self.tally,
+                deny_log=self._deny_log,
+                secret=self._secret,
+            )
+        except (OSError, TimeoutError):
+            note_dropped(seen, tally=self.tally, secret=self._secret)
         finally:
-            self._leave(seen)
-            if seen.upstream is not None:
-                await close_writer(seen.upstream[1])
-            await close_writer(writer)
-
-    def _logged_host(self, seen: Seen) -> str:
-        """The raw name once it matched a rule (a slot is held), else only its length and digest."""
-        if seen.slot_held or seen.host == "-":
-            return repr(seen.host)
-        return redacted_name(self._secret, seen.host)
-
-    def _leave(self, seen: Seen) -> None:
-        """Release every slot this connection still holds; runs on every exit path."""
-        if seen.tunnel is not None:
-            self._tunnels.unregister(seen.tunnel)
-            seen.tunnel = None
-        self._slots.leave(seen)
+            await finish(writer, seen, tunnels=self._tunnels, slots=self._slots)
 
     async def _admit(self, request: Request, seen: Seen) -> Connection:
         """Steps 2 to 12 of docs/egress-v2-design.md section 4.1 (the request is read)."""
@@ -311,26 +301,18 @@ class EgressProxy:
             address=address,
             port=port,
             take_slot=lambda: self._slots.take(sandbox_id),
-            dial=lambda: self._dial(sandbox_id, host, address, port),
-        )
-
-    async def _dial(
-        self, sandbox_id: str, host: str, address: IpAddress | None, port: int
-    ) -> tuple[Connection, list[IpAddress]]:
-        """Steps 8 to 10: vet or resolve (through the sandbox's DNS pin) and connect."""
-        if address is None:
-            return await open_pinned(
+            dial=lambda: dial(
                 sandbox_id,
                 host,
+                address,
                 port,
                 pins=self._pins,
                 resolver=self._resolver,
                 checker=self._checker,
                 denied=self._denied,
                 opener=self._open,
-            )
-        vet_address(address, checker=self._checker, denied=self._denied)
-        return await self._open([address], port), [address]
+            ),
+        )
 
     def _authenticate(self, header: str | None) -> EgressCredential:
         now = datetime.now(UTC)

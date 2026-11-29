@@ -38,7 +38,7 @@
 <div id="redoc">
 <div class="frame"><div class="doc"><article class="prose api-static">
 <h1>Sandfort API reference</h1>
-<p>REST API version 0.1.0: 91 operations in 12 groups. Every operation except the health and status routes needs an API key sent as <code>Authorization: Bearer</code>. This list is the plain version of the interactive reference; the full specification is <a href="openapi.json">openapi.json</a>.</p>
+<p>REST API version 0.1.0: 92 operations in 12 groups. Every operation except the health and status routes needs an API key sent as <code>Authorization: Bearer</code>. This list is the plain version of the interactive reference; the full specification is <a href="openapi.json">openapi.json</a>.</p>
 <h2 id="tag-health">health</h2>
 <ul class="ops">
 <li><code class="method">GET</code> <code>/healthz</code> - Healthz</li>
@@ -60,6 +60,7 @@
 <h2 id="tag-auth">auth</h2>
 <ul class="ops">
 <li><code class="method">POST</code> <code>/v1/auth/sso/exchange</code> - Exchange</li>
+<li><code class="method">GET</code> <code>/v1/auth/whoami</code> - Whoami</li>
 </ul>
 <h2 id="tag-image-builds">image-builds</h2>
 <ul class="ops">

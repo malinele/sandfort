@@ -14,6 +14,7 @@
 
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { canonicalJson, decodeBase64Url, encodeBase64Url } from "./audit-canonical.js";
+import { ANY_ORG_CHECK, checkOrgCheck, orgOrWarn, type OrgCheck, type OrgOptions } from "./audit-org.js";
 import { ValidationError } from "./errors.js";
 
 export const HEAD_TYPE = "audit_head";
@@ -23,7 +24,6 @@ export const STATUS_KEY = "status";
 export const KEY_ERROR = "public key must be an Ed25519 key: 32 bytes in urlsafe base64";
 export const KEY_REQUIRED =
   "a trusted public key is required: pass one, or 'status' on the audit facade";
-const EXPECTED_ORG_EMPTY = "expectedOrgId must be a non-empty text";
 export const NO_STATUS_KEY =
   "the server publishes no audit_public_key; pass the public key explicitly";
 
@@ -32,6 +32,7 @@ const SIGNATURE_BYTES = 64;
 const UNSIGNED_FIELDS: ReadonlySet<string> = new Set(["signature", "hmac"]);
 const BINDING_FIELDS = ["row_count", "first_row_id", "export_sha256"] as const;
 const FILTER_FIELDS = ["filtered", "filters"] as const;
+const UNFILTERED_FIELD = "unfiltered";
 const SHA256_HEX_CHARS = 64;
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const EARLIEST_SIGNED_AT_MS = Date.UTC(1970, 0, 2);
@@ -47,7 +48,8 @@ export type HeadReason =
   | "key_mismatch"
   | "undated"
   | "future_signed_at"
-  | "expected_org_mismatch";
+  | "expected_org_mismatch"
+  | "not_content_bound";
 
 /** The outcome of `verifyHead`. */
 export interface HeadVerification {
@@ -61,8 +63,9 @@ export interface HeadVerification {
    * `null` when `ok`, else: `"unsigned"` (no `signature` or `alg`), `"key_mismatch"` (the line
    * names another key than the trusted one), `"signature"`, `"undated"` (the signature verifies
    * but `signed_at` is absent, has no UTC offset or is before 1970-01-02) or `"future_signed_at"`
-   * (more than 5 minutes ahead of this machine's clock) or `"expected_org_mismatch"` (the
-   * caller passed `expectedOrgId` and the signed head names another org, or none).
+   * (more than 5 minutes ahead of this machine's clock), `"expected_org_mismatch"` (the
+   * caller passed `expectedOrgId` and the signed head names another org, or none) or
+   * `"not_content_bound"` (a signed, dated head that binds no content, see `verifyHead`).
    */
   reason: HeadReason | null;
   /** The head's `signed_at`; always set when `ok`, `null` when the head has no valid one. */
@@ -75,13 +78,13 @@ export interface HeadVerification {
   orgId: string | null;
 }
 
-export interface VerifyHeadOptions {
+export interface VerifyHeadOptions extends OrgOptions {
   /**
-   * The org the head must name. A signed head that names another org, or none, gives
-   * `ok: false` with reason `"expected_org_mismatch"`. Must be a non-empty text. Not to be
-   * confused with `"org_mismatch"` of `verifyExport`, where a row's org differs from the head's.
+   * Refuse a signed, dated head that binds no content (`row_count`, `first_row_id`,
+   * `export_sha256`) with reason `"not_content_bound"`. Default `true`; only beta.65 and beta.66
+   * servers wrote such heads, so `false` is for an archived export of those releases.
    */
-  expectedOrgId?: string;
+  requireContentBound?: boolean;
 }
 
 /** The fields of a parsed `audit_head` line. */
@@ -143,9 +146,25 @@ function checkFilters(record: HeadRecord): void {
   );
 }
 
+/** `unfiltered` is absent, or `true` on a head that binds content and is not filtered (round 109). */
+function checkUnfiltered(record: HeadRecord): void {
+  if (!hasOwn(record, UNFILTERED_FIELD)) return;
+  if (
+    record[UNFILTERED_FIELD] === true &&
+    BINDING_FIELDS.every((name) => hasOwn(record, name)) &&
+    !FILTER_FIELDS.some((name) => hasOwn(record, name))
+  ) {
+    return;
+  }
+  throw new ValidationError(
+    "audit_head has a malformed unfiltered marker (unfiltered: true, needs the content binding and no filtered marker)",
+  );
+}
+
 /** The three content fields come together and have their shapes, or none is present. */
 function checkBinding(record: HeadRecord): void {
   checkFilters(record);
+  checkUnfiltered(record);
   if (!BINDING_FIELDS.some((name) => hasOwn(record, name))) return;
   const count = record["row_count"];
   const first = record["first_row_id"];
@@ -213,6 +232,11 @@ export function headIsFiltered(record: HeadRecord): boolean {
   return record["filtered"] === true;
 }
 
+/** Whether a parsed head marks an export made without any filter (`unfiltered: true`, round 109). */
+export function headIsUnfiltered(record: HeadRecord): boolean {
+  return record[UNFILTERED_FIELD] === true;
+}
+
 function absent(value: unknown): boolean {
   return value === null || value === undefined || value === "";
 }
@@ -251,11 +275,6 @@ function signedAtOf(record: HeadRecord): Date | null {
   return moment;
 }
 
-/** `ValidationError` for an empty `expectedOrgId`; `undefined` (no org expected) is fine. */
-export function checkExpectedOrg(expectedOrgId: string | undefined): void {
-  if (expectedOrgId === "") throw new ValidationError(EXPECTED_ORG_EMPTY);
-}
-
 /** The head's `org_id` when it is a non-empty text, else `null`. */
 function headOrg(record: HeadRecord): string | null {
   const value = record["org_id"];
@@ -289,15 +308,34 @@ function namesOtherKey(record: HeadRecord, trusted: string): boolean {
  * a non-text one), gives `ok: false` with reason `"expected_org_mismatch"`, so a genuinely signed
  * head of org B is not taken for org A's. It is checked after the signature (an unsigned or
  * tampered head keeps its own reason) and before `signed_at`. An empty `expectedOrgId` throws
- * `ValidationError`.
+ * `ValidationError`. The server signs every org's heads with one key, so only the org inside the
+ * signed head tells them apart. `anyOrg: true` accepts a head of any org on purpose. Without
+ * either a head of any org verifies, as before, and a process warning with code
+ * `SANDFORT_UNBOUND_ORG` says that `@sandfort/sdk` 0.3.0 requires one of them.
+ *
+ * A signed and dated head without a content binding gives `ok: false` with reason
+ * `"not_content_bound"`, checked last, unless `requireContentBound: false`.
  */
 export function verifyHead(
   headLine: string | HeadRecord,
   publicKey: string | Uint8Array,
   options: VerifyHeadOptions = {},
 ): HeadVerification {
-  const expectedOrgId = options.expectedOrgId;
-  checkExpectedOrg(expectedOrgId);
+  const expectedOrg = orgOrWarn(options, "verifyHead");
+  return checkHead(headLine, publicKey, expectedOrg, options.requireContentBound ?? true);
+}
+
+/**
+ * `verifyHead` without the warning: `expectedOrg` is the org to check, `ANY_ORG_CHECK` for any
+ * org. Anything else, `null` included, throws `ValidationError`.
+ */
+export function checkHead(
+  headLine: string | HeadRecord,
+  publicKey: string | Uint8Array,
+  expectedOrg: OrgCheck,
+  requireContentBound: boolean,
+): HeadVerification {
+  checkOrgCheck(expectedOrg);
   const record = parseHead(headLine);
   const trusted = trustedKeyText(publicKey);
   const signedAt = signedAtOf(record);
@@ -318,10 +356,9 @@ export function verifyHead(
   if (record["alg"] !== HEAD_ALG || typeof signature !== "string") return outcome(false, "signature");
   if (namesOtherKey(record, trusted)) return outcome(false, "key_mismatch");
   if (!signatureHolds(trusted, record, signature)) return outcome(false, "signature");
-  if (expectedOrgId !== undefined && orgId !== expectedOrgId) {
-    return outcome(false, "expected_org_mismatch");
-  }
+  if (expectedOrg !== ANY_ORG_CHECK && orgId !== expectedOrg) return outcome(false, "expected_org_mismatch");
   if (signedAt === null) return outcome(false, "undated");
   if (signedAt.getTime() > Date.now() + MAX_FUTURE_SKEW_MS) return outcome(false, "future_signed_at");
+  if (requireContentBound && headBinding(record) === null) return outcome(false, "not_content_bound");
   return outcome(true, null);
 }

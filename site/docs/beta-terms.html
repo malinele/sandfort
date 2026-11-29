@@ -40,7 +40,8 @@
 <h1 id="hosted-beta-terms">Hosted beta: terms<a class="anchor" href="#hosted-beta-terms" aria-label="Link to section: Hosted beta: terms">#</a></h1>
 <p>These are the terms of the Sandfort hosted beta. They were set by the operator on 2026-11-08,
 amended on 2026-11-23 (operator identification in section 7, the personal-data rule in
-section 4 and the privacy notice in section 10), and
+section 4 and the privacy notice in section 10) and on 2026-11-29 (operator keys and host
+access in section 9, the monitoring copy in section 10), and
 apply to every organisation that uses the hosted beta: design partners and clients who request
 access on their own. The beta is a shared evaluation instance at
 <code>https://api.sandfort.dev</code>, invite-only, run by the maintainer. The beta is served only at
@@ -168,14 +169,51 @@ at the contact address you gave.</li>
 <code>block_network</code> when your code does not need the network.</li>
 </ul>
 <h2 id="9-operator-access">9. Operator access<a class="anchor" href="#9-operator-access" aria-label="Link to section: 9. Operator access">#</a></h2>
+<p>The operator reaches your organisation in four ways: two keys of its own, a copy of your first
+key, and direct access to the beta VM.</p>
 <ul>
-<li>The operator holds an organisation-wide key for every organisation on the beta. With it the
-operator can read and manage the organisation&#x27;s sandboxes, files, audit events and keys.</li>
-<li>The operator uses that access to run the beta: quota changes, support you ask for, abuse
-handling under section 8 and offboarding. Audit events record calls made with that key like
-any other call.</li>
-<li>Your own keys do not carry this access. A key issued to you cannot change the organisation&#x27;s
-quota.</li>
+<li><code>operator</code> is an organisation-wide API key with every scope, <code>api_keys:admin</code> included. The
+operator created it with the admin command when the organisation was set up, so its
+<code>api_key.created</code> event has the actor <code>platform_admin</code> / <code>sandfort-admin</code>. It is also a
+platform-admin key, the only kind of API key that can change an organisation&#x27;s quota. With it
+the operator can do everything your own admin key can: read and manage sandboxes, files,
+snapshots, volumes, webhooks, members, SCIM tokens and keys, run commands and code in your
+sandboxes, read session command logs, and revoke your keys. You cannot revoke it, and the key
+list does not yet show that it is a platform-admin key.</li>
+<li>The operator uses the <code>operator</code> key for quota changes, support you ask for, abuse handling
+under section 8, offboarding and setting up the monitoring key below. From 2026-11-26 to
+2026-11-29 it also used it to monitor your audit events.</li>
+<li><code>operator-audit-follow</code> holds only the <code>audit:read</code> scope. It was added to the organisations
+already on the beta on 2026-11-29 and is created at setup for new ones. For the organisations
+the operator monitors, a follower on the operator&#x27;s computer uses it to read new audit events
+about every 5 seconds and to verify the hash chain about every 60 seconds. It cannot read or
+change anything else. You can revoke it: the follower then stops and is not restarted, and the
+operator does not move the monitoring to the <code>operator</code> key.</li>
+<li>Your first key: the operator created it and ran the setup checks with it (they create and
+delete one test sandbox and run the MCP server once, so those first events show your key as
+the actor). Since 2026-11-29 setup deletes the operator&#x27;s copy right after the one-view link
+with the key is made. Copies kept from earlier setups were deleted on 2026-11-29, except where
+the key was not yet delivered or was the operator&#x27;s only access to the organisation. Those
+copies are deleted on delivery, or once the operator has its own key there. You can replace
+the first key with keys you create and revoke it.</li>
+<li>The maintainer has SSH access to the beta VM, its Docker daemon and its database. Reads made
+there leave no audit event, including the admin commands <code>audit-export</code> and <code>audit-verify</code> and
+inspecting your sandbox containers. Admin commands that create or revoke keys write events with
+the actor <code>platform_admin</code> / <code>sandfort-admin</code>. The protections described in the security
+documentation do not cover a malicious operator or database administrator.</li>
+<li>What your audit events show: every change made with either key, for example a quota change
+(<code>quota.updated</code>) or a new key (<code>api_key.created</code>), is recorded with that key as the actor,
+like any other change. A refused call leaves a <code>request.denied</code> event: the setup check that
+<code>operator-audit-follow</code> gets 403 elsewhere left two. Most reads leave no event. On <code>0.1.0b91</code>
+(tag <code>v0.1.0-beta.91</code>) that includes listing, verifying and exporting audit events, while
+reads of sandbox content, such as file downloads, do leave events. From the next release,
+listing and verifying audit events leave at most one <code>audit.read</code> event per key, call type and
+hour (more than one when the server runs several api processes or restarts), and each export
+leaves one <code>audit.exported</code> event, so the monitoring shows up in your audit events too. Listing
+sandboxes, snapshots, volumes, jobs and usage and reading session command logs still leave no
+event.</li>
+<li>Your own keys do not carry platform-admin access. A key issued to you cannot change the
+organisation&#x27;s quota.</li>
 </ul>
 <h2 id="10-personal-data">10. Personal data<a class="anchor" href="#10-personal-data" aria-label="Link to section: 10. Personal data">#</a></h2>
 <p>This section is the privacy notice for the hosted beta under the Serbian data protection act
@@ -188,20 +226,40 @@ requests go to <code>office@sandfort.dev</code>.</li>
 email of members your admin adds through the members API or SSO; and the IP address and user
 agent of every API call, which are recorded in your organisation&#x27;s audit events and in the
 server logs on the beta VM.</li>
+<li>Monitoring copy: the operator keeps copies of your organisation&#x27;s audit events on the
+maintainer&#x27;s computer, which is normally in Serbia. They are the events the follower reads
+(section 9), the export taken at setup and notes from support checks of sandbox containers. Audit events hold the actor, action and target of each call, details such as
+file paths, sandbox names, labels, allowlists, environment variable names, working directories
+and command digests (never the command text or file content), and the IP address and user
+agent of the call. The same computer keeps the operator&#x27;s keys and, until delivery, the copy of your
+first key (section 9). The disk of that computer is encrypted.</li>
+<li>Use of the copy: it is used to monitor the security of the beta and the integrity of your
+audit chain, and to answer your support requests. It is not used for marketing. Until
+2026-11-29 the follower also prepared a redacted copy for a demo film. That film was deleted
+unpublished, and the snapshot of events taken for it was deleted on 2026-11-29.
+The operator shows no part of the copy outside the operator. Showing a part with IP addresses,
+user agents and identifiers removed needs the written agreement of an <code>admin</code> of your
+organisation. IP addresses and user agents are never shown.</li>
 <li>Purpose and legal basis: the operator uses this data to run the beta, to answer you, and for
-the security and abuse handling in section 8. The legal basis is the operator&#x27;s legitimate
+the security and abuse handling in section 8, and, since 2026-11-26, to monitor the beta and
+your audit chain (section 9). The legal basis is the operator&#x27;s legitimate
 interest (ZZPL čl. 12 st. 1 t. 6) in operating and securing a shared B2B evaluation service;
 you can object to that processing (see rights below). Giving contact details is a condition
 for getting a beta key.</li>
 <li>Recipients: the hosting provider Hetzner Online GmbH (the beta VM runs in Finland, in the EU)
 and Google (Google Workspace handles mail to and from <code>office@sandfort.dev</code>). The operator
-makes no other disclosure.</li>
+makes no other disclosure. One exception happened on 2026-11-29: the maintainer&#x27;s AI coding
+assistant, Claude Code by Anthropic PBC (United States), read part of one organisation&#x27;s
+monitoring copy while these terms were reviewed. Since then the operator has configured these
+tools not to read the monitoring copies.</li>
 <li>Transfer abroad: the data is stored on the beta VM in Finland. EU member states count as
 adequate destinations under Serbian law (ZZPL čl. 64), so the transfer needs no separate
-approval.</li>
+approval. The monitoring copy is kept on the maintainer&#x27;s computer.</li>
 <li>Retention: contact details and audit events are kept for as long as the organisation is on
 the beta (section 4). Server logs stay on the beta VM, are not archived anywhere else, and
-are gone at the latest when the beta VM is rebuilt or the beta ends.</li>
+are gone at the latest when the beta VM is rebuilt or the beta ends. The monitoring copy and
+the copy of your first key are deleted together with your organisation&#x27;s data and at the
+latest when the beta ends, including any backup. The operator&#x27;s computer does not back them up.</li>
 <li>Your rights under ZZPL čl. 26-37: access, rectification, erasure, restriction, objection to
 legitimate-interest processing, and portability. Write to <code>office@sandfort.dev</code>; the operator
 answers within 30 days, in practice within five business days. You can also complain to the
@@ -210,8 +268,9 @@ podataka o ličnosti (<code>www.poverenik.rs</code>).</li>
 <li>On request the operator deletes your contact details and your organisation&#x27;s data (section 4).
 Automatic deletion of an organisation&#x27;s data waits for an operator command that does not exist
 yet (<code>delete-org</code>). Until it does, the operator deletes the data on request by hand: it revokes
-the keys, deletes sandboxes, snapshots and volumes, and removes the organisation as far as the
-audit hash chain allows. Export your audit events first (section 4).</li>
+the keys, deletes sandboxes, snapshots and volumes, removes the organisation as far as the
+audit hash chain allows, and deletes the monitoring copy and the copy of your first key.
+Export your audit events first (section 4).</li>
 </ul>
 <h2 id="11-no-warranty">11. No warranty<a class="anchor" href="#11-no-warranty" aria-label="Link to section: 11. No warranty">#</a></h2>
 <ul>

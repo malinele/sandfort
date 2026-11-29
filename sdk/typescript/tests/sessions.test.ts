@@ -217,10 +217,10 @@ describe("sessions", () => {
   it("kills a command and percent-encodes ids", async () => {
     const { sandbox, requests } = await handleFor([ok(command({ state: "killed" }))]);
 
-    const info = await sandbox.killCommand("a/b", "c d");
+    const info = await sandbox.killCommand("a?b", "c d");
 
     expect(first(requests)).toEqual({
-      url: `${TOOLBOX}/a%2Fb/commands/c%20d/kill`,
+      url: `${TOOLBOX}/a%3Fb/commands/c%20d/kill`,
       method: "POST",
       body: undefined,
     });

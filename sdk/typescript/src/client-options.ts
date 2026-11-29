@@ -17,6 +17,12 @@ export const MAX_LONG_POLL_S = 30;
 export interface SandfortClientOptions extends ResilienceOptions {
   baseUrl: string;
   apiKey: string;
+  /**
+   * Declares that an `http://` base url to a host that is not loopback is intended (a private,
+   * trusted network). It keeps `InsecureBaseUrlWarning` from firing. Without it, a later minor
+   * release (planned for 0.3.0) refuses such a url when the client is built.
+   */
+  allowInsecureHttp?: boolean;
   fetch?: FetchLike;
   /** WebSocket factory for `connectPty` (default: the global `WebSocket`, Node 22+). */
   webSocket?: PtySocketFactory;

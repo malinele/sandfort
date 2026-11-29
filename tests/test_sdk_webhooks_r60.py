@@ -311,8 +311,11 @@ def test_get_reads_one_endpoint_and_encodes_the_id() -> None:
 
     assert server.requests[0].method == "GET"
     assert server.requests[0].url.path == f"{HOOKS}/whk_1" and result.id == "whk_1"
-    sync_hooks(server).get("a/b")
-    assert server.requests[1].url.raw_path.decode().split("?")[0] == f"{HOOKS}/a%2Fb"
+    sync_hooks(server).get("a b")
+    assert server.requests[1].url.raw_path.decode().split("?")[0] == f"{HOOKS}/a%20b"
+    with pytest.raises(ValueError, match="path segment"):
+        sync_hooks(server).get("a/b")
+    assert len(server.requests) == 2
 
 
 def test_update_patches_only_the_given_fields() -> None:

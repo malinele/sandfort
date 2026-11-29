@@ -104,9 +104,9 @@ describe("webhooks list, get, update, delete", () => {
   it("gets one endpoint with the id percent-encoded", async () => {
     const { client, requests } = clientFor([ok(ENDPOINT)]);
 
-    await client.webhooks.get("wh/1");
+    await client.webhooks.get("wh?1");
 
-    expect(at(requests, 0).url).toBe("http://sf.test/v1/webhooks/wh%2F1");
+    expect(at(requests, 0).url).toBe("http://sf.test/v1/webhooks/wh%3F1");
   });
 
   it("maps a 404 to NotFound", async () => {

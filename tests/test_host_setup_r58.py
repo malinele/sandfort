@@ -25,6 +25,8 @@ STUBS = {
     "ip": '[ "$4" = "${STUB_MISSING_IFACE:-}" ] && exit 1\nexit 0\n',
     "iptables": _IPTABLES_STUB,
     "ip6tables": _IPTABLES_STUB,
+    "iptables-restore": "cat >/dev/null\n",
+    "ip6tables-restore": "cat >/dev/null\n",
 }
 
 PROXY_INPUT = "SANDFORT-HOST-GUARD-PROXY"

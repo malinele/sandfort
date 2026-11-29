@@ -16,7 +16,6 @@ from sandfort_sdk.audit import MAX_LIMIT, MIN_LIMIT, AuditOrder
 from sandfort_cli.atomic_write import plan_target, write_export
 from sandfort_cli.audit_verify_cmd import (
     EXIT_BROKEN_CHAIN,
-    SingleValueCommand,
     key_fingerprint,
     register_verify_head,
 )
@@ -24,6 +23,7 @@ from sandfort_cli.audit_verify_cmd import (
     REASONS as REASONS,  # noqa: PLC0414  (re-exported: tests import it from here)
 )
 from sandfort_cli.audit_verify_cmd import cell as _cell
+from sandfort_cli.audit_verify_read import SingleValueCommand
 from sandfort_cli.config import open_client
 from sandfort_cli.output import (
     EXIT_FAILURE,

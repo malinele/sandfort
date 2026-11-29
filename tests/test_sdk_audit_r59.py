@@ -22,6 +22,7 @@ import pytest  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat  # noqa: E402
 from sandfort_sdk import (  # noqa: E402
+    ANY_ORG,
     AsyncAudit,
     AsyncClient,
     Audit,
@@ -747,9 +748,14 @@ def head_audit(audit_factory: AuditFactory) -> Audit | AsyncAudit:
     return audit_factory(Server(status_reply()))
 
 
+# These heads predate the content binding (round 63) and name ``org_1``: the signature checks
+# below run with the legacy escape and without the org default (round 109 tests those).
+LEGACY = {"expected_org_id": ANY_ORG, "require_content_bound": False}
+
+
 async def check(audit: Audit | AsyncAudit, line: Any, key: Any) -> HeadVerification:
     """``verify_head`` on either facade: the async one returns an awaitable."""
-    result = audit.verify_head(line, key)
+    result = audit.verify_head(line, key, **LEGACY)
     return result if isinstance(result, HeadVerification) else await result
 
 
@@ -926,9 +932,7 @@ async def test_unsigned_line_is_reported_as_unsigned(
 
     result = await check(head_audit, head_line(unsigned_head()), key)
 
-    assert result == HeadVerification(
-        False, HEAD_ROW_ID, HEAD_HASH, key, "unsigned", None, "org_1"
-    )
+    assert result == HeadVerification(False, HEAD_ROW_ID, HEAD_HASH, key, "unsigned", None, "org_1")
 
 
 @pytest.mark.parametrize(
@@ -1045,7 +1049,7 @@ def test_package_verify_head_reports_undated(private_key: Ed25519PrivateKey) -> 
     import sandfort_sdk
     from sandfort_sdk import audit_head
 
-    result = sandfort_sdk.verify_head(legacy_head(private_key), public_text(private_key))
+    result = sandfort_sdk.verify_head(legacy_head(private_key), public_text(private_key), **LEGACY)
 
     assert not result.ok and result.reason == audit_head.REASON_UNDATED == "undated"
 
@@ -1128,9 +1132,10 @@ def test_package_verify_head_needs_a_key_and_checks_it(private_key: Ed25519Priva
 
     record = signed_head(private_key)
 
-    assert sandfort_sdk.verify_head(record, public_text(private_key)).ok
+    assert sandfort_sdk.verify_head(record, public_text(private_key), **LEGACY).ok
     forged = signed_head(Ed25519PrivateKey.generate())
-    assert sandfort_sdk.verify_head(forged, public_text(private_key)).reason == "key_mismatch"
+    found = sandfort_sdk.verify_head(forged, public_text(private_key), **LEGACY)
+    assert found.reason == "key_mismatch"
     with pytest.raises(TypeError):
         sandfort_sdk.verify_head(record)  # type: ignore[call-arg]
 
@@ -1241,6 +1246,4 @@ async def test_async_public_key_feeds_verify_head(private_key: Ed25519PrivateKey
     key = await audit.public_key()
 
     assert key is not None
-    assert (await audit.verify_head(signed_head(private_key), key)).ok
-
-
+    assert (await audit.verify_head(signed_head(private_key), key, **LEGACY)).ok

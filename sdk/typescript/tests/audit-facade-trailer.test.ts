@@ -16,6 +16,8 @@ function ndjson(text: string): Response {
 }
 
 const EXPORT = `${GOLDEN.lines.join("")}${GOLDEN.head}\n`;
+/** The golden head names org_1; naming it keeps these facade checks free of the whoami request. */
+const OWN = { expectedOrgId: "org_1" } as const;
 
 describe("status audit key fields", () => {
   it("reads audit_public_key and audit_key_fingerprint, null when absent", async () => {
@@ -51,7 +53,7 @@ describe("client.audit.verifyHead", () => {
   it("makes no request for an explicit key", async () => {
     const { client, requests } = clientFor([]);
 
-    const result = await client.audit.verifyHead(GOLDEN.head, GOLDEN.publicKey);
+    const result = await client.audit.verifyHead(GOLDEN.head, GOLDEN.publicKey, OWN);
 
     expect(result.ok).toBe(true);
     expect(requests).toHaveLength(0);
@@ -60,7 +62,7 @@ describe("client.audit.verifyHead", () => {
   it('reads the trust anchor from the status route for "status"', async () => {
     const { client, requests } = clientFor([ok(STATUS)]);
 
-    const result = await client.audit.verifyHead(GOLDEN.head, "status");
+    const result = await client.audit.verifyHead(GOLDEN.head, "status", OWN);
 
     expect(result.ok).toBe(true);
     expect(requests).toHaveLength(1);
@@ -83,7 +85,7 @@ describe("client.audit.verifyHead", () => {
     const other = Buffer.alloc(32, 7).toString("base64");
     const { client } = clientFor([ok({ ...STATUS, audit_public_key: other })]);
 
-    expect((await client.audit.verifyHead(GOLDEN.head, "status")).reason).toBe("key_mismatch");
+    expect((await client.audit.verifyHead(GOLDEN.head, "status", OWN)).reason).toBe("key_mismatch");
   });
 });
 
@@ -138,7 +140,7 @@ describe("client.audit.verifyExport", () => {
   it("verifies a streamed export, reading the key from status after the file", async () => {
     const { client, requests } = clientFor([ndjson(EXPORT), ok(STATUS)]);
 
-    const result = await client.audit.verifyExport(client.audit.exportLines(), "status");
+    const result = await client.audit.verifyExport(client.audit.exportLines(), "status", OWN);
 
     expect(result).toMatchObject({ ok: true, rows: 3, contentBound: true });
     expect(requests.map((r) => new URL(r.url).pathname)).toEqual([
@@ -151,7 +153,7 @@ describe("client.audit.verifyExport", () => {
     const tampered = EXPORT.replace("sandbox.create", "sandbox.destroy");
     const { client } = clientFor([ndjson(tampered)]);
 
-    const result = await client.audit.verifyExport(client.audit.exportLines(), GOLDEN.publicKey);
+    const result = await client.audit.verifyExport(client.audit.exportLines(), GOLDEN.publicKey, OWN);
 
     expect(result.reason).toBe("content_mismatch");
   });
@@ -160,6 +162,7 @@ describe("client.audit.verifyExport", () => {
     const { client, requests } = clientFor([]);
 
     const result = await client.audit.verifyExport(EXPORT, GOLDEN.publicKey, {
+      ...OWN,
       previous: GOLDEN.lines.slice(0, 2).join(""),
       allowUnchained: true,
     });

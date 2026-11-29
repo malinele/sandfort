@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from sandfort.config import ENV_PREFIX, is_reserved_env_name
+from sandfort.domain.egress_tls import check_egress_tls, rules_to_json
 from sandfort.domain.isolation import isolation_labels
 from sandfort.domain.resources import ResourceSpec
 from sandfort.domain.sandbox import (
@@ -101,6 +102,7 @@ class SandboxCreateRulesMixin(SandboxServiceBase):
             "auto_delete_minutes": command.auto_delete_minutes,
             "public": command.public,
             "egress_allowlist": command.egress_allowlist,  # hostnames, not secrets
+            "egress_tls": rules_to_json(command.egress_tls),  # hosts, verbs and path prefixes
             "isolation": command.isolation,  # None: the deployment default
             "volumes": [
                 {
@@ -143,6 +145,7 @@ class SandboxCreateRulesMixin(SandboxServiceBase):
             standby=command.standby,
             spec_hash=command.spec_hash,
             egress_allowlist=command.egress_allowlist,
+            egress_tls=command.egress_tls,
             egress_policy_generation=0 if command.egress_allowlist is None else 1,
             snapshot=command.snapshot,
         )
@@ -193,6 +196,7 @@ class SandboxCreateRulesMixin(SandboxServiceBase):
             Unprocessable,
             denied=self._settings.egress_denied_cidrs,
         )
+        check_egress_tls(command.egress_tls, command.egress_allowlist, Unprocessable)
         configured = self._settings.egress_proxy_address and self._settings.egress_secret
         if command.egress_allowlist and not configured:
             raise InvalidState("egress proxy address and secret are not configured")

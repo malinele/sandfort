@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,3 +45,33 @@ def test_committed_spec_copy_carries_the_preview_browser_url() -> None:
     properties = copy["components"]["schemas"]["PreviewTokenResponse"]["properties"]
     assert list(properties)[0] == "browser_url"
     assert properties["browser_url"]["title"] == "Browser Url"
+
+
+HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head")
+LANDING_PAGES = ("index.html", "run-ai-code-on-your-own-hosts.html")
+STATED_COUNT = re.compile(r"(\d+)(?:</b>)? HTTP operations")
+PATH_COUNT = re.compile(r"\d+ HTTP operations on (\d+) paths")
+
+
+def _spec_counts() -> tuple[int, int]:
+    paths = _spec()["paths"]
+    assert isinstance(paths, dict)
+    operations = sum(1 for item in paths.values() for method in HTTP_METHODS if method in item)
+    return operations, len(paths)
+
+
+def test_landing_pages_state_the_operation_count_of_the_specification() -> None:
+    operations, paths = _spec_counts()
+    for name in LANDING_PAGES:
+        page = (ROOT / "site" / name).read_text(encoding="utf-8")
+        stated = STATED_COUNT.findall(page)
+        assert stated, name
+        assert {int(count) for count in stated} == {operations}, name
+        assert {int(count) for count in PATH_COUNT.findall(page)} <= {paths}, name
+
+
+def test_measured_note_of_the_landing_page_names_the_current_count() -> None:
+    operations, paths = _spec_counts()
+    page = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+    note = page.split('id="measured"', 1)[1].split("</details>", 1)[0]
+    assert f"{operations} operations on {paths} paths" in note

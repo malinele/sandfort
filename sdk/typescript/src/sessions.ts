@@ -7,7 +7,7 @@
  */
 
 import { InvalidResponseError, ValidationError } from "./errors.js";
-import { requireTimeoutS } from "./validation.js";
+import { requirePathSegment, requireTimeoutS } from "./validation.js";
 import { callArgs, type CallOptions } from "./resilience.js";
 import {
   asArray,
@@ -278,10 +278,10 @@ export class Sessions {
   }
 
   #session(sessionId: string): string {
-    return `${this.#basePath}/${encodeURIComponent(sessionId)}`;
+    return `${this.#basePath}/${requirePathSegment(sessionId, "sessionId")}`;
   }
 
   #command(sessionId: string, commandId: string, tail = ""): string {
-    return `${this.#session(sessionId)}/commands/${encodeURIComponent(commandId)}${tail}`;
+    return `${this.#session(sessionId)}/commands/${requirePathSegment(commandId, "commandId")}${tail}`;
   }
 }

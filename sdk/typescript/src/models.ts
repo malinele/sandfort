@@ -1,5 +1,6 @@
 import { InvalidResponseError } from "./errors.js";
 import type { SandboxErrorCode } from "./error-codes.js";
+import { egressTlsFromPayload, type EgressTlsRule } from "./egress-tls.js";
 
 export interface Resources {
   cpuMillicores: number;
@@ -47,6 +48,8 @@ export interface SandboxInfo {
    * nor `reset` will enable one.
    */
   egressPolicyGeneration: number;
+  /** Per-host TLS rules; `null` when the sandbox was created without `egressTls`. */
+  egressTls?: readonly EgressTlsRule[] | null | undefined;
 }
 
 /** A volume mount as a sandbox response reports it. */
@@ -236,6 +239,7 @@ export function sandboxFromPayload(data: unknown): SandboxInfo {
         : asArray(volumes, "volumes").map((item) => volumeMountFromPayload(item)),
     egressAllowlist: optionalStringList(raw["egress_allowlist"]),
     egressPolicyGeneration: egressGeneration(raw["egress_policy_generation"]),
+    egressTls: egressTlsFromPayload(raw["egress_tls"]),
   };
 }
 

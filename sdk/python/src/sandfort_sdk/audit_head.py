@@ -13,7 +13,10 @@ not signed and is not checked here.
 Heads written by servers since round 63 also carry ``row_count``, ``first_row_id`` and
 ``export_sha256`` (signed): the export's event-line count, the id of its first line and a SHA-256
 over the exact bytes of every event line. :func:`parse_head` validates their shape; the file checks
-live in :mod:`sandfort_sdk.audit_export`.
+live in :mod:`sandfort_sdk.audit_export`. Since round 109 such a head also carries one completeness
+marker (signed): ``filtered: true`` with ``filters``, or ``unfiltered: true`` for an export made
+without a ``from``, ``to``, ``request_id`` or ``outcome`` filter. A head from an older server
+carries neither unless ``request_id`` or ``outcome`` cut it.
 """
 
 import base64
@@ -27,6 +30,13 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from sandfort_sdk.audit_org import (
+    AnyOrg,
+    ExpectedOrg,
+    check_expected_org,
+    org_or_warn,
+    org_to_check,
+)
 from sandfort_sdk.models import _as_dict, _optional_str
 
 HEAD_TYPE = "audit_head"
@@ -39,11 +49,12 @@ REASON_KEY_MISMATCH = "key_mismatch"
 REASON_UNDATED = "undated"
 REASON_FUTURE = "future_signed_at"
 REASON_EXPECTED_ORG_MISMATCH = "expected_org_mismatch"
-EXPECTED_ORG_EMPTY = "expected_org_id must be a non-empty text"
+REASON_NOT_CONTENT_BOUND = "not_content_bound"
 BINDING_FIELDS = ("row_count", "first_row_id", "export_sha256")
 SHA256_HEX_CHARS = 64
 STANDARD_TO_URLSAFE = str.maketrans("+/", "-_")
 FILTER_FIELDS = ("filtered", "filters")
+UNFILTERED_FIELD = "unfiltered"
 MAX_FUTURE_SKEW = timedelta(minutes=5)
 EARLIEST_SIGNED_AT = datetime(1970, 1, 2, tzinfo=UTC)
 STATUS_KEY = "status"
@@ -62,7 +73,9 @@ class HeadVerification:
     ``"unsigned"``, ``"key_mismatch"`` (the line names another key than the trusted one),
     ``"signature"``, ``"undated"`` (the signature verifies but the head has no valid
     ``signed_at``: absent, without a UTC offset or before 1970-01-02) or ``"future_signed_at"``
-    (``signed_at`` is more than 5 minutes ahead of this machine's clock). ``signed_at`` is the
+    (``signed_at`` is more than 5 minutes ahead of this machine's clock) or
+    ``"not_content_bound"`` (a signed, dated head that binds no content, see
+    :func:`verify_head`). ``signed_at`` is the
     head's timestamp: RFC 3339 with a UTC offset, covered by the signature. It is always set
     when ``ok`` is true, and ``None`` when the head carries no valid one. ``org_id`` is the
     head's ``org_id`` when it is a non-empty text, else ``None``; like ``row_id`` it is what the
@@ -154,6 +167,27 @@ def head_is_filtered(record: Mapping[str, Any]) -> bool:
     return record.get("filtered") is True
 
 
+def head_is_unfiltered(record: Mapping[str, Any]) -> bool:
+    """Whether a parsed head marks an export made without any filter (``unfiltered: true``)."""
+    return record.get(UNFILTERED_FIELD) is True
+
+
+def _check_unfiltered(record: Mapping[str, Any]) -> None:
+    """``unfiltered`` is absent, or ``true`` on a head that binds content and is not filtered."""
+    if UNFILTERED_FIELD not in record:
+        return
+    if (
+        record[UNFILTERED_FIELD] is True
+        and all(name in record for name in BINDING_FIELDS)
+        and not any(name in record for name in FILTER_FIELDS)
+    ):
+        return
+    raise ValueError(
+        "audit_head has a malformed unfiltered marker (unfiltered: true, needs the content "
+        "binding and no filtered marker)"
+    )
+
+
 def _check_filters(record: Mapping[str, Any]) -> None:
     """``filtered`` and ``filters`` come together, ``filtered`` is true, and the head binds
     content; or neither is present."""
@@ -175,6 +209,7 @@ def _check_filters(record: Mapping[str, Any]) -> None:
 def _check_binding(record: Mapping[str, Any]) -> None:
     """The three content fields come together and have their shapes, or none is present."""
     _check_filters(record)
+    _check_unfiltered(record)
     if not any(name in record for name in BINDING_FIELDS):
         return
     count, first, digest = (record.get(name) for name in BINDING_FIELDS)
@@ -249,7 +284,8 @@ def verify_head(
     head_line: str | Mapping[str, Any],
     public_key: str | bytes,
     *,
-    expected_org_id: str | None = None,
+    expected_org_id: ExpectedOrg = None,
+    require_content_bound: bool = True,
 ) -> HeadVerification:
     """Check the Ed25519 signature of a head against ``public_key``, the trust anchor.
 
@@ -273,12 +309,36 @@ def verify_head(
     (an unsigned or tampered head keeps its own reason) and before ``signed_at``. An empty
     ``expected_org_id`` raises ``ValueError``. Not to be confused with ``"org_mismatch"`` of
     :func:`~sandfort_sdk.audit_export.verify_export`, where a row's org differs from the head's.
+    :data:`~sandfort_sdk.audit_org.ANY_ORG` accepts a head of any org on purpose. Without
+    either the head of any org verifies, as before, and an
+    :class:`~sandfort_sdk.audit_org.UnboundOrgWarning` is emitted: sandfort-sdk 0.2.0 requires
+    the argument. The server signs every org's heads with one key, so only the org inside the
+    signed head tells them apart.
+
+    A signed and dated head that carries no content binding (``row_count``, ``first_row_id``,
+    ``export_sha256``) gives ``ok=False`` with reason ``"not_content_bound"``, checked last. Only
+    servers of beta.65 and beta.66 wrote such heads. ``require_content_bound=False`` accepts them
+    for an archived export of those releases.
     """
-    if expected_org_id is not None and not expected_org_id:
-        raise ValueError(EXPECTED_ORG_EMPTY)
+    org = org_or_warn(expected_org_id, "verify_head", stacklevel=2)
+    return check_head(
+        head_line, public_key, expected_org_id=org, require_content_bound=require_content_bound
+    )
+
+
+def check_head(
+    head_line: str | Mapping[str, Any],
+    public_key: str | bytes,
+    *,
+    expected_org_id: str | AnyOrg,
+    require_content_bound: bool,
+) -> HeadVerification:
+    """:func:`verify_head` without the warning: the org is named or ``ANY_ORG``."""
+    check_expected_org(expected_org_id)
     record = parse_head(head_line)
     trusted = trusted_key_text(public_key)
     signed_at = _signed_at(record)
+    expected = org_to_check(expected_org_id)
 
     row_id, entry_hash = record["row_id"], record["hash"]
     org_id = _head_org(record)
@@ -295,12 +355,14 @@ def verify_head(
         return outcome(False, REASON_KEY_MISMATCH)
     if not _signature_holds(trusted, record, signature):
         return outcome(False, REASON_SIGNATURE)
-    if expected_org_id is not None and org_id != expected_org_id:
+    if expected is not None and org_id != expected:
         return outcome(False, REASON_EXPECTED_ORG_MISMATCH)
     if signed_at is None:
         return outcome(False, REASON_UNDATED)
     if signed_at > datetime.now(UTC) + MAX_FUTURE_SKEW:
         return outcome(False, REASON_FUTURE)
+    if require_content_bound and head_binding(record) is None:
+        return outcome(False, REASON_NOT_CONTENT_BOUND)
     return outcome(True, None)
 
 

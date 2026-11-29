@@ -35,6 +35,14 @@ class SandfortSDKError(Exception):
     """Base class for everything this SDK raises."""
 
 
+class InvalidPathSegment(SandfortSDKError, ValueError):
+    """An id that must not go into a request path was refused before any request was sent.
+
+    The id is blank, ``.``, ``..`` or holds ``/`` or a backslash. It is also a ``ValueError``,
+    the type ``segment()`` raised before this class existed. The message never repeats the id.
+    """
+
+
 class TransportError(SandfortSDKError):
     """The request never produced a response (connect failure, timeout, ...).
 

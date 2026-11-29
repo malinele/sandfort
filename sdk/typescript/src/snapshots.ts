@@ -1,6 +1,7 @@
 /** Snapshot calls (create-from-sandbox, get, list, delete), mirroring `sandfort_sdk.snapshots`. */
 
 import { SandfortError, ValidationError } from "./errors.js";
+import { requirePathSegment } from "./validation.js";
 import { callArgs, type CallOptions } from "./resilience.js";
 import { paginate, type Cursor } from "./pagination.js";
 import {
@@ -176,7 +177,7 @@ export function snapshotRegisterBody(
 }
 
 function snapshotPath(snapshotId: string): string {
-  return `${SNAPSHOTS_PATH}/${encodeURIComponent(snapshotId)}`;
+  return `${SNAPSHOTS_PATH}/${requirePathSegment(snapshotId, "snapshotId")}`;
 }
 
 export class Snapshots {

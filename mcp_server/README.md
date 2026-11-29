@@ -56,14 +56,20 @@ Sandboxes and snapshots:
 
 - `create_sandbox`: create a sandbox and wait until it is started. Optional
   `auto_stop_minutes`, `auto_delete_minutes`, `labels`, `block_network`,
-  `egress_allowlist` and `isolation`. Without a snapshot the image is
-  `python:3.12-slim` (Python and pip, no git).
+  `egress_allowlist`, `isolation` and `egress_tls_hosts`. Without a snapshot the image is
+  `python:3.12-slim` (Python and pip, no git). No proxy terminates TLS yet, so every current
+  proxy refuses the traffic of a sandbox created with `egress_tls_hosts`.
 - `start_sandbox`: start a stopped sandbox and wait until it is started (the wait is 1 to 600
   seconds, default 60)
 - `stop_sandbox`: stop a sandbox (returns at once, the state may still be `stopping`)
 - `list_sandboxes`: list live sandboxes (destroyed and deleting ones are left out)
 - `delete_sandbox`: delete a sandbox by id
 - `create_snapshot`: create a named snapshot from a sandbox
+- `get_sandbox_briefing`: return a short text for the agent that names the sandbox's
+  isolation tier, lists its resource and network limits, gives a few rules and ends with
+  stop and report. It is built from the sandbox record only (no environment values, proxy
+  URLs or tokens). It tells the agent what the limits are and does not enforce them.
+  Needs a `sandfort-sdk` release that includes `sandfort_sdk.briefing`.
 
 Running code:
 

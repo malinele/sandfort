@@ -461,8 +461,9 @@ and a `create_sandbox` that takes only `name` and `snapshot`.
 
 From version 0.1.1 the server has 16 tools: create, start, stop, list and delete for sandboxes,
 `create_snapshot`, `run_code`, `run_command` and eight file tools (text and binary upload and
-download, `list_directory`, `stat_path`, `make_directory`, `delete_path`). What an agent needs to
-know:
+download, `list_directory`, `stat_path`, `make_directory`, `delete_path`). Version 0.1.2 adds a
+17th, `get_sandbox_briefing`, which needs a `sandfort-sdk` that includes `sandfort_sdk.briefing`.
+What an agent needs to know:
 
 - `create_sandbox` takes the optional `auto_stop_minutes`, `auto_delete_minutes`, `labels`,
   `block_network`, `egress_allowlist` and `isolation`. An option left out keeps the server default.
@@ -1383,7 +1384,12 @@ the name of one of your organization's snapshots (REST: the `snapshot` field of 
 /v1/sandboxes`). A snapshot name of your organization is used before an image of the same name; a
 value that matches no snapshot of yours is treated as an image reference. The outcome is the same as
 a create by the snapshot's id: a snapshot that is not `ready` is refused, and so is one outside a
-label-scoped key's scope. With the default `wait=True`, an unresolvable reference makes the create
+label-scoped key's scope. A value that matches no visible snapshot, a deleted one included, is
+pulled as an image reference, and the create fails in the job as `image_not_found` when no such
+image exists. Operators limit which registries a server pulls from with
+`SANDFORT_ALLOWED_REGISTRIES`, and an empty list allows any registry. A mistyped or deleted
+snapshot name that is also the name of a public repository can therefore pull and run that image
+when its registry is allowed. With the default `wait=True`, an unresolvable reference makes the create
 call raise `SandboxFailedError`, and the message carries the reason `no such image or snapshot:
 <reference>`. With `wait=False` the call returns a sandbox object that is in the `error` state with
 that same reason. `SandboxFailedError` carries `sandbox_id`, `state`, `code == "SANDBOX_FAILED"`,
@@ -2433,16 +2439,23 @@ In REST the field is `isolation` on create and on every sandbox response.
 How the `gvisor` tier behaves differently from `container`:
 
 - `uname -r` inside the sandbox reports a gVisor kernel (`4.19.0-gvisor`), not the host's.
-- Exceeding the memory or process limit usually stops the whole sandbox, not just one process (the
-  limits count gVisor's own host processes). The command then reports "the sandbox stopped while
-  running this command: it exceeded its memory or process limit; start it again" with exit code 137.
-  The sandbox moves to the state `stopped` with an `error_reason` that explains why, its files are
+- Exceeding the memory limit usually stops the whole sandbox, not just one process (the limits
+  count gVisor's own host processes). The command then reports "the sandbox stopped while running
+  this command: it exceeded its memory or process limit; start it again" with exit code 137. The
+  sandbox moves to the state `stopped` with an `error_reason` that explains why, its files are
   kept, and starting it again works. Sometimes only the offending process is killed instead: the
-  command exits with 137 and an empty stderr, and the sandbox is still `started`. Hitting the
-  process limit can also just make new process creation fail (fork errors such as ENOMEM) without
-  stopping anything. Because the outcomes differ, check `sandbox_stopped` in the exec result after
-  any exit code 137 before you continue. On the `container` tier only the offending process is
-  killed.
+  command exits with 137 and an empty stderr, and the sandbox is still `started`. Because the
+  outcomes differ, check `sandbox_stopped` in the exec result after any exit code 137 before you
+  continue. On the `container` tier only the offending process is killed.
+- The process limit works differently: the guest cap is an `nproc` limit of 512 per uid, which
+  `ulimit -u` shows. In one measurement on the hosted beta (2026-11-27) a fork loop of light
+  children failed with `EAGAIN` near 509 children and the sandbox kept running. A fork loop of full bash or python copies can fail with `ENOMEM`, or the sandbox can stop,
+  before 512 processes. What stops it first is not measured yet: it may be the 512 MiB memory
+  default or the host process limit. A larger `memory_mib` may help for fork-heavy work, but its
+  effect on this is not measured. While the cap is full, exec calls can also fail with `EAGAIN`. Recover with stop and start, or with reset.
+  The cgroup file `/sys/fs/cgroup/pids/pids.max` reads `max` inside the sandbox, so read the limit
+  with `ulimit -u` instead. The cap counts threads and is per uid, so code that switches uid can
+  reach the host process limit instead, which stops the whole sandbox.
 - Streamed log events can split a line across events. Join the text of consecutive events rather
   than parsing each event as a line.
 - Large writes count toward the memory limit. gVisor keeps file data in sandbox memory, so writing
@@ -3457,7 +3470,8 @@ The SDK and CLI call the REST API under `/v1`. The spec is the repository file
   unknown ones.
 - **Security headers.** Every answer of the API carries `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, and JSON (and empty) answers also
-  carry `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. Pages the API serves
+  carry `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. JSON and empty
+  answers also carry `Cache-Control: no-store` unless the route sets its own value. Pages the API serves
   as HTML keep their own policy. `/docs` (Swagger UI) and `/redoc` (Redoc) load pinned builds from
   `cdn.jsdelivr.net`. The builds are `swagger-ui-dist@5.17.14` and `redoc@2.2.0`. They load with
   Subresource Integrity hashes. The pages contain no inline script. The Swagger UI bootstrap is a
@@ -3707,6 +3721,11 @@ query and the cookie, in that order. A header token is never set as a cookie.
 On a plain-HTTP preview origin the reply has no `browser_url`, because the cookie needs HTTPS, and
 `url` is the only URL.
 
+Send a preview token only over https, because a token sent over plain http has already crossed the
+network in clear. On the hosted beta the edge answers plain http with a redirect to https that
+keeps the query, so the token of `url` comes back in the `Location` header. Open `browser_url` in
+a browser, because a browser never sends its fragment to a server.
+
 Treat `url` and `browser_url` as credentials. Whoever holds either can open that port of the
 sandbox, as often as they like, until `expires_at`. The lifetime is `ttl_seconds`: 1 hour by
 default, at least 60 seconds and at most 7 days. No endpoint revokes a token before it expires, so
@@ -3726,10 +3745,14 @@ The sandbox must be started to create a token. For a stopped or deleted sandbox 
 
 Expiry is checked when a request or a websocket handshake starts. A page, an event stream or a
 websocket that is already open keeps running after `expires_at`, and the next request on that URL
-answers 401. Tokens are kept in the memory of the server process, so a server restart ends every
-preview URL. While the sandbox is not started its preview URLs answer 404, and a URL that has not
-expired works again once you start the sandbox. A deleted sandbox ends its URLs for good. Previews
-of a public sandbox need no token, so for them only the sandbox state counts.
+answers 401. An open stream or websocket that stays silent is closed by the server. The default
+is 300 seconds without a byte from your app (for a websocket, without a data message in either
+direction), and the operator sets it with `SANDFORT_PREVIEW_IDLE_TIMEOUT_S` (`0` turns it off).
+A response closed this way is cut without its end, and a websocket closes with code 1001, so a
+client should reconnect. Tokens are kept in the memory of the server process, so a server restart
+ends every preview URL. While the sandbox is not started its preview URLs answer 404, and a URL
+that has not expired works again once you start the sandbox. A deleted sandbox ends its URLs for
+good. Previews of a public sandbox need no token, so for them only the sandbox state counts.
 
 ## 5. Beta limits
 
@@ -3982,12 +4005,14 @@ of a public sandbox need no token, so for them only the sandbox state counts.
   `id` field and is told apart from the rows by its `type`:
 
   - `audit_head`: a signed head over the last row (`org_id`, `row_id`, `hash`, `hmac`; with an
-    Ed25519 signing key also `alg`, `public_key`, `signature` and `signed_at`). It
-    appears when the server has a chain key and the export is unfiltered and unbounded (no
-    `request_id`, `outcome` or `to` that cuts off the newest row).
-  - `export_summary`: the row count (`rows`) and the filter names (`filters`). It appears in
-    every other case: a filtered export, an empty one, or a server without a chain key. It
-    names no row and is not signed.
+    Ed25519 signing key also `alg`, `public_key`, `signature` and `signed_at`). It appears
+    whenever the server has a chain key and the export holds at least one row. Any of `from`,
+    `to`, `request_id` or `outcome` adds `filtered: true` and `filters` to the head, and a reader
+    then checks the content binding but not the linkage of the rows. A head with no filter
+    carries a signed `unfiltered: true` instead, and `--require-complete` (Python SDK
+    `require_unfiltered`, TypeScript SDK `requireUnfiltered`) accepts only that.
+  - `export_summary`: the row count (`rows`) and the filter names (`filters`). It appears only
+    for an empty export or a server without a chain key. It names no row and is not signed.
 
   A consumer that parses each line as a row must skip the last line:
 
@@ -4041,8 +4066,14 @@ of a public sandbox need no token, so for them only the sandbox state counts.
   **Checking a signed head (`verify-head`).** Every non-empty export ends with an `audit_head`
   trailer. It carries `alg` (`ed25519`), `public_key`, `signature` and `signed_at` next to
   `org_id`, `row_id`, `hash` and `hmac`, and also `row_count`, `first_row_id` and
-  `export_sha256` (the SHA-256 of the event lines). An export cut by `request_id` or `outcome` is
-  marked `filtered: true`; the check then skips the linkage of adjacent rows. The server signs the
+  `export_sha256` (the SHA-256 of the event lines). An export given any of `from`, `to`,
+  `request_id` or `outcome` is marked `filtered: true`, and the check then skips the linkage of
+  adjacent rows. A filtered export is not the complete log, and `verify-head` exits 0 on it unless
+  you ask otherwise. Add `--require-complete` (Python SDK `require_unfiltered=True`, TypeScript SDK
+  `requireUnfiltered: true`) to fail it with the reason `filtered_export`. A server older than the
+  round 109 build (`v0.1.0-beta.91` and older) marked only `request_id` and `outcome` exports, so a
+  head without `filtered` from such a server does not prove that the export had no `from` or `to`.
+  Take a fresh export from an updated server when you need the complete log. The server signs the
   head when the operator set `SANDFORT_AUDIT_SIGNING_KEY`. `GET /v1/status` (no key needed)
   returns the matching `audit_public_key`, an Ed25519 public key as urlsafe base64, or `null`
   when there is no signing key, and `audit_key_fingerprint`. Check the head with the public key
@@ -4065,7 +4096,8 @@ of a public sandbox need no token, so for them only the sandbox state counts.
   Exit codes: `0` every check passes. `3` a check fails; the reason is printed. `2` the check
   cannot run: the file or the `--previous` file is missing or unreadable, the file is empty, it
   has no valid row and no usable head, the `--previous` file holds no event rows, its last line is
-  an `export_summary`, `--head-only` is used without a trailer or together with `--previous`,
+  an `export_summary`, `--head-only` is used without a trailer or together with `--previous` or
+  `--require-complete`,
   `--public-key` is bad, or no key is
   available (the server publishes none and you gave none). Each reason below gives exit `3`.
   The checks run in this order:
@@ -4089,6 +4121,7 @@ of a public sandbox need no token, so for them only the sandbox state counts.
   | `unchained_rows` | A row has no hash (accepted with `--allow-unchained`) |
   | `not_a_continuation` | With `--previous`, the earlier export is not an exact prefix |
   | `no_trailer` | There are rows, but the last line is no usable `audit_head` |
+  | `filtered_export` | Only with `--require-complete`: the head is marked `filtered`, so the file is not the complete log (checked last) |
 
   Verify an export byte for byte as downloaded. If a tool changed the file to CRLF line endings or
   added a BOM, the check fails, usually as `content_mismatch`, and the CLI adds a hint that names

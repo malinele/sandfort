@@ -732,7 +732,7 @@ async def test_mint_route_returns_token_and_url_honoured_by_the_proxy(
     data = minted.json()["data"]
     settings: Settings = api.state.settings
     query = f"?{TOKEN_PARAM}={data['token']}"
-    assert data["url"] == f"http://{host_for(sandbox_id)}:{settings.proxy_port}{query}"
+    assert data["url"] == f"http://{host_for(sandbox_id)}:{settings.proxy_port}/{query}"
     assert data["port"] == PORT
     proxy = create_proxy_app(
         settings,
@@ -749,7 +749,7 @@ async def test_mint_route_returns_token_and_url_honoured_by_the_proxy(
 
 PUBLIC_PREVIEW_ENV = "SANDFORT_PUBLIC_PREVIEW_URL"
 PREVIEW_TOKEN = "tok_abc-123_XYZ"
-TOKEN_QUERY = f"?{TOKEN_PARAM}={PREVIEW_TOKEN}"
+TOKEN_QUERY = f"/?{TOKEN_PARAM}={PREVIEW_TOKEN}"
 
 
 def preview_settings(public_preview_url: str | None = None) -> Settings:

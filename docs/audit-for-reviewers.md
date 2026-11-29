@@ -205,9 +205,17 @@ An export row has the 13 fields above plus `prev_hash` and `hash`. The trailer i
 - `export_summary` otherwise: an empty export, or a server with no chain key. It is not signed and
   `verify-head` cannot use it.
 
-An export cut by `--request-id` or `--outcome` is marked `filtered`. Its rows are not a contiguous
-run of the chain, so the link between neighbouring rows is not checked. Do not treat a filtered
-export as complete.
+An export with any of `--from`, `--to`, `--request-id` or `--outcome` is marked `filtered`, and its
+head lists the values given in `filters`. Its rows need not be a contiguous run of the chain, so
+the link between neighbouring rows is not checked. Do not treat a filtered export as complete. A
+server from round 109 on marks an export without any of these filters `unfiltered`. An export
+marked `unfiltered` runs from the oldest row the server still holds to the newest row the server
+read when it signed the export at `signed_at`. A head from an older server carries neither marker,
+even when `--from` or `--to` cut the export, so a head without a marker does not tell you whether
+the file is complete. If you need the complete log, run `verify-head` with `--require-complete`.
+It passes only a head marked `unfiltered`, fails a filtered export with reason `filtered_export`
+and fails a head with neither marker with reason `completeness_unknown`. A file from an older
+server therefore cannot pass, so take a new export.
 
 A file that ends without a trailer may have been cut short. The CLI then warns on stderr and exits
 3.
@@ -243,9 +251,10 @@ and the check would pass. This is the weak point, and the fix is a second channe
 sandfort audit verify-head audit.ndjson --public-key "$PINNED_KEY" --expect-org "$ORG_ID"
 ```
 
-The command checks the signature and `signed_at`. Then, when the head binds the content (newer
-servers do, older ones sign only the last row), it checks that the file's rows are the ones the
-server signed: their SHA-256, their count and the first row. It also checks that every row has an
+The command checks the signature and `signed_at`. Then it checks that the file's rows are the ones
+the server signed: their SHA-256, their count and the first row. A signed head that binds no content
+(written by beta.65 and beta.66 servers, which signed only the last row) fails with
+`not_content_bound` unless you pass `--allow-legacy-head`. It also checks that every row has an
 id, a timestamp, an action and the head's org, that the last row is the row the head names, and that
 each row's `prev_hash` is the `hash` of the row before it. A file name of `-` reads standard input.
 
@@ -256,9 +265,12 @@ Options:
 | Option | Meaning |
 |---|---|
 | `--public-key` | A 32-byte Ed25519 key, urlsafe or standard base64. |
-| `--expect-org` | The head must name this org id, or the check fails with `expected_org_mismatch`. Without it, a genuine export of another org verifies. |
+| `--expect-org` | The head must name this org id, or the check fails with `expected_org_mismatch`. The server signs the heads of every org with one key, so without it a genuine export of another org verifies. The command then prints a note on stderr: from sandfort-sdk 0.2.0 it requires `--expect-org` or `--any-org`. |
+| `--any-org` | Accept a signed head of any org on purpose, for example to check another org's file. No note is printed. It cannot be combined with `--expect-org`. |
+| `--allow-legacy-head` | Accept a signed head that binds no content (an archived beta.65 or beta.66 export). Such a head binds only the last row, and the command notes that on stderr. |
 | `--previous` | An earlier export. Its rows must be an exact byte prefix of this file's rows. The command reports the count of new rows. |
 | `--head-only` | Check the signature alone. |
+| `--require-complete` | Pass only a head marked `unfiltered`. An export marked `filtered` fails with `filtered_export`, and a head with neither marker (an older server) fails with `completeness_unknown`. Use it when you need the complete log. |
 | `--allow-unchained` | Accept rows without hashes. |
 
 Verify the file byte for byte as downloaded. A copy with changed line endings fails with
@@ -274,10 +286,12 @@ Verify the file byte for byte as downloaded. A copy with changed line endings fa
 | 1 | Another CLI failure, for example a request that failed. |
 
 Reasons that exit 3 can name: `unsigned`, `signature`, `key_mismatch`, `undated`,
-`future_signed_at`, `expected_org_mismatch`, `truncated`, `head_mismatch`, `chain_break`,
+`future_signed_at`, `expected_org_mismatch`, `not_content_bound` (a signed head that binds no
+content, without `--allow-legacy-head`), `truncated`, `head_mismatch`, `chain_break`,
 `content_mismatch`, `count_mismatch`, `first_row_mismatch`, `org_mismatch`, `not_a_continuation`,
-`malformed_row`, `misplaced_trailer`, `unchained_rows` and `no_trailer` (event rows with no trailer
-line after them). A row whose text was edited fails as `content_mismatch`, because the content
+`malformed_row`, `misplaced_trailer`, `unchained_rows`, `no_trailer` (event rows with no trailer
+line after them), and `filtered_export` and `completeness_unknown` (both only with
+`--require-complete`). A row whose text was edited fails as `content_mismatch`, because the content
 digest is checked before the links. A removed row fails as `count_mismatch`. A wrong key fails as
 `key_mismatch`.
 
@@ -316,8 +330,9 @@ With a signed head and a key you pinned, `verify-head` proves:
 
 - the file is exactly the sequence of rows the server signed at `signed_at`, so a change made to the
   file after it was signed is detected,
-- every row belongs to the head's org, the last row is the head's row, and the rows link to each
-  other.
+- every row belongs to the head's org, the last row is the head's row, and, on an export that is not
+  marked `filtered`, the rows link to each other,
+- with `--require-complete`, that the server marked the export `unfiltered`, so no filter cut it.
 
 It does not prove:
 
@@ -331,12 +346,19 @@ It does not prove:
   verify` does, but it runs on the server, so you trust the server for that check. A server that
   holds both keys can sign a fabricated export, and `verify-head` accepts it.
 - **That the export is the newest.** An older genuine export still verifies. Read `signed_at`, ask
-  for a fresh export, and use `--previous` to show that a later export extends an earlier one.
-- **Completeness of a filtered export.**
+  for a fresh export, and use `--previous` to show that a later export extends an earlier one. A
+  `to` in the past gives a fresh `signed_at` over an older window, so also check that the head is
+  marked `unfiltered`.
+- **Completeness of a filtered export.** Any of `from`, `to`, `request_id` or `outcome` marks the
+  export `filtered`, and the CLI then prints the bounds and says that the file is not the complete
+  log. Run `verify-head --require-complete` to fail such a file with reason `filtered_export`. A
+  head from an older server carries no marker even when `from` or `to` cut the export, and
+  `--require-complete` fails it with reason `completeness_unknown`.
 - **Who changed anything.** The chain shows that a row was changed, removed or reordered. It does
   not name the person. Access to the database or the Docker socket on the host leaves no row.
-- **Anything before the last row, on a legacy head.** Older servers sign only the last row. If the
-  CLI notes a legacy head, ask for a fresh export.
+- **Anything before the last row, on a legacy head.** Servers of beta.65 and beta.66 signed only the
+  last row. The check fails such a head with `not_content_bound`. With `--allow-legacy-head` it
+  passes with a note, and rows before the last are not bound. Ask for a fresh export when you can.
 
 Retention can shorten the trail. When `SANDFORT_AUDIT_RETENTION_DAYS` is above 0 (the default is 0,
 keep forever), the server prunes only the oldest rows, never the newest, and verification starts
@@ -350,11 +372,18 @@ identity.
 
 Check this list against your control objectives before you rely on the log.
 
-- **Successful reads.** Listing, exporting and verifying audit events, and listing or reading
-  sandboxes, snapshots, volumes, jobs and usage, write no row. A few reads are recorded because they
+- **Most successful reads.** Listing or reading sandboxes, snapshots, volumes, jobs and usage write
+  no row. A few reads are recorded because they
   expose sandbox, volume or snapshot content: `sandbox.logs.read`, `toolbox.fs.list`,
   `toolbox.fs.stat`, `toolbox.fs.download`, `toolbox.git.status`, `volume.export` and
-  `snapshot.exported`. A read that is refused after a valid key and after the route matched does
+  `snapshot.exported`. Reads of the audit log are recorded too, with limits. An export writes one
+  `audit.exported` row each time, before its first byte. A list or a verify writes an `audit.read`
+  row, but at most one per API key and route per hour, and the calls it suppresses are counted in
+  the next row as `reads_coalesced`. So the log shows that a key read it and roughly how often,
+  not each call, and not which filters or cursor a list used. The hourly limit is kept in memory by
+  each server process, so a restart or several `api` processes can write more rows. The admin
+  commands `audit-export` and `audit-verify` read the database directly and write no row. A read
+  that is refused after a valid key and after the route matched does
   write a `request.denied` row, for example a `404` for an unknown sandbox. A path that matches no
   route does not. A key without `audit:read` that tries to read the log leaves a `request.denied`
   row.
@@ -409,6 +438,11 @@ There is no audit webhook. The 13 webhook event types are lifecycle only: `sandb
 `snapshot.created`, `snapshot.active`, `snapshot.error`, `snapshot.deleted`, `volume.created`,
 `volume.deleted` and `quota.exceeded`. None of them is an audit row.
 
+Your own reads are recorded (see "What is not recorded"). Each export adds an `audit.exported` row
+before it starts, and the export contains that row when its filters admit it, so two exports run
+back to back differ by one row. Polling the list adds at most one `audit.read` row per key and route
+per hour.
+
 To pull events into your own store, poll:
 
 - For a feed, call `GET /v1/audit-events` with `order=asc`. Follow `meta.next_cursor` until it is
@@ -423,7 +457,8 @@ To pull events into your own store, poll:
   applied after the read). This page has no measured timing, so test one export at a quiet time
   before you schedule them.
 
-Both calls need only the audit-only key. Neither writes an audit row.
+Both calls need only the audit-only key. Each export writes one `audit.exported` row, and a list or
+verify writes at most one `audit.read` row per key, route and hour.
 
 ## Windows
 
@@ -447,6 +482,18 @@ print(result.ok, result.reason)
 `result.ok` is true when every check passed. Otherwise `result.reason` carries one of the reasons
 listed above. Pass `previous=` with an earlier export to check that this one extends it.
 
+Without `expected_org_id` the function still checks no org, but it emits an `UnboundOrgWarning`.
+From sandfort-sdk 0.2.0 the argument is required. Pass `expected_org_id=ANY_ORG` (from
+`sandfort_sdk`) to check another org's file on purpose. `client.audit.verify_export` and
+`client.audit.verify_head` default to the org of the client's own key, which they read once from
+`GET /v1/auth/whoami`. Any valid key can read that route, an audit-only key included, and it
+writes no audit row. A head that binds no content fails with `not_content_bound` unless you pass
+`require_content_bound=False`. The TypeScript SDK has the same defaults: `anyOrg: true`, a process
+warning with code `SANDFORT_UNBOUND_ORG` on the free functions (`@sandfort/sdk` 0.3.0 requires the
+org), and `requireContentBound: false`. In TypeScript an `expectedOrgId` of `null`, or any value
+that is not a non-empty text, throws `ValidationError` before any request instead of skipping the
+org check.
+
 ## Open questions for the operator
 
 This page does not answer these, so ask:
@@ -469,6 +516,9 @@ This page does not answer these, so ask:
       `--public-key`.
 - [ ] The export was taken by you, and you checked `signed_at`.
 - [ ] `sandfort audit verify-head` exited 0 with `--public-key` and `--expect-org`.
+- [ ] For the complete log, the export was taken without `--from`, `--to`, `--request-id` or
+      `--outcome` and `verify-head --require-complete` exited 0. A file from an older server fails
+      with `completeness_unknown`, so take a new export.
 - [ ] A later export verifies with `--previous` against an earlier one.
 - [ ] The operator showed you a `sandfort audit verify` run on the server and the chain is not
       broken, or each finding is explained. Count this as the operator's statement, not your own

@@ -59,8 +59,9 @@ A `baseUrl` that starts with `http://` and names a host other than loopback (`lo
 `127.0.0.0/8`, `::1`) sends the API key in clear text, so the client calls `process.emitWarning`
 once, when it is built, with a warning named `InsecureBaseUrlWarning` (code
 `SANDFORT_INSECURE_BASE_URL`, name exported as `INSECURE_BASE_URL_WARNING`). Use `https://`. On a
-trusted private network, silence it with `node --disable-warning=SANDFORT_INSECURE_BASE_URL`
-(Node 20.11 or later).
+trusted private network, pass `allowInsecureHttp: true` to the client to declare the url as intended and
+skip the warning. Refusing such a url unless that flag is set is planned for 0.3.0. Until then,
+`node --disable-warning=SANDFORT_INSECURE_BASE_URL` (Node 20.11 or later) also silences the warning.
 
 ## What it covers
 
@@ -210,7 +211,9 @@ All errors extend `SandfortError`.
 - `ApiError` and subclasses `NotFound`, `Unauthorized`, `Forbidden`, `Conflict`, `InvalidState`,
   `RateLimited`, `ValidationFailed`: the server answered. Each carries `code`, `status`,
   `details` and `requestId`.
-- `ValidationError`: an argument failed the SDK's own checks; nothing was sent.
+- `ValidationError`: an argument failed the SDK's own checks; nothing was sent. An id that goes into
+  a url path (sandbox, volume, snapshot, session, command, pty, context, webhook and api key ids)
+  is refused when it is blank, is `.` or `..`, or contains `/` or `\`.
 - `TransportError`, `RequestTimeoutError`, `RequestAbortedError`, `InvalidResponseError`.
 - `SandboxFailedError`, `SandboxTimeoutError`, `SnapshotFailedError`, `SnapshotTimeoutError`
   (all exported as values, so `instanceof` works).
@@ -404,8 +407,9 @@ you pass is the trust anchor: the `public_key` named in the line is only compare
 different one is `key_mismatch`), so a head forged under the forger's own key is refused.
 It returns `{ ok, rowId, entryHash, publicKey, reason, signedAt, orgId }`; `reason` is `null` or one of
 `unsigned`, `signature`, `key_mismatch`, `undated` (no valid `signed_at`),
-`future_signed_at` (more than 5 minutes ahead of the local clock) and `expected_org_mismatch`
-(see below). It throws `ValidationError` for a malformed line or key and never throws for a bad
+`future_signed_at` (more than 5 minutes ahead of the local clock), `expected_org_mismatch`
+(see below) and `not_content_bound` (a signed, dated head without `row_count`, `first_row_id` and
+`export_sha256`, as beta.65 and beta.66 servers wrote; `requireContentBound: false` accepts it). It throws `ValidationError` for a malformed line or key and never throws for a bad
 signature.
 
 `verifyExport(lines, publicKey, { allowUnchained?, previous?, expectedOrgId? })` takes the whole text, an
@@ -426,8 +430,32 @@ verifies as ok when it is presented as org A's, so pass the org you expect:
 (also on `client.audit.verifyHead` and `client.audit.verifyExport`). A signed head that names
 another org, or none, fails with `expected_org_mismatch`, checked after the signature (an
 unsigned or tampered head keeps `unsigned` or `signature`) and before `signed_at`; the file
-checks of `verifyExport` do not run then. An empty `expectedOrgId` throws `ValidationError`.
+checks of `verifyExport` do not run then. An `expectedOrgId` that is not a non-empty text, `null`
+included, and an `anyOrg` that is not a boolean throw `ValidationError` before any request, so a
+value outside the declared type never turns the org check off.
 This is not the row-level `org_mismatch`, where a row's `org_id` differs from the head's.
+
+Org default (round 109). The server signs the heads of every org with one key, so only the org in
+the signed head tells two orgs' exports apart. `client.audit.verifyHead` and
+`client.audit.verifyExport` now default `expectedOrgId` to the caller's own org, read once per
+client from `GET /v1/auth/whoami`, so another org's genuine export fails with
+`expected_org_mismatch`. Pass `anyOrg: true` to check another org's file on purpose (no request),
+or the org id. A server before round 109 answers the whoami request with 404. The free functions
+`verifyHead` and `verifyExport` keep checking no org when given neither, and emit a process
+warning (`DeprecationWarning`, code `SANDFORT_UNBOUND_ORG`): `@sandfort/sdk` 0.3.0 requires
+`expectedOrgId` or `anyOrg: true`. `expectedOrgId` together with `anyOrg: true` throws
+`ValidationError`.
+
+Filtered exports. A server from round 109 on marks the head `filtered` for any of the `from`, `to`,
+`requestId` or `outcome` export filters (older servers marked only `requestId` and `outcome`).
+`verifyExport` then returns `filtered: true` and `filters`, the signed values keyed by the query
+names `from`, `to`, `request_id` and `outcome` (frozen, `null` when the head is not filtered).
+Such a file is not the complete log, and the `prev_hash` linkage is not checked. An export
+without any filter is marked `unfiltered` instead (`unfiltered: true` in the result). A head
+from an older server carries neither marker, also when `from` or `to` cut the export.
+`requireUnfiltered: true` (also on `client.audit.verifyExport`) passes only a head marked
+`unfiltered`: a filtered head fails with `filtered_export` and a head with neither marker with
+`completeness_unknown`, both checked after every other check.
 
 What a client cannot prove: the row hashes are keyed with the server's chain key, and the
 `hmac` of the head needs it too, so neither is recomputed here. A server that signs a

@@ -13,6 +13,7 @@ from sandfort_sdk.async_client import AsyncClient
 from sandfort_sdk.audit import AsyncAudit, Audit
 from sandfort_sdk.audit_export import ExportVerification, verify_export
 from sandfort_sdk.audit_head import HeadVerification, verify_head
+from sandfort_sdk.audit_org import ANY_ORG, AnyOrg, UnboundOrgWarning
 from sandfort_sdk.build_info import BuildInfo, build_info
 from sandfort_sdk.client import Client
 from sandfort_sdk.code_contexts import (
@@ -26,6 +27,7 @@ from sandfort_sdk.code_contexts import (
     CodeContexts,
     OutputChunk,
 )
+from sandfort_sdk.egress_tls import EgressTlsRule
 from sandfort_sdk.error_codes import (
     ERROR_CODE_CONTAINER_EXITED,
     ERROR_CODE_CONTAINER_MISSING,
@@ -54,6 +56,7 @@ from sandfort_sdk.exceptions import (
     Forbidden,
     IdempotencyMismatch,
     InternalError,
+    InvalidPathSegment,
     InvalidResponseError,
     InvalidState,
     NameTaken,
@@ -173,7 +176,9 @@ from sandfort_sdk.webhooks import AsyncWebhooks, DeliveryState, Webhooks
 __version__ = "0.1.0"
 
 __all__ = [
+    "ANY_ORG",
     "AmbiguousSandboxName",
+    "AnyOrg",
     "ApiError",
     "ApiKeyInfo",
     "ApiKeyStatus",
@@ -240,6 +245,7 @@ __all__ = [
     "ERROR_CODE_RESET_FAILED",
     "ERROR_CODE_START_FAILED",
     "ERROR_CODE_TIMEOUT",
+    "EgressTlsRule",
     "ErrorCode",
     "ExecResult",
     "ExportVerification",
@@ -258,6 +264,7 @@ __all__ = [
     "ImageFile",
     "InsecureBaseUrlWarning",
     "InternalError",
+    "InvalidPathSegment",
     "InvalidResponseError",
     "InvalidState",
     "IsolationInfo",
@@ -323,6 +330,7 @@ __all__ = [
     "StopReason",
     "TransportError",
     "Unauthorized",
+    "UnboundOrgWarning",
     "Unprocessable",
     "Unsupported",
     "UploadResult",

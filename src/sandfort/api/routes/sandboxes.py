@@ -21,6 +21,7 @@ from sandfort.api.pagination import decode_cursor, encode_cursor
 from sandfort.api.query_guard import KnownQuery, single_valued
 from sandfort.api.safe_json import SafeJSONResponse
 from sandfort.api.schemas.common import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Meta
+from sandfort.api.schemas.egress_tls import egress_tls_rules
 from sandfort.api.schemas.sandboxes import (
     CreateSandboxRequest,
     IsolationResponse,
@@ -36,7 +37,7 @@ from sandfort.db.repositories.ports import SortOrder
 from sandfort.domain.org import Scope
 from sandfort.domain.sandbox import SandboxState
 from sandfort.errors import NotFound, Unprocessable
-from sandfort.services.egress_update import NULL_REFUSED_MESSAGE
+from sandfort.services.egress_update import NULL_REFUSED_MESSAGE, TLS_NULL_REFUSED_MESSAGE
 from sandfort.services.sandboxes import CreateSandboxCommand, SandboxService
 from sandfort.services.volumes import MountRequest, mount_scopes
 
@@ -149,6 +150,7 @@ async def create_sandbox(
         auto_stop_minutes=body.auto_stop_minutes,
         auto_delete_minutes=body.auto_delete_minutes,
         public=body.public,
+        egress_tls=egress_tls_rules(body.egress_tls),
         isolation=body.isolation,
     )
 
@@ -304,6 +306,8 @@ async def update_sandbox(
     egress = None if body.egress_allowlist is None else tuple(body.egress_allowlist)
     if "egress_allowlist" in body.model_fields_set and egress is None:
         raise Unprocessable(NULL_REFUSED_MESSAGE)
+    if "egress_tls" in body.model_fields_set and body.egress_tls is None:
+        raise Unprocessable(TLS_NULL_REFUSED_MESSAGE)
     sandbox = await service.update(
         principal.org_id,
         principal.key_id,
@@ -313,6 +317,7 @@ async def update_sandbox(
         auto_delete_minutes=body.auto_delete_minutes,
         public=body.public,
         egress_allowlist=egress,
+        egress_tls=egress_tls_rules(body.egress_tls),
     )
     return ok(sandbox_response(sandbox, settings.default_isolation))
 

@@ -22,6 +22,7 @@ import {
   requireListLimit,
   requireNonBlank,
   requireOptionalNonBlank,
+  requirePathSegment,
   requireStringList,
 } from "./validation.js";
 
@@ -156,8 +157,7 @@ export function deliveryFromPayload(data: unknown): WebhookDelivery {
 }
 
 function endpointPath(endpointId: string): string {
-  requireNonBlank(endpointId, "endpointId");
-  return `${WEBHOOKS_PATH}/${encodeURIComponent(endpointId)}`;
+  return `${WEBHOOKS_PATH}/${requirePathSegment(endpointId, "endpointId")}`;
 }
 
 function deliveriesPath(endpointId: string): string {
@@ -165,8 +165,7 @@ function deliveriesPath(endpointId: string): string {
 }
 
 function deliveryPath(endpointId: string, deliveryId: string): string {
-  requireNonBlank(deliveryId, "deliveryId");
-  return `${deliveriesPath(endpointId)}/${encodeURIComponent(deliveryId)}`;
+  return `${deliveriesPath(endpointId)}/${requirePathSegment(deliveryId, "deliveryId")}`;
 }
 
 /** Wire body for `POST /v1/webhooks`. */

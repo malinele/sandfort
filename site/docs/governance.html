@@ -223,9 +223,35 @@ expired key (see below). The GETs that are audited because they
 read sandbox content: <code>sandbox.logs.read</code> (<code>GET /v1/sandboxes/{id}/logs</code>),
 <code>toolbox.fs.list</code>, <code>toolbox.fs.stat</code>, <code>toolbox.fs.download</code>, <code>toolbox.git.status</code>,
 <code>snapshot.exported</code> (<code>GET /v1/snapshots/{id}/export</code>) and <code>volume.export</code>
-(<code>GET /v1/volumes/{id}/export</code>).
-Listing and reading sandboxes, snapshots, volumes, jobs, usage and audit events, and reading
-session command logs, is not audited.</p></li>
+(<code>GET /v1/volumes/{id}/export</code>). Reading the audit log is audited too, as <code>audit.exported</code>
+and <code>audit.read</code> (below).
+Listing and reading sandboxes, snapshots, volumes, jobs and usage, and reading session
+command logs, is not audited.</p></li>
+<li><p>Reads of the audit log leave rows (<code>src/sandfort/services/audit_reads.py</code>). Each row has the
+calling key as actor and the org as target.</p>
+<ul>
+<li>An export (<code>GET /v1/audit-events/export</code>) writes one <code>audit.exported</code> row. The row is
+committed before the first byte is sent, so the export contains its own row when its
+filters admit it. A filter that does not match the row, for example a <code>to</code> before the call or
+an <code>outcome</code> other than <code>success</code>, leaves it out of that file, and it stays on the chain. The details are <code>filters</code>, the
+<code>from</code>, <code>to</code>, <code>request_id</code> and <code>outcome</code> values given, as text. They never hold content.
+Exports are not coalesced. A call refused before the stream starts, for example a <code>to</code>
+that is not after <code>from</code>, writes no row. If the row cannot be written the export fails
+with 500 and sends nothing.</li>
+<li>A list (<code>GET /v1/audit-events</code>) or a verify (<code>GET /v1/audit-events/verify</code>) writes an
+<code>audit.read</code> row with <code>route</code> (<code>list</code> or <code>verify</code>) in the details. A review page or a cron
+verify polls, so at most one row is written per API key and route per hour. The calls
+suppressed in between are counted in the next row as <code>reads_coalesced</code> (absent when nothing
+was suppressed), and a suppressed call leaves no row. A verify checks the row its own call
+wrote. The row records that the key read, not the filters or the cursor of the call.
+The coalescing map is in memory and per process, like the revoked key throttle, so a
+restart empties it and each <code>api</code> process writes its own row per hour. A call refused before
+it reads, such as a bad cursor, writes no row.</li>
+<li>A key with <code>sandbox_labels</code> still gets 403 on all three routes, and its refusal is the
+usual <code>request.denied</code> row. No read row is written for it.</li>
+<li>The admin commands <code>audit-export</code> and <code>audit-verify</code> read the database directly and write
+no row.</li>
+</ul></li>
 <li><p>A sandbox reset (<code>POST /v1/sandboxes/{id}/reset</code>) is audited as <code>sandbox.reset</code> with the
 state it started from; a reset whose driver call fails also writes <code>sandbox.reset_failed</code>
 with the (truncated) driver message.</p></li>
@@ -264,7 +290,7 @@ call refused by a service that already wrote its own refusal row, for example
 view of all of this see the page linked at the top of this section.</p></li>
 <li><p>The actions written today (the <code>action</code> filter of <code>GET /v1/audit-events</code> takes any of them;
 details are redacted as below):</p>
-<div class="tbl-wrap" role="region" aria-label="Table: Audit" tabindex="0"><table><thead><tr><th scope="col">Action</th><th scope="col">Written when</th></tr></thead><tbody><tr><td><code>sandbox.create</code>, <code>sandbox.start</code>, <code>sandbox.stop</code>, <code>sandbox.update</code></td><td>the call</td></tr><tr><td><code>sandbox.delete</code>, <code>sandbox.reset</code>, <code>sandbox.claim</code></td><td>the call (<code>claim</code>: a warm standby)</td></tr><tr><td><code>sandbox.create_refused</code></td><td>a create refused for host capacity (503) or by the key&#x27;s <code>max_sandboxes</code> cap (429), outcome <code>denied</code></td></tr><tr><td><code>sandbox.start_refused</code></td><td>a start refused for host capacity (503), outcome <code>denied</code></td></tr><tr><td><code>sandbox.failed</code>, <code>sandbox.reset_failed</code></td><td>a driver failure after the call was accepted</td></tr><tr><td><code>sandbox.auto_stopped</code>, <code>sandbox.auto_deleted</code></td><td>the idle timers</td></tr><tr><td><code>sandbox.resized</code>, <code>sandbox.egress_updated</code></td><td>a resize, and a runtime egress allowlist replacement</td></tr><tr><td><code>sandbox.preview_token_created</code></td><td>a preview token minted. The row holds the port, <code>ttl_seconds</code> and <code>expires_at</code>, never the token or the URL</td></tr><tr><td><code>sandbox.drift_detected</code>, <code>sandbox.orphan_removed</code></td><td>the reconciler: a sandbox that stopped unexpectedly, and a container with no sandbox that was removed. For a container that exited, the row carries <code>exit_code</code> (the daemon&#x27;s recorded code, or <code>null</code>) and <code>oom_killed</code> (<code>true</code>, or <code>null</code> when the runtime did not report it)</td></tr><tr><td><code>sandbox.logs.read</code>, <code>sandbox.exec.replay</code></td><td>a read of logs; a replayed idempotent exec</td></tr><tr><td><code>toolbox.process.execute</code>, <code>toolbox.process.code_run</code></td><td>a synchronous exec or code-run</td></tr><tr><td><code>toolbox.code_contexts.create</code>, <code>.delete</code>, <code>.interrupt</code>, <code>.run</code></td><td>a code context call</td></tr><tr><td><code>toolbox.code_contexts.run_stream</code></td><td>a streamed run, rows as for <code>run</code></td></tr><tr><td><code>toolbox.session.*</code>, <code>toolbox.pty.*</code></td><td>session create, exec, kill; PTY create, resize, close</td></tr><tr><td><code>toolbox.fs.*</code>, <code>toolbox.git.*</code></td><td>file and git calls (the audited GETs included)</td></tr><tr><td><code>snapshot.create</code>, <code>snapshot.register</code>, <code>snapshot.delete</code>, <code>snapshot.exported</code></td><td>snapshots</td></tr><tr><td><code>volume.create</code>, <code>volume.delete</code>, <code>volume.restore</code>, <code>volume.export</code></td><td>volumes, including a restore and an export</td></tr><tr><td><code>image.build.request</code>, <code>image.build.complete</code></td><td>an image build request and its end</td></tr><tr><td><code>org.created</code></td><td><code>bootstrap</code> or <code>create-org</code> on the host: the first row of the new org&#x27;s chain (name, slug, the command, the default quota), actor <code>platform_admin</code> / <code>sandfort-admin</code>. Orgs created before 2026-11-26 have no such row</td></tr><tr><td><code>api_key.created</code>, <code>api_key.revoked</code>, <code>quota.updated</code></td><td>key and quota admin. The first key, written by <code>bootstrap</code> or <code>create-org</code>, has the same row shape with actor <code>platform_admin</code> / <code>sandfort-admin</code> and no request id, IP or user agent</td></tr><tr><td><code>user.created</code>, <code>membership.added</code>, <code>membership.role_changed</code>, <code>membership.removed</code>, <code>membership.external_id_changed</code></td><td>member admin, including SCIM Users calls</td></tr><tr><td><code>session.created</code></td><td>an OIDC sign-in exchange</td></tr><tr><td><code>scim_token.created</code>, <code>scim_token.revoked</code></td><td>SCIM token admin</td></tr><tr><td><code>webhook.endpoint_created</code>, <code>webhook.endpoint_updated</code>, <code>webhook.endpoint_deleted</code>, <code>webhook.redelivered</code>, <code>webhook.endpoint_disabled</code></td><td>webhook admin. An update row lists the names of the changed fields (<code>changed</code>) and whether the failure count was reset, never the URL or the secret. The last is written when delivery failures disable an endpoint</td></tr><tr><td><code>audit.chain_reanchored</code></td><td>an operator acknowledges historical chain findings</td></tr><tr><td><code>request.denied</code>, <code>request.failed</code></td><td>a refusal after a valid key</td></tr></tbody></table></div></li>
+<div class="tbl-wrap" role="region" aria-label="Table: Audit" tabindex="0"><table><thead><tr><th scope="col">Action</th><th scope="col">Written when</th></tr></thead><tbody><tr><td><code>sandbox.create</code>, <code>sandbox.start</code>, <code>sandbox.stop</code>, <code>sandbox.update</code></td><td>the call</td></tr><tr><td><code>sandbox.delete</code>, <code>sandbox.reset</code>, <code>sandbox.claim</code></td><td>the call (<code>claim</code>: a warm standby)</td></tr><tr><td><code>sandbox.create_refused</code></td><td>a create refused for host capacity (503) or by the key&#x27;s <code>max_sandboxes</code> cap (429), outcome <code>denied</code></td></tr><tr><td><code>sandbox.start_refused</code></td><td>a start refused for host capacity (503), outcome <code>denied</code></td></tr><tr><td><code>sandbox.failed</code>, <code>sandbox.reset_failed</code></td><td>a driver failure after the call was accepted</td></tr><tr><td><code>sandbox.auto_stopped</code>, <code>sandbox.auto_deleted</code></td><td>the idle timers</td></tr><tr><td><code>sandbox.resized</code>, <code>sandbox.egress_updated</code></td><td>a resize, and a runtime egress allowlist replacement. When the <code>egress_tls</code> rules change, the <code>egress_updated</code> row also carries <code>old_egress_tls</code> and <code>new_egress_tls</code> (hosts, methods and path prefixes). The <code>sandbox.create</code> row carries <code>egress_tls</code> the same way</td></tr><tr><td><code>sandbox.preview_token_created</code></td><td>a preview token minted. The row holds the port, <code>ttl_seconds</code> and <code>expires_at</code>, never the token or the URL</td></tr><tr><td><code>sandbox.drift_detected</code>, <code>sandbox.orphan_removed</code></td><td>the reconciler: a sandbox that stopped unexpectedly, and a container with no sandbox that was removed. For a container that exited, the row carries <code>exit_code</code> (the daemon&#x27;s recorded code, or <code>null</code>) and <code>oom_killed</code> (<code>true</code>, or <code>null</code> when the runtime did not report it)</td></tr><tr><td><code>sandbox.logs.read</code>, <code>sandbox.exec.replay</code></td><td>a read of logs; a replayed idempotent exec</td></tr><tr><td><code>toolbox.process.execute</code>, <code>toolbox.process.code_run</code></td><td>a synchronous exec or code-run</td></tr><tr><td><code>toolbox.code_contexts.create</code>, <code>.delete</code>, <code>.interrupt</code>, <code>.run</code></td><td>a code context call</td></tr><tr><td><code>toolbox.code_contexts.run_stream</code></td><td>a streamed run, rows as for <code>run</code></td></tr><tr><td><code>toolbox.session.*</code>, <code>toolbox.pty.*</code></td><td>session create, exec, kill; PTY create, resize, close</td></tr><tr><td><code>toolbox.fs.*</code>, <code>toolbox.git.*</code></td><td>file and git calls (the audited GETs included)</td></tr><tr><td><code>snapshot.create</code>, <code>snapshot.register</code>, <code>snapshot.delete</code>, <code>snapshot.exported</code></td><td>snapshots</td></tr><tr><td><code>volume.create</code>, <code>volume.delete</code>, <code>volume.restore</code>, <code>volume.export</code></td><td>volumes, including a restore and an export</td></tr><tr><td><code>image.build.request</code>, <code>image.build.complete</code></td><td>an image build request and its end</td></tr><tr><td><code>org.created</code></td><td><code>bootstrap</code> or <code>create-org</code> on the host: the first row of the new org&#x27;s chain (name, slug, the command, the default quota), actor <code>platform_admin</code> / <code>sandfort-admin</code>. Orgs created before 2026-11-26 have no such row</td></tr><tr><td><code>api_key.created</code>, <code>api_key.revoked</code>, <code>quota.updated</code></td><td>key and quota admin. The first key, written by <code>bootstrap</code> or <code>create-org</code>, has the same row shape with actor <code>platform_admin</code> / <code>sandfort-admin</code> and no request id, IP or user agent</td></tr><tr><td><code>user.created</code>, <code>membership.added</code>, <code>membership.role_changed</code>, <code>membership.removed</code>, <code>membership.external_id_changed</code></td><td>member admin, including SCIM Users calls</td></tr><tr><td><code>session.created</code></td><td>an OIDC sign-in exchange</td></tr><tr><td><code>scim_token.created</code>, <code>scim_token.revoked</code></td><td>SCIM token admin</td></tr><tr><td><code>webhook.endpoint_created</code>, <code>webhook.endpoint_updated</code>, <code>webhook.endpoint_deleted</code>, <code>webhook.redelivered</code>, <code>webhook.endpoint_disabled</code></td><td>webhook admin. An update row lists the names of the changed fields (<code>changed</code>) and whether the failure count was reset, never the URL or the secret. The last is written when delivery failures disable an endpoint</td></tr><tr><td><code>audit.chain_reanchored</code></td><td>an operator acknowledges historical chain findings</td></tr><tr><td><code>audit.exported</code></td><td>an export of the audit log, written before its first byte. The row holds the filters given, never content</td></tr><tr><td><code>audit.read</code></td><td>a list or verify of the audit log, at most one per key and route per hour. <code>route</code> names which, <code>reads_coalesced</code> counts the calls suppressed since the last row</td></tr><tr><td><code>request.denied</code>, <code>request.failed</code></td><td>a refusal after a valid key</td></tr></tbody></table></div></li>
 <li><p>A revoked or expired key is refused with 401 and that refusal is recorded as
 <code>request.denied</code> on the key&#x27;s organization: the actor is the key, the details carry the
 method, path, status, <code>error_code</code> and a <code>reason</code> of <code>revoked</code> or <code>expired</code>
@@ -321,10 +347,17 @@ that org&#x27;s rows. It names the newest row at export time (<code>type</code> 
 <code>row_id</code>, <code>hash</code>), binds the content of the export (below) and carries an HMAC over those
 fields with the chain key (<code>hmac</code>). The REST export (<code>GET /v1/audit-events/export</code>) ends
 with the same kind of line whenever the export holds at least one row: it names the last row
-of that export (the newest chain row unless <code>to</code> cut the export earlier). With a
-<code>request_id</code> or <code>outcome</code> filter the head is marked <code>filtered: true</code> and carries <code>filters</code>
-(the filter values, as text). Only an empty export, or a server without the chain key, ends
-in an unsigned <code>export_summary</code> line (<code>rows</code>, <code>filters</code>).
+of that export (the newest chain row unless <code>to</code> cut the export earlier). With any of the
+<code>from</code>, <code>to</code>, <code>request_id</code> or <code>outcome</code> filters the head is marked <code>filtered: true</code> and
+carries <code>filters</code> (the values given, as text), so a <code>to</code> bound that cuts the newest rows
+shows in the signed head. Since round 109 an export without any of these filters, and every
+operator <code>audit-export</code> head, is marked <code>unfiltered: true</code> instead, covered by the HMAC and
+the signature like <code>filtered</code>. An export marked unfiltered runs from the oldest row the
+server still holds to the newest row the server read when it signed the export. A head
+signed before round 109 carries neither marker, also when <code>from</code> or <code>to</code> cut the export, so
+the absence of <code>filtered</code> does not show that an export is complete. Only an empty export, or
+a server without the chain key, ends in an unsigned <code>export_summary</code> line (<code>rows</code>,
+<code>filters</code>).
 Consumers of an export must skip lines whose <code>type</code> is <code>audit_head</code> or <code>export_summary</code>
 (row lines have no <code>type</code> field).</li>
 <li>Content binding (round 63 and later): the head also carries <code>row_count</code> (the number of event
@@ -333,9 +366,10 @@ lines above it), <code>first_row_id</code> (the id of the first one; <code>null<
 trailing newline, in order; the trailer is not included). The server computes the digest
 while it streams the lines, in constant memory. In an operator <code>audit-export</code> of several
 orgs each head covers its own org&#x27;s lines only. The three fields are covered by the HMAC
-and by the Ed25519 signature below. A head without them (older servers) still parses and
-verifies; <code>verify-head</code> then reports <code>content_bound</code> false and a stderr note, &quot;legacy head:
-content not bound&quot;.</li>
+and by the Ed25519 signature below. A head without them (older servers) still parses. Since
+round 109 <code>verify-head</code> fails it as <code>not_content_bound</code> unless <code>--allow-legacy-head</code> is
+given, and then reports <code>content_bound</code> false and a stderr note, &quot;legacy head: content not
+bound&quot;.</li>
 <li><code>audit-verify --head &lt;export file&gt;</code> checks every head&#x27;s HMAC and that the live chain
 still reaches each head row with the same hash, which detects truncation of the newest
 rows; a bad HMAC is <code>head_invalid</code>, a missing or changed head row is <code>head_missing</code>. It
@@ -432,7 +466,13 @@ reason that fails:</p>
 <code>signature</code> (does not verify), <code>key_mismatch</code> (the head names another public key than the
 one you trust), <code>undated</code> (the signature verifies but <code>signed_at</code> is absent, has no UTC
 offset or is before 1970-01-02) and <code>future_signed_at</code> (<code>signed_at</code> is more than 5
-minutes ahead of the local clock).</li>
+minutes ahead of the local clock). With <code>--expect-org &lt;org_id&gt;</code>, <code>expected_org_mismatch</code>
+comes after the signature and before <code>signed_at</code>: the signed head names another org, or
+none. Last comes <code>not_content_bound</code> (round 109): the signature and <code>signed_at</code> hold, but
+the head carries no content binding. Only beta.65 and beta.66 servers wrote such heads
+(heads before beta.65 fail as <code>undated</code>). <code>--allow-legacy-head</code> (Python SDK
+<code>require_content_bound=False</code>, TypeScript SDK <code>requireContentBound: false</code>) accepts it for
+an archived export, with the legacy limits described below.</li>
 <li>When the head binds the content (round 63 and later), right after the signature:
 <code>count_mismatch</code> (the number of event lines differs from <code>row_count</code>: rows were removed or
 added), <code>content_mismatch</code> (the count is right, but the SHA-256 over the exact bytes of the
@@ -451,8 +491,8 @@ the trailer belongs to a different, earlier or later, export), or the file has n
 <li><code>chain_break</code>: a row&#x27;s <code>prev_hash</code> is not the <code>hash</code> of the row before it in the file
 (the first row&#x27;s <code>prev_hash</code> is not checked, since an export may start mid-chain). The
 first such row is reported as <code>first_break</code>. Not checked for a head marked <code>filtered</code>
-(an export cut by <code>request_id</code> or <code>outcome</code> is not a contiguous run of the chain); the
-output says so, and <code>first_break</code> stays null.</li>
+(an export with a <code>from</code>, <code>to</code>, <code>request_id</code> or <code>outcome</code> filter need not be a contiguous
+run of the chain); the output says so, and <code>first_break</code> stays null.</li>
 <li><code>unchained_rows</code>: a row carries no <code>hash</code>. Server exports always carry hashes, so this
 means rows were stripped of them. <code>--allow-unchained</code> accepts rows without a hash that
 come before the first hashed row (a prefix nobody has chained); they are counted, and a
@@ -462,11 +502,34 @@ earlier export are not an exact byte prefix of this export&#x27;s event lines (t
 export that starts at another row). On success the output reports <code>previous_rows</code> and
 <code>new_rows</code>, the number of rows added since. The earlier file is not itself verified;
 verify it on its own.</li>
+<li>With <code>--require-complete</code> (SDK: <code>require_unfiltered=True</code>), only a head marked
+<code>unfiltered</code> passes. <code>filtered_export</code>: the head is marked <code>filtered</code>, so the file is not
+the complete log. <code>completeness_unknown</code>: the head carries neither marker, because a
+server before round 109 signed it (such a server marked a <code>from</code> or <code>to</code> export with
+nothing either), so take a new export. Both are checked last, so a tampered file keeps
+its own reason.</li>
 </ol>
+<p>The org (round 109). The server signs the heads of every org with one platform-wide key
+(<code>SANDFORT_AUDIT_SIGNING_KEY</code>), so a genuine export of org B verifies under that key as well
+as org A&#x27;s. Only the <code>org_id</code> inside the signed head tells them apart. <code>verify-head</code> without
+<code>--expect-org</code> still checks no org, so another org&#x27;s file passes and <code>org_id</code> in the output
+says whose it is, and the command prints a stderr note that from sandfort-sdk 0.2.0 it
+requires <code>--expect-org</code> or <code>--any-org</code>. <code>--any-org</code> accepts any org on purpose and prints no
+note. The SDK free functions behave the same way: without an org the Python <code>verify_head</code>,
+<code>verify_export</code> and <code>export_result</code> emit <code>UnboundOrgWarning</code> (a <code>UserWarning</code>), and the
+TypeScript <code>verifyHead</code> and <code>verifyExport</code> emit a process warning with code
+<code>SANDFORT_UNBOUND_ORG</code>. sandfort-sdk 0.2.0 and <code>@sandfort/sdk</code> 0.3.0 require the org.
+<code>ANY_ORG</code> (Python) and <code>anyOrg: true</code> (TypeScript) are the explicit way to check any org.
+The <code>client.audit</code> facades of both SDKs default the expected org to the caller&#x27;s own, which
+they read once per facade from <code>GET /v1/auth/whoami</code> (<code>src/sandfort/api/routes/whoami.py</code>).
+That route answers any valid key, an <code>audit:read</code>-only key included, with <code>org_id</code>, <code>key_id</code>
+and the sorted <code>scopes</code>, and writes no audit row. A server before round 109 has no such route
+and answers 404, so pass the org or <code>ANY_ORG</code> there. The key stays platform-wide: the org is
+inside the signed payload, so a key per org would add key distribution without adding proof.</p>
 <p>One more reason replaces all of the above: <code>no_trailer</code>, when the file has event rows but
 its last line is not a usable <code>audit_head</code> (missing, junk, an extra row after the trailer);
 <code>first_break</code> is null there. <code>--head-only</code> checks the signature and <code>signed_at</code> alone and
-skips the rows (not combinable with <code>--previous</code>).</p>
+skips the rows (not combinable with <code>--previous</code> or <code>--require-complete</code>).</p>
 <p>Exit codes. Exit 0 when every check passes. Exit 3 when a check fails; the reason is printed
 (<code>error: export not verified (&lt;reason&gt;)</code>), and <code>--json</code> carries it in <code>reason</code>. A file with a
 trailer and no rows under it is exit 3 (<code>truncated</code>), not 2. Exit 2 only when the check
@@ -478,9 +541,12 @@ and the server publishes none (or cannot be asked: no base url configured). A ba
 misplaced trailer and a missing trailer after valid rows are exit 3, not 2.</p>
 <p>On success the command prints one stderr line: what was proven (the signature with the age of
 <code>signed_at</code>, the content digest, count and first row, each row&#x27;s org and the last row, the
-linkage between neighbouring rows) and what was not (the keyed row hashes, and that this is
-the newest export). A legacy head adds &quot;legacy head: content not bound&quot;; a filtered head
-adds a note that linkage was not checked.</p>
+linkage between neighbouring rows) and what was not (the keyed row hashes, that this is the
+newest export, for a filtered export that it is the complete log, and for a head with
+neither marker that its completeness is known). A head marked unfiltered adds the marker to
+what was proven. A legacy head accepted with <code>--allow-legacy-head</code> adds
+&quot;legacy head: content not bound&quot;. A filtered head adds a note that names its filters and says
+that linkage was not checked.</p>
 <p>What it proves and what it does not. With a head from round 63 or later, a verified file is
 exactly the sequence of event lines the server signed at <code>signed_at</code>: the signed digest,
 count and first row catch any added, removed, reordered or edited line, and every row has
@@ -493,12 +559,16 @@ keyed hashes and the full chain.</li>
 <li>Freshness. An older, genuinely signed export still verifies: check <code>signed_at</code>, and of two
 signed heads the later <code>signed_at</code> is the newer one. <code>--previous</code> shows that a later
 export extends an earlier one, not that it is the newest.</li>
-<li>For a legacy head (before round 63) the client check binds only the last row to the signed
-head, plus the linkage between neighbouring rows: rows before the last can be replaced or
+<li>For a legacy head (before round 63, accepted only with <code>--allow-legacy-head</code>) the client
+check binds only the last row to the signed head, plus the linkage between neighbouring rows: rows before the last can be replaced or
 removed by someone who rewrites <code>prev_hash</code> and <code>hash</code> consistently, and an edit of a row&#x27;s
 content that keeps its <code>hash</code> and <code>prev_hash</code> passes.</li>
-<li>A filtered export (<code>filtered: true</code>) binds its content but not that the rows are all of
-the matching rows in the chain.</li>
+<li>A filtered export (<code>filtered: true</code>, set by any of <code>from</code>, <code>to</code>, <code>request_id</code> or <code>outcome</code>)
+binds its content but not that the rows are all of the matching rows in the chain, and it
+is not the complete log. <code>verify-head --require-complete</code> (Python SDK
+<code>require_unfiltered=True</code>, TypeScript SDK <code>requireUnfiltered: true</code>) fails it with reason
+<code>filtered_export</code>, and fails a head with neither marker with reason
+<code>completeness_unknown</code>.</li>
 </ul>
 <p><code>audit-verify --head &lt;file&gt; --public-key &lt;key&gt;</code> also checks each head&#x27;s signature against
 the live chain; an unsigned head or a bad signature is <code>head_invalid</code>. It accepts heads with
@@ -510,9 +580,11 @@ public key) when the trailer is a signed head; compare it with the fingerprint t
 <code>python -m sandfort.admin_cli doctor</code>.</p></li>
 <li><p>An export ends in a signed head when the server has the chain key and the export holds at
 least one row (<code>src/sandfort/api/routes/audit.py</code>, <code>_export_lines</code>). The head names the last
-row of the export and its digest; with a <code>request_id</code> or <code>outcome</code> filter it is marked
-<code>filtered</code>. An empty export, or a server without the chain key, ends in an unsigned
-<code>export_summary</code> that names no row, and <code>verify-head</code> exits 2 on it.</p></li>
+row of the export and its digest, and any of the <code>from</code>, <code>to</code>, <code>request_id</code> or <code>outcome</code>
+filters marks it <code>filtered</code>. An export with none of them is marked <code>unfiltered</code>
+(<code>src/sandfort/services/audit_head_markers.py</code>). An empty export, or a server without the
+chain key, ends in an unsigned <code>export_summary</code> that names no row, and <code>verify-head</code> exits 2
+on it.</p></li>
 <li><p><code>audit-verify</code> and an unkeyed newest row (<code>src/sandfort/services/audit_chain.py</code>): with the
 chain key set, a chain whose newest row is unkeyed is reported as a <code>hash_mismatch</code> finding
 and <code>audit-verify</code> exits 3. It is an alarm, not a calm verdict: either the key was enabled

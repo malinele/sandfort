@@ -53,6 +53,7 @@ from sandfort.api.routes import (
     users,
     volumes,
     webhooks,
+    whoami,
 )
 from sandfort.api.safe_json import SafeJSONResponse
 from sandfort.api.security_headers import SecurityHeadersMiddleware
@@ -434,6 +435,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # shared activity-touch dependency attached once at the aggregate router.
     app.include_router(toolbox.router)
     app.include_router(audit.router)
+    app.include_router(whoami.router)  # any valid key: the caller's org for the audit facades
     app.include_router(jobs.router)
     app.include_router(nodes.router)
     app.include_router(snapshots.router)

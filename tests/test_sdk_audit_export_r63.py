@@ -276,12 +276,13 @@ def test_a_partial_binding_is_not_a_usable_head(signer: Signer) -> None:
 # --- legacy heads --------------------------------------------------------------------------------
 
 
-def test_a_legacy_head_still_verifies_and_reports_content_not_bound(
+def test_a_legacy_head_verifies_with_the_escape_and_reports_content_not_bound(
     signer: Signer, key: str
 ) -> None:
     lines_ = [*row_lines(chain(3)), compact(legacy_head(signer, 3)) + "\n"]
 
-    result = verify_export(lines_, key)
+    # Round 109: an unbound head fails not_content_bound by default (test_sdk_audit_strict_r109).
+    result = verify_export(lines_, key, expected_org_id="org_1", require_content_bound=False)
 
     assert result.ok and not result.content_bound
 
@@ -289,7 +290,12 @@ def test_a_legacy_head_still_verifies_and_reports_content_not_bound(
 def test_a_legacy_head_keeps_the_old_checks(signer: Signer, key: str) -> None:
     rows = [row(1), row(2, prev_hash="ff" * 32), row(3)]
 
-    result = verify_export([*row_lines(rows), compact(legacy_head(signer, 3)) + "\n"], key)
+    result = verify_export(
+        [*row_lines(rows), compact(legacy_head(signer, 3)) + "\n"],
+        key,
+        expected_org_id="org_1",
+        require_content_bound=False,
+    )
 
     assert result.reason == "chain_break" and result.first_break == row_id(2)
 
@@ -584,7 +590,7 @@ def async_audit() -> AsyncAudit:
 
 def test_the_sync_facade_passes_previous(signer: Signer, key: str) -> None:
     result = sync_audit().verify_export(
-        export(chain(3), signer), key, previous=export(chain(1), signer)
+        export(chain(3), signer), key, previous=export(chain(1), signer), expected_org_id="org_1"
     )
 
     assert result.ok and result.new_rows == 2
@@ -595,9 +601,14 @@ async def test_the_async_facade_passes_previous(signer: Signer, key: str) -> Non
         for line in export(chain(3), signer):
             yield line
 
-    result = await async_audit().verify_export(lines_(), key, previous=export(chain(1), signer))
+    result = await async_audit().verify_export(
+        lines_(), key, previous=export(chain(1), signer), expected_org_id="org_1"
+    )
     broken = await async_audit().verify_export(
-        export(chain(3), signer), key, previous=export(chain(1, first=2), signer)
+        export(chain(3), signer),
+        key,
+        previous=export(chain(1, first=2), signer),
+        expected_org_id="org_1",
     )
 
     assert result.ok and result.new_rows == 2

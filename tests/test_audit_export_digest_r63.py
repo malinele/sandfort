@@ -3,7 +3,8 @@
 The head the server writes at the end of an export now carries ``row_count``, ``first_row_id``
 and ``export_sha256`` (hex SHA-256 over the exact UTF-8 bytes of every event line, each with its
 newline, in order, not the trailer). They are covered by the HMAC and the Ed25519 signature, are
-computed while the lines stream, and filtered or period exports are signed too.
+computed while the lines stream, and filtered or period exports are signed too. Since round 109
+(B59) a period export is marked filtered like a request_id or outcome export.
 """
 
 import base64
@@ -43,6 +44,9 @@ from sandfort.services.audit_chain_head import (  # noqa: E402
 )
 from sandfort.services.audit_export_digest import ExportBinding, ExportDigest  # noqa: E402
 from sandfort.services.audit_head_signing import canonical_payload, verify_payload  # noqa: E402
+from sandfort.services.audit_reads import export_filter_values  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("reads_unaudited")
 
 ROOT = Path(__file__).resolve().parents[1]
 PEPPER = "test-pepper"
@@ -370,24 +374,31 @@ async def test_the_sdk_verifies_a_real_rest_export_and_catches_an_edited_line(
     assert edited.reason == "content_mismatch"
 
 
-async def test_a_period_closed_export_is_signed_over_its_own_last_row(
+async def test_a_period_closed_export_is_signed_as_filtered_over_its_own_last_row(
     client: httpx.AsyncClient, root_key: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # B59 (round 109): a `to` in the past cuts the newest rows, so the head says so. Round 63
+    # signed this export as if it were unfiltered.
     monkeypatch.setenv(CHAIN_ENV, CHAIN_KEY)
     full, _ = split(await export_body(client, root_key))
     stamps = [json.loads(line)["occurred_at"] for line in full]
     cut = stamps[2]  # `to` is exclusive: the export holds the first two rows
+    bound = export_filter_values(None, datetime.fromisoformat(cut).astimezone(UTC), None, None)
 
     rows, trailer = split(await export_body(client, root_key, {"to": cut}, mint=False))
+    result = verify_export("".join([*rows, json.dumps(trailer) + "\n"]), b64(raw_public(APP_KEY)))
 
     assert 0 < len(rows) < MINTED
-    assert trailer["type"] == HEAD_TYPE and "filtered" not in trailer
+    assert trailer["type"] == HEAD_TYPE
+    assert trailer["filtered"] is True and trailer["filters"] == bound == {"to": bound["to"]}
     assert trailer["row_id"] == json.loads(rows[-1])["id"]
     assert trailer["hash"] == json.loads(rows[-1])["hash"]
     assert trailer["row_count"] == len(rows)
     assert trailer["export_sha256"] == hashlib.sha256("".join(rows).encode()).hexdigest()
     verify_head_signature(json.dumps(trailer), raw_public(APP_KEY))
-    assert verify_export("".join([*rows, json.dumps(trailer) + "\n"]), b64(raw_public(APP_KEY))).ok
+    (parsed,) = parse_heads([json.dumps(trailer)])
+    assert parsed.valid(CHAIN_KEY.encode())
+    assert result.ok and result.filtered
 
 
 async def test_a_filtered_export_is_signed_with_a_filtered_marker(

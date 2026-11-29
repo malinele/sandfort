@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 POLICY_PATH = "/internal/egress/v1/policies"
+POLICY_PATH_V2 = "/internal/egress/v2/policies"  # records that carry egress_tls (design 4.4)
 MAX_POLICY_IDS = 256
 AUTH_HEADER = "X-Sandfort-Egress-Auth"
 SIGNATURE_HEADER = "X-Sandfort-Egress-Signature"
@@ -104,9 +105,12 @@ def encode_policy_request(sandbox_ids: Sequence[str], nonce: str) -> bytes:
     return json.dumps(payload, separators=(",", ":")).encode()
 
 
-def sign_request(key: bytes, body: bytes, now: int) -> str:
-    """The ``X-Sandfort-Egress-Auth`` value for a request ``body`` sent at unix time ``now``."""
-    message = f"POST\n{POLICY_PATH}\n{now}\n{_digest(body)}"
+def sign_request(key: bytes, body: bytes, now: int, path: str = POLICY_PATH) -> str:
+    """The ``X-Sandfort-Egress-Auth`` value for a request ``body`` sent at unix time ``now``.
+
+    The MAC covers ``path``, so a v1 header never opens the v2 route.
+    """
+    message = f"POST\n{path}\n{now}\n{_digest(body)}"
     return f"t={now},s={_b64encode(_mac(key, message))}"
 
 
@@ -169,13 +173,15 @@ def verify_response(
     return hmac.compare_digest(expected, given) and _issued_at_is(body, stamp)
 
 
-def verify_request(key: bytes, header: str | None, body: bytes, now: int) -> bool:
-    """True only for a well-formed, fresh header whose MAC covers exactly the request ``body``."""
+def verify_request(
+    key: bytes, header: str | None, body: bytes, now: int, path: str = POLICY_PATH
+) -> bool:
+    """True only for a well-formed, fresh header whose MAC covers ``path`` and the request body."""
     parsed = _fresh_mac(header, now)
     if parsed is None:
         return False
     stamp, given = parsed
-    message = f"POST\n{POLICY_PATH}\n{stamp}\n{_digest(body)}"
+    message = f"POST\n{path}\n{stamp}\n{_digest(body)}"
     return hmac.compare_digest(_mac(key, message), given)
 
 

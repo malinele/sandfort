@@ -23,7 +23,7 @@ dependencies = [
     "opentelemetry-api",
     "opentelemetry-sdk",
     "websockets",
-    "uvicorn",
+    "uvicorn<0.56",
 ]
 
 [project.optional-dependencies]
@@ -43,10 +43,11 @@ dev = [
     "types-docker",
     "respx",
     "anyio",
-    "uvicorn",
+    "uvicorn<0.56",
     "websockets",
     "asyncpg",
     "pyyaml",
+    "packaging",
 ]
 
 [project.scripts]

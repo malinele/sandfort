@@ -171,6 +171,10 @@ COVERAGE: dict[tuple[str, str], Entry] = {
     ("POST", "/internal/egress/v1/policies"): exempt(
         "a MAC-authenticated read of the egress policy for the proxy; it changes no state"
     ),
+    ("POST", "/internal/egress/v2/policies"): exempt(
+        "the v2 twin of the policy read, which also returns the egress_tls rules; it changes "
+        "no state"
+    ),
 }
 WEBSOCKET_EXEMPT = {
     TB + "/pty/{pty_id}/connect": "attaches to a PTY that POST /pty created and audited "

@@ -104,3 +104,79 @@ describe("api key create", () => {
     expect(requests).toHaveLength(0);
   });
 });
+
+// A token with characters that percent-encoding changes, so the encoded form differs from it.
+const SLASHY_TOKEN = "pv_a/b+c=d";
+const SLASHY_ENCODED = encodeURIComponent(SLASHY_TOKEN);
+const SLASHY_URL = `https://3000-sbx_1.preview.sf.test/?sandfort_preview_token=${SLASHY_ENCODED}`;
+const SLASHY_BROWSER_URL =
+  `https://3000-sbx_1.preview.sf.test/__sandfort/preview#sandfort_preview_token=${SLASHY_ENCODED}`;
+const SLASHY_ANSWER = {
+  token: SLASHY_TOKEN,
+  url: SLASHY_URL,
+  browser_url: SLASHY_BROWSER_URL,
+  port: 3000,
+  expires_at: "2026-11-01T00:10:00Z",
+};
+
+async function slashyPreview(): Promise<Holder> {
+  const { client } = clientFor([ok(SLASHY_ANSWER)]);
+  return (await client.mintPreviewToken("sbx_1", { port: 3000 })) as unknown as Holder;
+}
+
+describe("preview token url fields", () => {
+  it("keep returning the real url and browserUrl as properties", async () => {
+    const preview = await slashyPreview();
+
+    expect(preview["url"]).toBe(SLASHY_URL);
+    expect(preview["browserUrl"]).toBe(SLASHY_BROWSER_URL);
+    expect(preview["token"]).toBe(SLASHY_TOKEN);
+  });
+
+  it("show neither the token nor its encoded form in util.inspect", async () => {
+    const shown = inspect(await slashyPreview(), { depth: 4 });
+
+    expect(shown).not.toContain(SLASHY_TOKEN);
+    expect(shown).not.toContain(SLASHY_ENCODED);
+    expect(shown).toContain("https://3000-sbx_1.preview.sf.test/?sandfort_preview_token=***");
+    expect(shown).toContain(
+      "https://3000-sbx_1.preview.sf.test/__sandfort/preview#sandfort_preview_token=***",
+    );
+    expect(shown).toContain("port: 3000");
+  });
+
+  it("show neither the token nor its encoded form in JSON.stringify", async () => {
+    const json = JSON.stringify(await slashyPreview());
+    const parsed = JSON.parse(json) as Holder;
+
+    expect(json).not.toContain(SLASHY_TOKEN);
+    expect(json).not.toContain(SLASHY_ENCODED);
+    expect(parsed["url"]).toBe("https://3000-sbx_1.preview.sf.test/?sandfort_preview_token=***");
+    expect(parsed["browserUrl"]).toBe(
+      "https://3000-sbx_1.preview.sf.test/__sandfort/preview#sandfort_preview_token=***",
+    );
+    expect(parsed["port"]).toBe(3000);
+    expect(parsed["expiresAt"]).toBe("2026-11-01T00:10:00.000Z");
+  });
+
+  it("redact in a template string and in a nested log object", async () => {
+    const preview = await slashyPreview();
+
+    expect(inspect({ preview }, { depth: 6 })).not.toContain(SLASHY_ENCODED);
+    expect(JSON.stringify({ preview })).not.toContain(SLASHY_ENCODED);
+  });
+
+  it("leave a preview without browserUrl working", async () => {
+    const { client } = clientFor([ok({ ...SLASHY_ANSWER, browser_url: null })]);
+    const preview = await client.mintPreviewToken("sbx_1", { port: 3000 });
+
+    expect(inspect(preview)).not.toContain(SLASHY_ENCODED);
+    expect(JSON.stringify(preview)).not.toContain("browserUrl");
+  });
+
+  it("keep Object.keys unchanged", async () => {
+    const preview = await slashyPreview();
+
+    expect(Object.keys(preview).sort()).toEqual(["browserUrl", "expiresAt", "port", "url"]);
+  });
+});

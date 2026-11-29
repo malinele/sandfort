@@ -23,7 +23,7 @@ import { callArgs, type CallOptions } from "./resilience.js";
 import { SseDecoder, type SseFrame } from "./sse.js";
 import { streamReadFailure } from "./stream-failure.js";
 import type { Transport } from "./transport.js";
-import { fail, requireNonBlank, requireTimeoutS } from "./validation.js";
+import { fail, requireNonBlank, requirePathSegment, requireTimeoutS } from "./validation.js";
 
 export type CodeContextLanguage = "python";
 
@@ -347,8 +347,7 @@ export class CodeContexts {
   }
 
   #contextPath(contextId: string, tail = ""): string {
-    requireNonBlank(contextId, "contextId");
-    return `${this.#basePath}/${encodeURIComponent(contextId)}${tail}`;
+    return `${this.#basePath}/${requirePathSegment(contextId, "contextId")}${tail}`;
   }
 
   async *#events(

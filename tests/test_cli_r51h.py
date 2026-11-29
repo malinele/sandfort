@@ -26,7 +26,7 @@ sys.path.insert(0, str(CLI_SRC))
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 import respx  # noqa: E402
-from sandfort_cli import cmd_cmd, config, sandboxes  # noqa: E402
+from sandfort_cli import cmd_cmd, config, sandbox_cmd  # noqa: E402
 from sandfort_cli.main import create_app  # noqa: E402
 from sandfort_cli.output import describe_error, error_payload, relay_value  # noqa: E402
 from sandfort_cli.sanitise import MAX_RELAYED_ENTRIES  # noqa: E402
@@ -236,7 +236,7 @@ def test_rm_json_still_prints_the_processed_refs_after_an_unexpected_exception(
     def opened() -> Iterator[ExplodingClient]:
         yield fake
 
-    monkeypatch.setattr(sandboxes, "open_client", opened)
+    monkeypatch.setattr(sandbox_cmd, "open_client", opened)
 
     result = invoke(["sandbox", "rm", "sbx_first", "sbx_second"])
 

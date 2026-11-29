@@ -11,6 +11,10 @@ the tag.
 During the beta the code is delivered as these signed wheels and the repository is private.
 The license is source-available (FSL-1.1-Apache-2.0); see `LICENSE.md`.
 
+## Release checklist
+
+- Run the probe in "Edge transport policy" (`docs/operations.md`) and match its expected output.
+
 ## How artifacts are built and signed
 
 `deploy/release-wheels.sh <tag> [out-dir]` does the whole job. The output directory defaults to
@@ -146,8 +150,9 @@ built by `deploy/release-wheels.sh` sits on a tagged commit, so its version has 
 The API image is built from a checkout copy without git metadata, so the fallback would apply.
 `deploy/Dockerfile` therefore has the build argument `SANDFORT_VERSION` (empty by default). When
 it is set, the build exports `SETUPTOOLS_SCM_PRETEND_VERSION` with that value and the installed
-server package carries it, so `GET /v1/status` reports it. `deploy/redeploy-beta.sh api` computes
-the value from `git describe`: `0.1.0b61` when `HEAD` is the tag `v0.1.0-beta.61`, otherwise the
+server package carries it, so `GET /v1/status` reports it. The maintainer's beta deploy script
+(`deploy/redeploy-beta.sh`, not part of the public tree) computes the value from `git describe`:
+`0.1.0b61` when `HEAD` is the tag `v0.1.0-beta.61`, otherwise the
 dev version for the next beta, for example `0.1.0b62.dev41` for 41 commits after that tag. It
 passes it with `--build-arg SANDFORT_VERSION=...` next to the build commit. The CI image workflow
 has to pass the same argument.
@@ -169,8 +174,8 @@ or `null` when the file is absent or empty) next to `build_sha` (from `SANDFORT_
 when either is missing. A `false` value means the container runs an image that was not built from
 the commit it claims.
 
-`deploy/redeploy-beta.sh api --image <ref>` deploys a CI-built image instead of building on the
-VM. The script:
+The same script, run as `redeploy-beta.sh api --image <ref>`, deploys a CI-built image instead of
+building on the VM. The script:
 
 1. Pulls the image on the VM and refuses it unless its `org.opencontainers.image.revision` label
    equals the commit being deployed.
@@ -178,7 +183,7 @@ VM. The script:
    API with `--no-build`.
 3. Downloads the live OpenAPI document and compares its paths with `openapi/sandfort.v1.json`.
 
-`deploy/redeploy-beta.sh rollback` is the rollback target: it retags `sandfort-api:previous` as
+`redeploy-beta.sh rollback` is the rollback target: it retags `sandfort-api:previous` as
 the compose image name and recreates the API. The image that was running becomes the new
 `sandfort-api:previous`, so a second rollback swaps back. Add `--dry-run` to print the steps.
 

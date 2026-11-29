@@ -111,12 +111,12 @@ describe("volumes", () => {
   it("gets and deletes by percent-encoded id", async () => {
     const { client, requests } = clientFor([ok(volume()), ok(volume({ state: "deleting" }))]);
 
-    await client.getVolume("vol/1");
-    const deleted = await client.deleteVolume("vol/1");
+    await client.getVolume("vol?1");
+    const deleted = await client.deleteVolume("vol?1");
 
     expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
-      "GET http://sf.test/v1/volumes/vol%2F1",
-      "DELETE http://sf.test/v1/volumes/vol%2F1",
+      "GET http://sf.test/v1/volumes/vol%3F1",
+      "DELETE http://sf.test/v1/volumes/vol%3F1",
     ]);
     expect(requests.every((r) => r.body === undefined)).toBe(true);
     expect(deleted.state).toBe("deleting");

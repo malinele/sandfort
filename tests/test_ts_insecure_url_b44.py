@@ -39,7 +39,19 @@ def test_message_tail_matches_the_python_sdk() -> None:
     src = text(MODULE)
     assert TAIL in src
     assert TAIL in text(PY)
-    assert "filter InsecureBaseUrlWarning if the network is private and trusted" in src
+    assert "pass allowInsecureHttp: true if the network is private and trusted" in src
+    assert "A later minor release will refuse" in src
+
+
+def test_option_is_declared_on_the_client_options() -> None:
+    options = text(TS / "src" / "client-options.ts")
+    assert "allowInsecureHttp?: boolean;" in options
+
+
+def test_silenced_by_the_flag_not_by_the_python_filter_hint() -> None:
+    src = text(MODULE)
+    assert "allowInsecureHttp" in src
+    assert "filter InsecureBaseUrlWarning if" not in src
 
 
 def test_name_is_exported_from_the_package_index() -> None:
@@ -51,7 +63,7 @@ def test_client_constructor_warns_after_the_transport_is_built() -> None:
     match = CONSTRUCTOR.search(base)
     assert match is not None
     body = match.group(1)
-    assert "warnIfInsecureBaseUrl(options.baseUrl);" in body
+    assert "warnIfInsecureBaseUrl(options.baseUrl, options.allowInsecureHttp === true);" in body
     assert body.index("new Transport(options)") < body.index("warnIfInsecureBaseUrl(")
     assert 'from "./insecure-url.js"' in base
 

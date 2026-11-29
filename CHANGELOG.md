@@ -1,6 +1,6 @@
 # Changelog
 
-Note: commit hashes in this file refer to the private pre-publication history and are kept as internal references; they do not resolve in the public repository. Some entries also reference internal paths (`.context/`, `marketing/pilot/`) that are not part of the public tree; the guides for public use are `docs/connect-guide.md` and `docs/beta-quickstart.md`.
+Note: commit hashes in this file refer to the private pre-publication history and are kept as internal references; they do not resolve in the public repository. Some entries also reference internal paths (`.context/`, `context/`, `marketing/`, `media/`) that are not part of the public tree; the guides for public use are `docs/connect-guide.md` and `docs/beta-quickstart.md`.
 
 All notable changes to the Sandfort product are recorded in this file.
 
@@ -49,6 +49,276 @@ round replaces that description with the real hash from `git log`.
 
 ### Fixes outside phases
 
+#### Round 109 (after tag v0.1.0-beta.91, client report fixes, 2026-11-29)
+- B59 (High, client report 2026-11-29). An audit export with any of `from`, `to`, `request_id` or `outcome` now gets a head marked `filtered: true` with `filters`, the values given as text, covered by the HMAC and the Ed25519 signature. Before, `src/sandfort/api/routes/audit.py` passed only `request_id` and `outcome` to the signer, so a `to` in the past cut the newest rows and still got a fresh, unmarked signature. A head over an export with no filter, and every operator `audit-export` head, now carries `unfiltered: true` instead, also covered by the HMAC and the signature. The new module `src/sandfort/services/audit_head_markers.py` parses both markers and refuses a head that carries both, a marker that is not `true`, or a marker without the content binding. `src/sandfort/services/audit_chain_head.py` goes from 437 to 408 lines.
+- SDKs. Python `verify_export` and `client.audit.verify_export` (sync and async) and TypeScript `verifyExport` and `client.audit.verifyExport` return the signed `filters` and a new `unfiltered` field. The new keyword `require_unfiltered=True` (TypeScript `requireUnfiltered: true`) passes only a head marked `unfiltered`. A filtered head fails with reason `filtered_export` and a head with neither marker fails with reason `completeness_unknown`, both checked after the signature, the org and the file checks. It fails closed on purpose: a server before round 109 signed a `from` or `to` export with no marker, so the absence of `filtered` proves nothing. In the Python SDK `ExportVerification.filters` is a tuple of `(name, value)` pairs sorted by name, so every result goes through `dataclasses.asdict`, `copy.deepcopy` and `pickle`. Positional construction of `ExportVerification` still works.
+- CLI. `sandfort audit verify-head --require-complete` maps to `require_unfiltered` and exits 3 with `filtered_export` or `completeness_unknown`. It cannot be combined with `--head-only`. A filtered export prints a note with its signed bounds that says the file is not the complete log. The success line names the `unfiltered` marker when the head carries it, and says that completeness is not known when the head carries neither marker. `--json` carries `filters` and `unfiltered`. The reason table moved to the new `cli/src/sandfort_cli/audit_verify_reasons.py`.
+- Docs. `docs/audit-for-reviewers.md` and `docs/governance.md` say that any of the four filters marks an export `filtered`, that only an export marked `unfiltered` runs from the oldest row the server still holds to the newest row it read at `signed_at`, that a head from an older server carries no marker even when `from` or `to` cut it, and that a reviewer who needs the complete log takes a new export and runs `verify-head --require-complete`. `tests/test_audit_docs_window_r109.py` pins the whole sentences.
+- B63 (Low). `docs/audit-for-reviewers.md` no longer says that the audit feed and evidence calls write no audit row. It now says that each export writes one `audit.exported` row and that a list or verify writes at most one `audit.read` row per key, route and hour (B94 adds that the limit is kept per server process).
+- Migration. After the redeploy, a window export that verified as unfiltered reports `filtered` and its neighbour linkage is no longer checked. The b90 CLI note still names only `request_id` and `outcome`. Older SDKs verify the new heads, because the signature covers the whole head and they ignore the `unfiltered` field. Every export taken from a server before round 109 fails `--require-complete` with `completeness_unknown`. The JSON of `verify-head` gains the `unfiltered` key.
+- Offline audit verifiers no longer accept another org's file without saying so (B60). The server signs the heads of every org with one platform-wide key, so a genuine export of org B also verifies under the key org A trusts. Only the org named in the signed head tells the two apart. New route `GET /v1/auth/whoami` returns `org_id`, the key id and the scopes of the calling key in the usual envelope. Any valid key can read it, an audit-only key included. It answers 401 without a key and writes no audit row (`src/sandfort/api/routes/whoami.py`). The spec now has 92 HTTP operations in 71 paths.
+- `client.audit.verify_export` and `client.audit.verify_head` in the Python SDK, and `client.audit.verifyExport` and `client.audit.verifyHead` in the TypeScript SDK, now default the expected org to the caller's own org. They read it once per client from `GET /v1/auth/whoami`, so another org's genuine export fails with `expected_org_mismatch`. `expected_org_id=ANY_ORG` in Python and `anyOrg: true` in TypeScript check another org's file on purpose and make no request. A server from before round 109 answers the whoami request with 404, so pass the org id or the any-org option there.
+- The free functions `verify_export` and `verify_head` (Python) and `verifyExport` and `verifyHead` (TypeScript) still check no org when given none, but they now warn. Python emits `UnboundOrgWarning`, a `UserWarning` subclass. TypeScript emits a `DeprecationWarning` with code `SANDFORT_UNBOUND_ORG`. sandfort-sdk 0.2.0 and `@sandfort/sdk` 0.3.0 will require the org.
+- In the TypeScript SDK an `expectedOrgId` that is not a non-empty text, `null` included, and an `anyOrg` that is not a boolean now throw `ValidationError` before any request. Before this change a `null` org from a plain JS caller was read as "any org", and another org's export verified without a check or a warning. Internally the "any org" choice is now a private symbol, so a stray `null` cannot turn the org check off in `checkHead` or `exportResult`.
+- A signed, dated head without a content binding (`row_count`, `first_row_id` and `export_sha256` missing, as beta.65 and beta.66 servers wrote) now fails with the new reason `not_content_bound` by default. `require_content_bound=False` in Python, `requireContentBound: false` in TypeScript and `--allow-legacy-head` on the CLI accept it and apply the legacy checks.
+- `sandfort audit verify-head` without `--expect-org` prints a deprecation note on stderr. `--any-org` checks another org on purpose and silences the note. `sandfort audit verify` asks the server to walk the chain (`GET /v1/audit-events/verify`), reads no file and has neither option, so it prints no org note. A legacy unbound head exits 3 unless `--allow-legacy-head` is given.
+- Migration: cross-org checks pass the org id, or `ANY_ORG` (Python), `anyOrg: true` (TypeScript) or `--any-org` (CLI). Archived exports from beta.65 or beta.66 need `require_content_bound=False`, `requireContentBound: false` or `--allow-legacy-head`. The platform-wide signing key is unchanged.
+- B61 step 1, snapshot field spec text: the OpenAPI description of the `snapshot` field on sandbox create now says what the create path does with a value. A value without the `snap_` prefix that matches no snapshot name visible to the key, including the name of a deleted snapshot or a mistyped name, is not refused at create. It is pulled as an image reference, and the create job fails as `image_not_found` when no such image exists. A `snap_` id that matches no visible snapshot is refused at create with 404. An image ID or a reserved repository reference is refused with 422. `SANDFORT_ALLOWED_REGISTRIES`, when set, limits the registries an image reference may name (422 at create otherwise), and when it is empty any registry is allowed. No behaviour change. The text lives in `src/sandfort/api/schemas/snapshot_field.py` (the schema file `sandboxes.py` is already over the file size ceiling), `openapi/sandfort.v1.json` is regenerated, and `tests/test_create_from_snapshot_name_r31.py` compares the description sentence by sentence in the app and in the exported file. The same file pins the documented behaviour through the API: the name of a deleted snapshot stays an image reference (201), a deleted or mistyped `snap_` id is 404, an image-ID shaped value is 422, and an unmatched name is 422 when the registry allowlist excludes Docker Hub. The site copy of the spec (`site/docs/openapi.json` and its sha256 sidecar) is regenerated from the new spec in the same round.
+- B65, `Cache-Control: no-store` on JSON answers: `apply_security_headers` in `src/sandfort/api/security_headers.py` now sets `Cache-Control: no-store` with `setdefault` in the same branch that applies the Content-Security-Policy, so every JSON or empty-bodied answer carries it, including the 401 and 404 error envelopes, `GET /v1/status` and `/healthz`. A value a route set is never overwritten, so the audit export keeps `no-store`, the event streams keep `no-cache` and the docs init script keeps `public, max-age=3600`. Streamed non-JSON answers (event streams, HTML pages, plain text) get no `Cache-Control` from the middleware. The preview proxy is a separate app and is not affected. Tests first in `tests/test_security_headers_r31.py` (9 new tests, 4 failed before the change with a missing header, 22 pass after).
+- B62 (Python SDK PTY connect pinning). `connect_url` in `sdk/python/src/sandfort_sdk/pty.py` now takes the scheme and host from the client base url (`http` dials `ws`, `https` dials `wss`) and only the path from the create reply, because that path can carry a proxy `root_path`. A reply naming another host, another port or plain `ws://` no longer moves the single-use connect token off the origin the API key already goes to. A path other than `/v1/sandboxes/{id}/toolbox/pty/{pty_id}/connect` (with any prefix) raises `TransportError` before anything is dialed. The websocket calls now get a `TokenRedactingLogger` (new `_ws_log.py`, masking helper in new `_redact.py`) that replaces the token value with `***` in the `websockets.client` records, so the DEBUG request line no longer holds it, and the module docstring now says so. `connect_url` has a new signature (`base_url`, `sandbox_id` and `pty_id` are required), it is not exported from the package. `tests/test_sdk_toolbox.py` pins foreign host, foreign port, `ws://` over an https base, root path, foreign path without dialing, and a caplog test against a real local websocket server for both clients. TypeScript was already safe and is not changed.
+- B64 (Python SDK `PreviewInfo` repr). `PreviewInfo` keeps its frozen slots dataclass shape but has its own `__repr__`: port and expiry stay, `token` shows as `***`, and the token is masked in `url` and `browser_url` wherever it appears (raw, url-encoded, and any `...token=` query or fragment value). The real values stay readable as attributes. Tests are in `tests/test_preview_browser_url_r103.py`.
+- B66 (Python SDK path segments). `segment()` in `_requests.py` now raises `ValueError` for a blank value, `.` and `..`, and `sandbox_path` goes through it. httpx drops dot segments, so before this an id of `..` retargeted a request to another route of the same API under the same credentials. The new `tests/test_sdk_path_segments_r109.py` runs every client, volume, snapshot, webhook, member, toolbox, pty, code context and sandbox handle method that puts an id in a path, sync and async, with `''`, `'   '`, `'.'` and `'..'`, and expects `ValueError` and zero requests. `Client.get(ref)` is not in the table because a ref without the `sbx_` prefix is a sandbox name and is looked up in the list. `deletable_session_path` keeps working.
+- B27 additional, phase 1 of the refusal (Python SDK, non-breaking). `Client` and `AsyncClient` accept the keyword `allow_insecure_http=True`, which declares that an `http://` base url to a non-loopback host is intended and silences `InsecureBaseUrlWarning`. Without it the warning text now names `allow_insecure_http` and says that a later minor release will refuse such a url. Nothing is refused yet. Phase 2 in sandfort-sdk 0.2.0 refuses a non-loopback http base url unless `allow_insecure_http=True` is passed, and the CLI gets `login --allow-insecure-http`. Self-hosters on a private http network should add the flag during phase 1. The CLI has no flag yet, so its warning text points at a keyword the CLI user cannot pass until phase 2.
+- TypeScript SDK (`@sandfort/sdk`), client report 2026-11-29 fixes, three changes, none of them breaking for ids the server issues.
+  - B64: the result of `mintPreviewToken` no longer prints its token. `util.inspect` and `JSON.stringify` show `***` in place of the token and its encoded form inside `url` and `browserUrl`, with host and path kept. The `url` and `browserUrl` properties still return the real values. Implemented with a `Symbol.for('nodejs.util.inspect.custom')` method and `toJSON` next to the existing hidden-secret helper in `sandbox-ops.ts` (`sdk/typescript/tests/secrets-hidden.test.ts`).
+  - B66: every method that puts an id into a url path now checks it first with `requirePathSegment` in `validation.ts` (sandbox, volume, snapshot, snapshot export, image build logs, pty, webhook endpoint and delivery, session, command, code context and api key ids). A blank id, `.`, `..`, or an id that contains `/` or `\` throws `ValidationError` and sends no request. The slash rule exists because the server percent-decodes the path before it routes, so an encoded `%2F` still reached another route of the same API: `deleteSandbox('sbx_1/toolbox/pty/p1')` addressed a pty, and a session or code context could be reached the same way under the same credentials. Server ids never contain `/` or `\`. Other reserved characters such as `?`, `#`, `%` and a space are still sent, percent-encoded as one segment. `sdk/typescript/tests/path-segments.test.ts` covers every call site with zero fetch calls expected. The older encoding tests now use an id with `?` instead of `/`.
+  - B44 phase 1 (non-breaking): a client built with `allowInsecureHttp: true` and a remote `http://` `baseUrl` emits no `SANDFORT_INSECURE_BASE_URL` warning. Without the option the warning text names `allowInsecureHttp` and says that a later minor release refuses such a url. Nothing throws yet. Phase 2, in `@sandfort/sdk` 0.3.0, refuses a remote `http://` `baseUrl` unless `allowInsecureHttp: true` is set. Loopback urls are unaffected.
+  - The Python SDK `segment()` in `_requests.py` had the same exposure and now has the same rule, see the Python SDK slash bullet at the end of this section.
+- Client documentation fixes from the 2026-11-29 report (docs and tests only, no product code). `docs/isolation-tiers.md` and the connect guide now say that on `gvisor` the cgroup file `/sys/fs/cgroup/pids/pids.max` reads `max` and the guest cap is the `nproc` rlimit of 512 per uid (`ulimit -u`), that `nproc` counts threads, that a light fork loop fails with `EAGAIN` near 509 children, that a loop of full bash or python copies can fail with `ENOMEM` or stop the sandbox before 512 processes (the cause, the 512 MiB memory default or the host process limit, is marked as not measured), that exec also gets `EAGAIN` while the cap is full, and that stop and start or reset recovers. The connect guide documents the export trailer (`audit_head` for a keyed non-empty export, `export_summary` otherwise, `filtered: true` for any of `from`, `to`, `request_id` or `outcome`), that a filtered export is not the complete log and `verify-head` exits 0 on it, `--require-complete` (SDK `require_unfiltered=True`, TypeScript `requireUnfiltered: true`) with the reason `filtered_export`, and that a server older than this round marked only `request_id` and `outcome` exports, so a head without `filtered` from `v0.1.0-beta.91` or older does not prove the export had no `from` or `to`. It also documents that a preview token goes only over https and that `browser_url` hands it over in a fragment, that a create `snapshot` value matching no visible snapshot is pulled as an image reference (`image_not_found`, limited by `SANDFORT_ALLOWED_REGISTRIES`), and that JSON and empty answers carry `Cache-Control: no-store` unless the route sets its own value. `docs/operations.md` lists every `GET /v1/status` field, says the endpoint is public by design, and now names all four export filters in the trailer paragraph and in the export verification step. The pilot guide mirrors the sections it already copies. `tests/test_client_docs_r109.py` pins the sentences, each trailer sentence together with its type name, and the stale wording in the guides and the runbook. `tests/test_status_schema_r63.py` checks every `StatusResponse` field appears in the Status section of the runbook. `tests/test_docker_process_cap_tiers_b14.py` prints the v1 path and `ulimit -u`, and has two docker-marked `gvisor` cases (bash fork bomb, python `os.fork` loop at 512 MiB) that skip without `runsc`.
+- Test check of round 109: 16 hand mutants over the new audit, org, PTY, preview, path segment and
+  cache-control code, 13 killed. The three survivors are closed by four new assertions: the CLI keeps
+  a genuine export of another org passing with the stderr note when neither `--expect-org` nor
+  `--any-org` is given (`tests/test_cli_audit_org_r82.py`), and a whoami answer without `org_id` or
+  with an empty one is an `InvalidResponseError` in both SDKs (`tests/test_sdk_audit_strict_r109.py`,
+  `sdk/typescript/tests/audit-strict.test.ts`).
+- B94 (console audit note). The note under the audit table on `/console` said that a successful list, verify or export of audit events writes no audit row. Since round 108 a list or a verify writes at most one `audit.read` row per key, route and hour, and each export writes one `audit.exported` row (`src/sandfort/services/audit_reads.py`). The hourly limit is kept in memory by each server process, so a restart or several `api` processes can write more rows. `AUDIT_BODY` in `src/sandfort/api/console_audit.py` now says that, including the per process limit. `NOTE_1` in `tests/test_console_audit.py` is built from `AUDIT_READ_ACTION`, `AUDIT_EXPORTED_ACTION` and `READ_COALESCE_WINDOW`, and a new test pins the action names and the one hour window, so a change to either fails the test. `docs/audit-for-reviewers.md` said only "the list" for `audit.read`, so it now says "a list or verify" and "per key, route and hour". The regenerated `site/docs/audit-reviewers.html` follows. A search of `src/`, `docs/`, `site/docs/`, `marketing/pilot/` and `sdk/` found no other claim of this kind. The test came first: `NOTE_1` in `tests/test_console_audit.py` was changed and failed (1 failed, 45 passed) before the note was fixed (46 pass after). `tests/test_audit_docs_window_r109.py` pins the new reviewer guide sentence.
+- B66 (Python SDK slash ids). `segment()` in `sdk/python/src/sandfort_sdk/_requests.py` now raises `InvalidPathSegment` for a value that holds `/` or `\`, with the same message family as for a blank value, `.` and `..`, so the Python SDK matches `requirePathSegment` in the TypeScript SDK. Every caller of `segment()` and `sandbox_path()` passes a server id (sandbox, volume, snapshot, image build, api key, member, webhook endpoint and delivery, session, command, pty and code context ids), so the rule is applied in `segment()` itself and not per call site. The CLI and `mcp_server/` call no `segment()` of their own. Snapshot and volume names that can hold a slash are never put in a path: the snapshot routes take ids only and the CLI resolves a volume name to an id first. `tests/test_sdk_path_segments_r109.py` now has `a/b` and `a\b` in `BAD_VALUES`, so every id method of both clients is checked to refuse them with zero requests (358 failed before the change, 1080 pass after). The two older tests that expected an encoded slash (`tests/test_sdk_egress_r86b.py`, `tests/test_sdk_webhooks_r60.py`) now use an id with a space for the encoding case and assert the refusal for a slash. `tests/test_cli_r53e.py` mocked a hostile session id that held a url with slashes, which the SDK now refuses before the next request, so the `cmd start` case keeps the terminal sequences and drops the url from that one id. The refusal is not a bare `ValueError` any more. `InvalidPathSegment` (new in `sandfort_sdk.exceptions`, exported from `sandfort_sdk`) is both a `SandfortSDKError` and a `ValueError`, so code that caught `ValueError` keeps working and the CLI and the MCP tools, which catch `SandfortSDKError`, report it as one `error: ...` line. Before this a typed id such as `sandfort sandbox get sbx_a/b` printed a Rich traceback. The message does not repeat the refused id. In `--json` mode the error carries `"source": "client"` because `never_sent` in `cli/src/sandfort_cli/output.py` counts it as a failure before any request. `tests/test_path_segment_errors_r109.py` pins the type, the CLI text and json forms (`sandbox get`, `snapshot rm`, and a hostile server session id in `cmd start`, which exits 125) and five MCP tools (11 failed before the change, 11 pass after).
+- B59 docs. The export trailer bullet of `audit_head` in `docs/connect-guide.md` and `marketing/pilot/beta-connect-guide.md` now says that a head with no filter carries a signed `unfiltered: true` and that `--require-complete` (`require_unfiltered`, `requireUnfiltered`) accepts only that. `tests/test_client_docs_r109.py` pins the sentence in both guides, and `site/docs/guide.html` is regenerated with `scripts/build_docs_site.py`.
+- Release prep, versions. `@sandfort/sdk` goes from 0.2.3 to 0.2.4 in `sdk/typescript/package.json`, `package-lock.json` and `src/version.ts`, and `tests/test_ts_sdk_version.py` moves `PUBLISHED` to 0.2.3 and `EXPECTED` to 0.2.4. `sandfort-mcp` goes from 0.1.1 to 0.1.2 in `mcp_server/pyproject.toml` and in both version fields of `server.json`, because the MCP code changed after 0.1.1 (the briefing tool of round 107, the `egress_tls_hosts` option of round 108, and the split into `sandfort_mcp_*.py` modules). `tests/test_mcp_server_r92.py` now expects 0.1.2. The 0.1.2 server imports `EgressTlsRule` from `sandfort_sdk` at module level, and that class first shipped after tag `v0.1.0-beta.91` (round 108), so the dependency floor of `sandfort-mcp` moves from `sandfort-sdk>=0.1.0b82` to `sandfort-sdk>=0.1.0b92`. The wheel `0.1.0b91` has neither `EgressTlsRule` nor `sandfort_sdk.briefing`, and a server installed against it fails on import. `sandfort-sdk` 0.1.0b92 must be published before `sandfort-mcp` 0.1.2, and `test_sdk_floor_holds_the_release_that_has_egress_tls_rule` pins the floor. `sandfort-mcp` 0.1.2 has 17 tools (`get_sandbox_briefing` is the new one) and the tool count in `README.md`, the connect guide, the pilot guide, the runbook, the `sandfort-sandbox` skill, `context/positioning.md` and `context/external-services.md` says so. The Python `sandfort-sdk`, `sandfort-cli` and server versions come from the git tag and are not changed.
+- Counts. `GET /v1/auth/whoami` brings the exported `openapi/sandfort.v1.json` to 92 HTTP operations on 71 paths (counted 2026-11-29 on HEAD 7432d56b with a script over the `get`, `post`, `put`, `patch`, `delete` and `head` keys under `paths`). `README.md`, `site/index.html` (the ledger line, the API line and the measurement note), `site/run-ai-code-on-your-own-hosts.html`, `context/metrics-snapshot.md`, `context/positioning.md`, `context/external-services.md`, `marketing/pilot/pilot-pitch.md` and the launch drafts under `marketing/launch/drafts/` state the new total, and `tests/test_site_spec_copy_r103.py` now compares the count on both landing pages with the spec. Historical mentions of 91 and 70 stay where they describe an earlier round.
+- Known issue note. `.context/known-issues.md` records under the 2026-11-24 audit org binding entry that the `client.audit` facades now default the expected org from `GET /v1/auth/whoami`, and that the free functions warn until `sandfort-sdk` 0.2.0 and `@sandfort/sdk` 0.3.0.
+- Public export hygiene (B95). An export of the round 109 commit failed the `scripts/export_public.sh` gates on private-path mentions in `tests/test_transport_docs_r107.py` (docstring and assertion message), an inline path join in `tests/test_uvicorn_bound_r107.py`, two pointers at private notes in `docs/credential-injection-design.md` and one in this file. The docs now name the item or cite public code instead, and four more pointers in the design doc that the gates do not match were reworded the same way. `tests/test_transport_docs_r107.py` and `tests/test_client_docs_r109.py` now skip exactly the tests that read a private file when it is absent, so the public tree runs the rest. Pointers at files that are not in the public tree were also reworded in `README.md`, `docs/egress-v2-design.md`, `docs/operations.md`, `docs/release.md`, `deploy/host-setup.sh`, `scripts/docs_theme.py` and `integrations/skills/sandfort-sandbox/SKILL.md`, and the note at the top of this file now names `context/` and `media/` as well. The leak gate of `scripts/export_public.sh` now matches any `marketing/` path and any `context/*.md` path, tolerated only in this file. New `tests/test_public_export_gates.py` exports a throwaway commit of the working tree (or the commit in `SANDFORT_EXPORT_REF`) without `--run-tests`, requires no `FAIL` line, and then runs inside the export every test file that names an excluded path, so a test that reads a private file without a `skipif` fails there too. It skips in the public tree and when `git` or the history is missing.
+
+#### Round 108 (after tag v0.1.0-beta.91, backlog wave 2, 2026-11-29)
+- B13 phase 0 (credential injection, make room). The code that runs after a CONNECT has an outcome
+  moved out of `src/sandfort/egress/proxy.py` into the new `src/sandfort/egress/after_admission.py`:
+  the dial (`dial`), the 200 answer and relay (`serve_admitted`), the deny and drop handling
+  (`answer_denied`, `note_dropped`) and the release of the tunnel record, the slots and both sockets
+  (`finish`). `proxy.py` goes from 398 to 380 lines and the new module has 131. No behaviour change.
+  `tests/test_egress_proxy_room_b13.py` pins both files under 400 lines, `proxy.py` at 380 or fewer,
+  and the three decision calls to the new module.
+- B5 phase 1 (per-sandbox egress summary, proxy tally). New `src/sandfort/egress/summary.py` with
+  `EgressTally`, which replaces the three `EgressMetrics` calls in the after-admission module one
+  for one. Each decision is forwarded to the B21 counters unchanged and then counted per sandbox in
+  memory. A count lands on a sandbox only after its credential verified, so a bad token whose
+  username is a real sandbox id adds nothing to that sandbox. The classes `credential`, `method`,
+  `cap_source` and `cap_global` are never per sandbox. The table is an LRU of 65536 sandboxes, and a
+  sandbox pushed out is added to a `dropped` total with all its decisions. A client that hung up
+  before a full request counts as a drop, as in B21. A failing tally is counted and logged once and
+  does not touch the B21 counters or the connection. Nothing is sealed, reported or written yet:
+  there is no report client, route, setting or audit row in this step (`docs/egress-v2-design.md`
+  section 16.9, phases 2 to 4). `tests/test_egress_summary_b5.py` has 25 tests. The existing egress
+  suite passes unchanged (938 passed, 2 skipped before phase 0, 968 passed, 2 skipped now).
+- Add `egress_tls` to sandboxes (B13 phase 1a, API shape of `docs/credential-injection-design.md`
+  section 4.4). Create, `PATCH` and the sandbox response carry a list of `{host, methods?,
+  path_prefixes?}` rules, stored in a new column (migration 0029). A host must equal a plain
+  host-name entry of the egress allowlist (422 otherwise), and `PATCH` on a sandbox created without
+  `egress_tls` gets 409. The v1 policy route returns an empty rule list for such a sandbox and a new
+  v2 route `POST /internal/egress/v2/policies` returns the allowlist in `rules` and the TLS rules in
+  `tls`. The OpenAPI export only adds the field, and the Python SDK (`egress_tls` on both create
+  calls, `set_egress_tls`), the TypeScript SDK (`egressTls`) and the MCP create tool
+  (`egress_tls_hosts`, hosts only) carry it. No proxy terminates TLS yet, so a sandbox with
+  `egress_tls` is accepted and stored but every current proxy refuses all of its traffic, the plain
+  allowlist hosts included. The Python SDK briefing, and so the MCP `get_sandbox_briefing` tool,
+  says so for such a sandbox. Not shipped: the CLI `--egress-tls-host` flag.
+- **Reads of the audit log leave rows (B5 phase 5).** Until now listing, exporting and verifying the
+  audit log wrote nothing, so the chain could not answer who read it. An export (`GET
+  /v1/audit-events/export`) now writes one `audit.exported` row, committed before the first byte of
+  the stream, so the export contains its own row when its filters admit it and the signed head names
+  it as its last row. The details hold the filters given (`from`, `to`, `request_id`, `outcome`) and
+  never content. A list (`GET /v1/audit-events`) or a verify (`GET /v1/audit-events/verify`) writes
+  an `audit.read` row with `route` in the details, at most one per API key and route per hour. The
+  calls suppressed in between are counted in the next row as `reads_coalesced` (absent when nothing
+  was suppressed), using the same in-memory `RefusalCoalescer` as the capacity refusals, so a
+  restart empties it and each `api` process keeps its own. A verify writes its row before the walk
+  and so checks it. If the row cannot be written the call fails with 500 and an export sends
+  nothing, and the coalescer slot is given back so the suppressed count is kept. A label-scoped key
+  still gets 403 and its `request.denied` row, and no read row. The admin commands `audit-export`
+  and `audit-verify` read the database directly and still write no row. The `/console` audit tail
+  and verify are list and verify calls, so a console session adds at most one row per route per
+  hour. The new module is `src/sandfort/services/audit_reads.py`, the dependency is
+  `get_audit_read_rows` in `src/sandfort/api/deps.py`, and `docs/governance.md`,
+  `docs/audit-for-reviewers.md` and `docs/security.md` (and the regenerated `site/docs` pages) now
+  say that audit reads are recorded. Tests: `tests/test_audit_read_rows_b5.py` (19). Seven older
+  test modules that seed an exact row set use the new `reads_unaudited` fixture, and
+  `tests/test_console_audit.py` now asserts the read rows.
+- B56 (B23 part 2): `deploy/host-setup.sh` now loads `SANDFORT-HOST-GUARD`, `SANDFORT-EGRESS-PROXY`
+  and `SANDFORT-HOST-GUARD-PROXY` (and the IPv6 `SANDFORT-EGRESS-PROXY`) in the same
+  `iptables-restore --noflush` ruleset as the egress chains from round 107, so one restore per
+  family carries all six IPv4 chains and no live chain is flushed before its new rules are in. The
+  DNS sink exception from `deploy/egress-dns-sink.sh` is part of that ruleset. Jumps are installed
+  after both restores. `install_proxy_jump` now removes the old IPv6 proxy jump with `ip6tables`
+  before inserting it, so a rerun no longer stacks a second jump in the IPv6 `DOCKER-USER` chain
+  (found in the round 107 review). `reset_chain` is gone and `remove_jumps` takes an optional tool
+  name. A restore still applies one family at a time, so a failed IPv6 restore comes after the IPv4
+  chains were already swapped. Tests: `tests/test_host_setup_atomic_r108.py`.
+- **Test assertions for the round 107 docs and CLI changes are now strict (B57).** The Transport
+  section check in `tests/test_transport_docs_r107.py` fails on any non-blank line its parser does
+  not use (a lazy continuation, an indented line before the first bullet, `-text` with no space) and
+  compares the whitespace-normalised section with the full expected text.
+  `tests/test_uvicorn_bound_r107.py` evaluates the environment markers of the `uvicorn` requirements
+  against the project Python, pins the `docs/operations.md` paragraph that says `sandfort-server`
+  raises the open-file limit and `uvicorn --factory` skips it, and checks that only `main()` calls
+  `raise_open_file_limit`. `tests/test_cli_brief_r107.py` fails when `sandfort sandbox brief --json`
+  prints a raw `info.id` instead of `shown(...)`. `packaging` is declared in the `dev` extra because
+  a test imports it. 12 of 12 hand mutants fail the tests, tests and `pyproject.toml` only. Refs
+  B57.
+- **CLI: `sandfort_cli/sandboxes.py` split into modules under 400 lines, no behaviour change (B47
+  step 1).** The file held `login` and the whole `sandbox` group in 1810 lines, the most changed
+  product file since 2026-11-01 (74 commits). It is now a 117 line re-export hub over nine modules
+  in `cli/src/sandfort_cli/`: `sandbox_common.py` (the `sandbox` group, metavars, `ref_errors`, the
+  whole-number and KEY=VALUE parsers, `parse_mount`), `sandbox_view.py`, `create_helpers.py`,
+  `create_cmd.py`, `sandbox_cmd.py` (list, ls, get, isolation, stop, start, reset, rm, delete),
+  `login_url.py`, `login_keycheck.py`, `login_flow.py` and `login_cmd.py`. The largest is
+  `login_keycheck.py` with 369 lines. Command names, options, help texts, exit codes and `--json`
+  documents are unchanged. The help output of all 72 commands, hidden aliases included, is byte for
+  byte the same before and after, and the `sandbox` commands keep the order create, list, ls, get,
+  isolation, stop, start, reset, rm, delete, brief, resize, egress. Every name that other modules
+  and tests import from `sandfort_cli.sandboxes` stays importable from there. One consequence for
+  tests that patch the module: `monkeypatch.setattr(sandboxes, "open_client", ...)` no longer
+  reaches the commands, because they now look `open_client` up in `create_cmd` and `sandbox_cmd`.
+  The three tests that did this (`tests/test_cli_r50d.py`, `tests/test_cli_r51h.py`,
+  `tests/test_cli_wait_cleanup_r60.py`) now patch those modules.
+  `tests/test_cli_sandboxes_split_r108.py` pins the 400 line limit of the ten files, 44 re-exported
+  names, the object identity of eight of them and the command order. The inventory of the 55 product
+  files over 400 lines, with change counts and a proposed order for the next splits, is kept in the
+  internal research notes. Nothing in `src/` or the API changed, so the
+  OpenAPI spec is untouched.
+- **docs: the commit placeholders of rounds 94 to 106 now name their commit hash (B52, round 108).**
+  Every such placeholder in the round 94 to 106 sections of `CHANGELOG.md` is replaced with the
+  short hash of the commit that added the bullet, found with `git log -S` on a distinctive phrase of
+  each bullet. The round 96 docs bullet names only 96aa4f02, because the later commit d8748d82
+  touched `.context/known-issues.md` and `CHANGELOG.md` and none of the docs it describes. A new
+  test `tests/test_changelog_no_placeholder_b52.py` fails when the placeholder appears in any round
+  section from 94 up to, but not including, the newest one. Rounds older than 94 are not covered and
+  still hold the placeholder. (`CHANGELOG.md`, `tests/test_changelog_no_placeholder_b52.py`)
+- **Descriptor reserve measured (B48).** `tests/fd_reserve_harness.py` runs the API and preview
+  proxy in one process (uvicorn on loopback, SQLite, fake driver) and counts its descriptors from a
+  second process, one local macOS arm64 session on 2026-11-29. A warm idle server holds about 23
+  descriptors, an idle keep-alive client one, a preview stream two and a terminal websocket one (the
+  Docker driver adds an exec socket, so two). With a Postgres pool (15) and the Docker client pool
+  (64, `SANDFORT_DOCKER_THREAD_LIMIT`) the floor is about 100, and one org at every per-org cap adds
+  up to 84. The 1024 `RESERVED_DESCRIPTORS` therefore carries about ten orgs at every cap, so the
+  value stays and `tests/test_fd_reserve_r108.py` pins the arithmetic. The servers run inside the
+  test process, so the test counts their own cost (idle minus what the process held before they
+  started) and also passes in a full run where earlier tests left descriptors open.
+  `docs/operations.md` records
+  the numbers and conditions. README.md and the public AGENTS file now say that `uvicorn --factory`
+  skips the open-file raise while `sandfort-server` and `python -m sandfort.main` raise it. No code
+  or API change.
+
+#### Round 107 (after tag v0.1.0-beta.91, backlog wave 1, 2026-11-29)
+- **Preview proxy: one `Date` and no app `Server` on every answer, a `/` before the minted token
+  query, and an idle bound for open streams and websockets (B45, B46, B33).** A proxied preview
+  answer used to carry two `Date` and two `Server` headers, because uvicorn adds its own pair and
+  the proxy also relayed the sandbox app's. The proxy now drops the app's `Server` and `Date` in one
+  place (`response_headers` in `src/sandfort/proxy/responses.py`), so uvicorn's single pair is the
+  only one and an app that sends no `Date` still gets exactly one. Dropping the app's copy was
+  chosen over switching off uvicorn's `server_header` and `date_header` because it needs no change
+  to the listener config, and it holds for any server in front of the proxy. The preview url that
+  `POST /v1/sandboxes/{id}/preview-tokens` mints is now `<origin>/?sandfort_preview_token=...`
+  instead of `<origin>?sandfort_preview_token=...`, so the path is always an explicit `/`. The CLI
+  and SDK treat the url as an opaque string, so both shapes of an old url still work. New setting
+  `SANDFORT_PREVIEW_IDLE_TIMEOUT_S` (default 300, `0` turns it off, 1 to 86400 otherwise, anything
+  else is refused at start-up): an upstream body stream that sends no byte for that long is cut and
+  frees its concurrency slot, and a websocket bridge with no data message in either direction for
+  that long is closed with 1001. A message from the client alone keeps the bridge open, so does a
+  message from the upstream alone. Pings and pongs do not count as traffic. The bound is time
+  without traffic, not a limit on how long a connection lives. Files: `src/sandfort/proxy/idle.py`,
+  `responses.py`, `app.py`, `limits.py`, `src/sandfort/config.py`,
+  `src/sandfort/api/routes/sandbox_preview.py`, `docs/operations.md`, `docs/connect-guide.md`,
+  `docs/preview-token-handoff-design.md`. Tests: `tests/test_proxy_idle_b33.py`,
+  `tests/test_proxy_answer_headers_r107.py`, `tests/test_proxy_header_token_b27.py`. B45, B46, B33
+  (2026-11-29).
+- **Sandbox briefing for the agent (Siren mitigation 1).**
+  `sandfort_sdk.briefing.build_briefing(info)` turns the isolation tier, the network policy
+  (`block_all`, `egress_allowlist` or none recorded) and the three resource numbers of a sandbox
+  record into a short text: the first sentence names the Sandfort sandbox and its tier, a tier note
+  follows (`container` shares the host kernel, `gvisor` is a user-space kernel and not a hardware
+  boundary, `microvm` is Kata Containers with its own guest kernel), then the resources, the network
+  line, five rules and a last line that says to stop and report. The text never reads `env`,
+  `labels` or the sandbox name, so it carries no `SANDFORT_` value, proxy URL or token, and
+  allowlist entries are listed only when they look like a host name, a leading-dot domain or a CIDR
+  range (at most 20). It is exposed as the MCP tool `get_sandbox_briefing(sandbox_id)` (17 tools
+  now) and as `sandfort sandbox brief <sandbox>` (`--json` prints `{"id", "briefing"}`, errors under
+  `--json` stay JSON on stdout). There is no REST route. The briefing changes only what the agent
+  knows, not what the boundary allows, and the effect Anthropic measured was measured on Claude
+  models, not on Sandfort. To make room for the tool, `mcp_server/sandfort_mcp.py` (396 lines) was
+  split into an entry module plus `sandfort_mcp_core`, `sandfort_mcp_sandboxes`, `sandfort_mcp_run`
+  and `sandfort_mcp_files` with no change to any tool name, argument or schema (tool schemas
+  compared before and after, identical), and `mcp_server/pyproject.toml` lists the new modules.
+  Docs: new section in `docs/isolation-tiers.md`. Files: `sdk/python/src/sandfort_sdk/briefing.py`,
+  `cli/src/sandfort_cli/brief_cmd.py`, `mcp_server/`. B54, 2026-11-29.
+- **`host-setup.sh` loads the egress chains in one atomic restore.** A rerun of
+  `deploy/host-setup.sh` used to flush `SANDFORT-EGRESS` and append its rules one by one, so for a
+  moment the live chain had neither the private-range rejects nor the connection cap. The script now
+  collects `SANDFORT-EGRESS`, `SANDFORT-EGRESS-BUILD` and `SANDFORT-CONNCAP` (and the IPv6 pair)
+  into one ruleset per family and loads it with `iptables-restore --noflush` (`ip6tables-restore`
+  for IPv6), which swaps in the declared chains in a single transaction. The rules, the
+  `SF_SANDBOX_CONN_LIMIT` default of 512 (`0` turns the cap off) and the rerun-after-reboot note are
+  unchanged. A failed restore stops the script before any jump is touched, and both restore tools
+  are now checked up front (not in a dry run). The host guard and egress proxy chains are still
+  flushed and refilled, and `docker0` is still not covered by the cap. Files:
+  `deploy/host-setup.sh`, `deploy/egress-conn-cap.sh`, `docs/operations.md`,
+  `tests/test_host_setup_atomic_r107.py`. B23 part 1, 2026-11-29.
+- **deps: `uvicorn` gets an upper bound of `<0.56`, and the dev server note names the entry point
+  that raises the open-file limit (B53, B48 doc part, 2026-11-29).** The log redaction reads the
+  arguments of uvicorn's access and websocket log lines, and uvicorn 0.55.0 changed the logged path
+  on its release day (round 104b). uvicorn is pre-1.0, so a new minor can change that shape again,
+  and an unpinned build would pick it up before the redaction tests ran on it. `pyproject.toml` now
+  lists `uvicorn<0.56` in the runtime dependencies and in the `dev` extra. The bound covers the
+  images too, because the wheel's metadata carries it next to the bare `uvicorn` in the two
+  Dockerfiles. Raise it after the redaction tests pass on the next minor. `AGENTS.md` and
+  `docs/operations.md` now say that `uvicorn --factory sandfort.main:create_app` does not raise the
+  soft open-file limit, which only `sandfort-server` and `python -m sandfort.main` do. No behaviour
+  changed. (`pyproject.toml`, `AGENTS.md`, `docs/operations.md`, `tests/test_uvicorn_bound_r107.py`,
+  B53, B48, `217263dc`)
+- **Edge transport policy recorded in the deployment memory and the release checklist.**
+  `.context/deployment.md` has a new "Transport" section. It states the live edge policy read on
+  2026-11-27: TLS 1.2 and 1.3 only, AEAD suites with ECDHE, HSTS `max-age=31536000` with
+  `includeSubDomains`, the `308` redirect from http, preview `proxy-body-size` 512m, and
+  certificates that are CRL-only (a CRL distribution point and no OCSP responder URI). It says these
+  values come from ingress-nginx v1.13.3 defaults or live annotations and not from this repository,
+  and that pinning the shared ConfigMap is an owner step (B37) with the controller migration tracked
+  as B41. The probe commands are not copied, the section points to `docs/operations.md` "Edge
+  transport policy". `docs/release.md` gains a "Release checklist" section with one line that runs
+  that probe before each release, and `site/docs/release.html` is regenerated with
+  `scripts/build_docs_site.py`. No code or behavior changes. Files: `.context/deployment.md`,
+  `docs/release.md`, `site/docs/release.html`, `tests/test_transport_docs_r107.py`. B37, 2026-11-29.
+- **docs: design for credential injection at the egress proxy (2026-11-29).** New
+  `docs/credential-injection-design.md` describes an opt-in TLS-terminating egress mode. It is a
+  design only, and no code exists for it. The design covers a per-sandbox CA derived from a new
+  secret that is never stored and never enters the sandbox, and placeholder tokens that the proxy
+  swaps for the real value only for an endpoint-scoped destination (host, method, path prefix). It
+  also covers method and path rules, with `TRACE` and `TRACK` always refused on terminated tunnels,
+  and a separate `egress_tls` field so that `egress_allowlist` stays a list of strings for existing
+  clients. A v1 proxy refuses such a sandbox instead of relaying it. The trust bundle is built from
+  the image's own system store, and `commit_env` stores trust variables with their path instead of
+  an empty value, so TLS does not break in sandboxes created from a snapshot. Git askpass moves to
+  short-lived bindings. Every sandbox credential today is handed to the code inside
+  (`docs/security.md`, `context/positioning.md` §7), and this design is the plan to change that for
+  HTTP(S) from allowlisted sandboxes. The design lists what breaks (pinning clients, HTTP/2,
+  WebSockets, non-HTTP TLS, mutual TLS, an upstream that reflects the value). It plans delivery in
+  phases 0, 1a and 1 to 5 with tests for each phase, and proposes marking the parked R1 broker
+  superseded. Files: `docs/credential-injection-design.md`. B13.
+- **Per-sandbox egress summary design (B5).** `docs/egress-v2-design.md` gains section 16. It
+  replaces the rule that kept proxy decisions out of the audit chain with a rate-limited summary.
+  The proxy counts decisions per sandbox once the credential has verified, seals its tally every F
+  seconds and sends it to a new signed internal route, `POST /internal/egress/v1/reports`, with
+  report keys of its own. The api applies each `(instance, seq)` once: a reporter row is created
+  with `INSERT ... ON CONFLICT DO NOTHING` and read `FOR UPDATE`, and on SQLite `BEGIN IMMEDIATE`
+  serialises the same steps. Counts go to the window that holds the tally end, which is the receive
+  time minus `age_s`. A tally that arrives after the window's deadline is carried into a later row
+  and marked. A worker writes at most one `sandbox.egress_summary` row per sandbox per window W of
+  900 to 3600 s, holding counts only and no row for a window without traffic. A row carries
+  `complete` false for dropped, carried or missing counts. The proxy splits a backlog into bodies of
+  at most 1024 entries. After 3 refused sends it moves the counts to `dropped` and advances `seq`.
+  An unknown class goes into an `unknown` count and does not cause a 422. The section also proposes
+  `audit.exported` for exports and coalesced `audit.read` rows for list and verify. It lists tests
+  for six phases, including concurrent applies on Postgres and reports that cross a window boundary.
+  No code yet. Why: an org sees neither the outbound attempts of its sandboxes nor who read its
+  audit log. (`docs/egress-v2-design.md` §16, B5, 2026-11-29)
+
 #### Round 106 (after tag v0.1.0-beta.90, preview proxy hardening from the live check of 2026-11-28)
 - **proxy: the request target can no longer change the upstream host (2026-11-28).** The proxy
   built the upstream URL by pasting the raw request target after the sandbox's `host:port`.
@@ -59,14 +329,14 @@ round replaces that description with the real hash from `git log`.
   upstream URL is built from its parts and checked to name the sandbox endpoint. On the hosted
   beta this was not reachable: the ingress-nginx edge refuses such a target, and sandbox code
   cannot reach the proxy port (checked live 2026-11-28). (`src/sandfort/proxy/paths.py`,
-  `tests/test_proxy_target_r106.py`, this commit)
+  `tests/test_proxy_target_r106.py`, `d1081263`)
 - **proxy: sandbox apps cannot send nginx control headers to the edge (2026-11-28).** Every
   `X-Accel-*` response header from the sandbox app is dropped from every preview answer,
   public sandboxes included (`X-Accel-Redirect`, `X-Accel-Expires`, `X-Accel-Limit-Rate`,
   `X-Accel-Charset` and any other). The one exception is `X-Accel-Buffering: no` (value trimmed
   and compared without case), which is relayed so server-sent events still stream through an
   nginx edge. Websocket handshakes relay no app headers. (`src/sandfort/proxy/streaming.py`,
-  `src/sandfort/proxy/app.py`, `tests/test_proxy_edge_control_r106.py`, this commit)
+  `src/sandfort/proxy/app.py`, `tests/test_proxy_edge_control_r106.py`, `d1081263`)
 - **proxy: cache-targeted headers are dropped on token URL answers too (2026-11-28).** The
   answer to a URL that carries the token (the one that sets the `__Host-` cookie) kept the app's
   `CDN-Cache-Control` and `Surrogate-Control`, which a CDN reads instead of `Cache-Control`. It
@@ -75,7 +345,7 @@ round replaces that description with the real hash from `git log`.
   vendor prefixes too), `Surrogate-Control` and `Edge-Control`. A query that only looks like the
   token parameter (another case, a `;` separator) gets the same token URL rule.
   (`src/sandfort/proxy/caching.py`, `tests/test_proxy_cache_targets_r106.py`,
-  `tests/test_proxy_look_alike_answer_r106.py`, this commit)
+  `tests/test_proxy_look_alike_answer_r106.py`, `d1081263`)
 - **proxy: a stricter `Origin` check for the handoff and cookie requests (2026-11-28).** The
   check compared only the host. Now a request must carry exactly one `Origin`, it must be a
   serialized origin (`scheme://host[:port]`, no path, query, fragment or userinfo, no port with
@@ -86,7 +356,7 @@ round replaces that description with the real hash from `git log`.
   is https on the same host and port, the proxy logs one warning per process on
   `sandfort.proxy.origins` that names `SANDFORT_PUBLIC_PREVIEW_URL`.
   (`src/sandfort/proxy/origins.py`, `tests/test_proxy_handoff_origin_r106.py`,
-  `tests/test_proxy_origin_unit_r106.py`, `tests/test_proxy_origin_warning_r106.py`, this commit)
+  `tests/test_proxy_origin_unit_r106.py`, `tests/test_proxy_origin_warning_r106.py`, `d1081263`)
 - **proxy: dot segments and the reserved prefix are refused (2026-11-28).** A raw client could
   send `/__sandfort/./preview`, which httpx turns into `/__sandfort/preview` upstream, so the
   app received the handoff POST body with the token. Now a path with a `.` or `..` segment
@@ -95,7 +365,7 @@ round replaces that description with the real hash from `git log`.
   Browsers remove dot segments before sending, so browser previews are not affected, but a path
   segment that decodes to `.` or `..` through an encoded slash (`..%2Fconfig`) is refused too.
   (`src/sandfort/proxy/paths.py`, `src/sandfort/proxy/handoff.py`,
-  `tests/test_proxy_handoff_dots_r106.py`, this commit)
+  `tests/test_proxy_handoff_dots_r106.py`, `d1081263`)
 - **proxy: token look-alikes are removed before forwarding (2026-11-28).** Only the canonical
   carriers authenticate, unchanged. Before forwarding, and in its own log lines, the proxy now
   also strips four look-alikes. A query parameter whose decoded name equals
@@ -106,11 +376,11 @@ round replaces that description with the real hash from `git log`.
   of `$args`), also after a percent-encoded `?`, `&` or `;` and with `=` or `%3D`. Known limit: a header that holds Go-escaped JSON
   (`&`) or a doubly encoded URL (`%253F`) keeps it. (`src/sandfort/proxy/tokens.py`,
   `src/sandfort/proxy/hygiene.py`, `tests/test_proxy_token_variants_d.py`,
-  `tests/test_proxy_header_query_r106.py`, this commit)
+  `tests/test_proxy_header_query_r106.py`, `d1081263`)
 - **sdk-ts: version 0.2.3 (2026-11-28).** `@sandfort/sdk` moves from 0.2.2, the version on npm,
   to 0.2.3. It carries the http base URL warning (B44, round 101) and `PreviewInfo.browserUrl`
   (round 103). (`sdk/typescript/package.json`, `sdk/typescript/src/version.ts`,
-  `tests/test_ts_sdk_version.py`, this commit)
+  `tests/test_ts_sdk_version.py`, `d1081263`)
 
 #### Round 104 (after tag v0.1.0-beta.89, open-file limit of the server process)
 - **server: the soft open-file limit is raised at start-up (2026-11-28).** Docker starts a
@@ -125,13 +395,13 @@ round replaces that description with the real hash from `git log`.
   (two descriptors each, outside the preview caps) and idle client connections only have the
   reserve, which is an estimate. A platform that refuses the raise keeps its limit, and
   the start goes on. `uvicorn --factory` does not run this step. (`src/sandfort/fd_limit.py`,
-  `src/sandfort/main.py`, `tests/test_fd_limit_r104.py`, this commit)
+  `src/sandfort/main.py`, `tests/test_fd_limit_r104.py`, `88275595`)
 - **tests: log redaction checked on uvicorn 0.55.0 (2026-11-28).** uvicorn 0.55.0, released
   the same day, builds the logged path from `raw_path` and writes `"` as `%22`. The server
   installs uvicorn without a pin, so a fresh build gets 0.55.0. The token is still redacted in
   every access and websocket line. Only the test helper that builds a scope without
   `raw_path` failed, and it now passes on 0.54.0 and 0.55.0 alike.
-  (`tests/test_proxy_token_hygiene_r94.py`, this commit)
+  (`tests/test_proxy_token_hygiene_r94.py`, `40f0bbb6`)
 
 #### Round 103 (after tag v0.1.0-beta.89, preview token handoff, shared-cache rule, preview cap defaults)
 - **proxy: preview token handoff page and request header (B27, 2026-11-28).** The preview proxy
@@ -146,7 +416,7 @@ round replaces that description with the real hash from `git log`.
   header and never forwards it. When several carriers are present, only the first of header,
   query and cookie is checked, and a header token never becomes a cookie. Query tokens still
   work. (`src/sandfort/proxy/handoff.py`, `src/sandfort/proxy/answers.py`,
-  `tests/test_proxy_handoff_b27.py`, `tests/test_proxy_header_token_b27.py`, this commit)
+  `tests/test_proxy_handoff_b27.py`, `tests/test_proxy_header_token_b27.py`, `052b5d99`)
 - **api, SDKs, CLI: `browser_url` next to the preview `url` (B27, 2026-11-28).** `POST
   /v1/sandboxes/{id}/preview-tokens` adds an optional `browser_url`
   (`https://<port>-<sandbox id>.<preview domain>/__sandfort/preview#sandfort_preview_token=<token>`)
@@ -157,7 +427,7 @@ round replaces that description with the real hash from `git log`.
   token, and `--json` includes `browser_url` only when the server sent it.
   (`sdk/python/src/sandfort_sdk/models.py`, `sdk/typescript/src/sandbox-ops.ts`,
   `cli/src/sandfort_cli/preview_browser.py`, `tests/test_preview_browser_url_r103.py`,
-  `openapi/sandfort.v1.json`, this commit)
+  `openapi/sandfort.v1.json`, `052b5d99`)
 - **proxy: private preview answers are not stored by shared caches (2026-11-28).** A security
   review found that a response authenticated by the new header or by the cookie passed the
   app's `Cache-Control: public, max-age=600` through, so a caching edge in front of the preview
@@ -167,7 +437,7 @@ round replaces that description with the real hash from `git log`.
   sent none. It merges `Cookie` and `Sandfort-Preview-Token` into `Vary` (a `Vary: *` stays) and
   drops `CDN-Cache-Control`, `<vendor>-CDN-Cache-Control` and `Surrogate-Control`. A query-token
   answer keeps `no-store`. Public sandboxes and websockets are unchanged.
-  (`src/sandfort/proxy/caching.py`, `tests/test_proxy_cache_r103.py`, this commit)
+  (`src/sandfort/proxy/caching.py`, `tests/test_proxy_cache_r103.py`, `052b5d99`)
 - **proxy: preview cap defaults raised to 768 per sandbox and 4096 per process (B33, 2026-11-28).**
   A local load test (macOS host, a Vite-like upstream with 2000 modules, three runs per
   scenario) found that at 256 per sandbox two browsers cold loading one preview got 766 to 926
@@ -177,12 +447,12 @@ round replaces that description with the real hash from `git log`.
   `SANDFORT_PREVIEW_MAX_CONCURRENT_PER_SANDBOX` (768 when that is 0), because a pool of 20 left
   thousands of `TIME_WAIT` sockets after one cold load. `docs/operations.md` asks operators to
   keep the file descriptor limit at 16384 or more. (`src/sandfort/config.py`,
-  `src/sandfort/proxy/app.py`, `tests/test_proxy_caps_r103.py`, this commit)
+  `src/sandfort/proxy/app.py`, `tests/test_proxy_caps_r103.py`, `052b5d99`)
 - **docs: the handoff is documented as implemented (2026-11-28).** `docs/preview-token-handoff-design.md`
   records the decisions as made in code. The connect guide section 4, `docs/architecture.md`,
   `docs/operations.md` and `docs/security.md` describe the header, the handoff page and the
   cache rule, and `site/docs` is rebuilt, including the spec copy and its sidecar hash.
-  (`tests/test_docs_preview_handoff_r103.py`, `tests/test_site_spec_copy_r103.py`, this commit;
+  (`tests/test_docs_preview_handoff_r103.py`, `tests/test_site_spec_copy_r103.py`, `052b5d99`;
   the hash is recorded in the next round)
 
 #### Round 102 (after tag v0.1.0-beta.88, architecture data model drift, preview token handoff proposal)
@@ -212,7 +482,7 @@ round replaces that description with the real hash from `git log`.
   the jar's `Cookie`), so the app sees only the headers the client sent plus the proxy's three
   `X-Forwarded-*`. The proxy also drops a client's `Forwarded`, `X-Real-IP`,
   `X-Forwarded-Port` and `X-Forwarded-Scheme`. Found while preparing the B32 contract.
-  (`src/sandfort/proxy/app.py`, `tests/test_proxy_request_hygiene_b32.py`, this commit)
+  (`src/sandfort/proxy/app.py`, `tests/test_proxy_request_hygiene_b32.py`, `ee0225d0`)
 - **proxy: caps on concurrent preview requests (B33, 2026-11-28).** Every proxied request and
   websocket bridge holds one slot from routing until its body is sent or the bridge closes.
   Above `SANDFORT_PREVIEW_MAX_CONCURRENT_PER_SANDBOX` (default 256) or
@@ -229,7 +499,7 @@ round replaces that description with the real hash from `git log`.
   `SANDFORT_PREVIEW_RESPONSE_HEADER_TIMEOUT_S` (default 300, 0 is no bound) for every request,
   which answers 502. A request with a body is not watched for a disconnect during that wait,
   because the body is read from the same channel, so only the timeout frees it.
-  (`src/sandfort/proxy/limits.py`, `tests/test_proxy_header_wait_b101c.py`, this commit)
+  (`src/sandfort/proxy/limits.py`, `tests/test_proxy_header_wait_b101c.py`, `6371cf30`)
 - **api: optional limit on failed authentication per client address (B28, 2026-11-28).** With
   `SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE` above 0, a client address that collects that many 401
   answers to requests with an `Authorization` header within 60 seconds gets 429 `RATE_LIMITED`
@@ -240,41 +510,39 @@ round replaces that description with the real hash from `git log`.
   `/scim/v2` paths the refusal is a SCIM Error body (`status` `429`, `application/scim+json`),
   like every other SCIM error.
   (`src/sandfort/api/middleware/auth_failure_limit.py`, `tests/test_auth_failure_limit_b28.py`,
-  `docs/operations.md`, `docs/security.md`, this commit)
+  `docs/operations.md`, `docs/security.md`, `ee0225d0`)
 - **sdk(typescript): warn on an `http://` base URL for a non-loopback host (B44, 2026-11-28).**
   The client constructor emits a Node `InsecureBaseUrlWarning` (code
   `SANDFORT_INSECURE_BASE_URL`) through `process.emitWarning`, the same check as the Python SDK:
   loopback (`localhost`, 127.0.0.0/8, `::1`) stays quiet, the message names only the host, and
   nothing is refused. In a browser there is no `process`, so nothing is emitted.
   (`sdk/typescript/src/insecure-url.ts`, `sdk/typescript/tests/insecure-url.test.ts`,
-  `tests/test_ts_insecure_url_b44.py`, this commit)
+  `tests/test_ts_insecure_url_b44.py`, `a045359a`)
 - **docs: review follow-ups for round 100 (2026-11-28).** The git helper window in
   `docs/security.md` now also covers a failed credentialed call whose cleanup failed. The
   architecture data model names the tables whose keys are not prefixed ids, the last ULID
   wording is gone, the TLS 1.1 probe in `docs/operations.md` works with OpenSSL 3, and the
   gvisor overlay advisory is documented as a startup log line that `admin_cli doctor` does not
-  show. (`tests/test_docs_drift_b36.py`, `tests/test_git_helper_snapshot_window_b34.py`, this
-  commit)
+  show. (`tests/test_docs_drift_b36.py`, `tests/test_git_helper_snapshot_window_b34.py`, `ee0225d0`)
 
 #### Round 100 (after tag v0.1.0-beta.88, beta report follow-ups from rounds 7 to 10)
 - **proxy: the web terminal loads xterm.js with Subresource Integrity (B42, 2026-11-28).** The
   script and stylesheet tags from jsDelivr now carry sha384 `integrity` values and
   `crossorigin="anonymous"`, next to the existing nonce. The hashes are constants in
   `src/sandfort/proxy/terminal.py` and must be recomputed when `XTERM_VERSION` changes.
-  (`tests/test_proxy_terminal.py`, `docs/governance.md`, this commit)
+  (`tests/test_proxy_terminal.py`, `docs/governance.md`, `85a43795`)
 - **sdk(python): warn on an `http://` base URL for a non-loopback host (B27 addendum,
   2026-11-28).** `Client` and `AsyncClient` emit `InsecureBaseUrlWarning`, a `UserWarning`
   exported from `sandfort_sdk`, before any request, because such a client sends its API key in
   clear text on the first request. Loopback hosts stay quiet. The message names only the host.
   The CLI shows it through the same client. There is no refusal, so self-hosters on a private
   http network can filter it. The TypeScript SDK has no such check yet.
-  (`sdk/python/src/sandfort_sdk/insecure_url.py`, `tests/test_sdk_insecure_url_b27.py`, this
-  commit)
+  (`sdk/python/src/sandfort_sdk/insecure_url.py`, `tests/test_sdk_insecure_url_b27.py`, `85a43795`)
 - **tests: cross-org snapshot paths (B35, 2026-11-28).** A DELETE of another org's snapshot id
   and a `POST /v1/snapshots/from-sandbox` naming another org's sandbox both answer 404 like a
   missing id, with no side effect on the owner. A raw `sandfort-snapshot:<id>` image reference
   answers 422 for every org, the owner included. No source change was needed.
-  (`tests/test_snapshot_cross_org_b35.py`, this commit)
+  (`tests/test_snapshot_cross_org_b35.py`, `85a43795`)
 - **docs: drift found in the beta report triage (B36, 2026-11-28).** `docs/architecture.md` now
   matches the code for id format, the snapshot image tag, the preview token route and storage,
   and the snapshot DELETE answer. The connect guide says what a snapshot does not capture and
@@ -282,24 +550,24 @@ round replaces that description with the real hash from `git log`.
   "Preview content" subsection (previews are separate origins but same-site, cookies set by
   page script reach other previews, no CSP or framing headers are added), a note that there is
   no encryption at rest beyond the host's, and that setuid bits are inert on the `container`
-  tier only as measured. (`tests/test_docs_drift_b36.py`, this commit)
+  tier only as measured. (`tests/test_docs_drift_b36.py`, `85a43795`)
 - **docker: startup warning when gvisor snapshots can miss files (B43, 2026-11-28).** When the
   gvisor tier runs on a runsc runtime registered without `--overlay2=none`, the driver logs one
   warning at startup, because a commit can then miss the container's writes. Advisory only, it
   never refuses startup, and a failed `docker info` read gives one debug line.
   (`src/sandfort/drivers/docker/overlay_check.py`, `tests/test_docker_gvisor_overlay_b43.py`,
-  this commit)
+  `85a43795`)
 - **docs: a snapshot taken during a credentialed git operation can hold the token (B34,
   2026-11-28).** The askpass helper lives under `/tmp/.sandfort-git/` while the operation runs,
   and `/tmp` is part of the snapshot, so `docs/security.md` now names that window. Documented,
   not prevented. (`src/sandfort/toolbox/git_credentials.py`,
-  `tests/test_git_helper_snapshot_window_b34.py`, this commit)
+  `tests/test_git_helper_snapshot_window_b34.py`, `85a43795`)
 - **deploy, docs: edge transport policy (B37, 2026-11-28).** The example preview Ingress sets
   `proxy-body-size: 512m`. `docs/operations.md` gains "Edge transport policy" with the values
   probed on the hosted beta (TLS 1.2 and 1.3, HSTS one year with `includeSubDomains`, a 308
   redirect, Let's Encrypt certificates with a CRL and no OCSP responder), how to pin them in
   the controller ConfigMap, and the probe commands. (`deploy/k8s/ingress.yaml`,
-  `tests/test_edge_transport_b37.py`, this commit)
+  `tests/test_edge_transport_b37.py`, `85a43795`)
 
 #### Round 99 (after tag v0.1.0-beta.88, preview token in forwarded headers)
 - **proxy: the header strip covers every form the auth path accepts (B29 follow-up,
@@ -308,7 +576,7 @@ round replaces that description with the real hash from `git log`.
   only the first `?` of a value was handled. `strip_header_token` now removes every
   `TOKEN_PARAM` parameter, literal or percent encoded, after any `?` or `&` anywhere in the
   value, and `X-Forwarded-Host` goes through it too. Values without the token stay byte exact.
-  (`src/sandfort/proxy/hygiene.py`, `tests/test_proxy_token_edge_headers_b29.py`, this commit)
+  (`src/sandfort/proxy/hygiene.py`, `tests/test_proxy_token_edge_headers_b29.py`, `85a43795`)
 - **proxy: the preview token is cut from every forwarded request header (B29, 2026-11-28).** The
   hosted beta's edge adds `X-Url` and `X-Pathname` with the full request URI, so on the first
   open of a preview URL the token reached the sandbox app inside those headers, although the
@@ -317,7 +585,7 @@ round replaces that description with the real hash from `git log`.
   `src/sandfort/proxy/hygiene.py`), on HTTP and on the websocket handshake. Headers keep their
   other content, and a value without the token goes on byte exact. Found while triaging the beta
   client's round 7 report. (`src/sandfort/proxy/app.py`,
-  `tests/test_proxy_token_edge_headers_b29.py`, this commit, the hash is recorded in the next
+  `tests/test_proxy_token_edge_headers_b29.py`, `e8ebb71a`, the hash is recorded in the next
   round)
 
 #### Round 98 (after tag v0.1.0-beta.87, process limits per tier, host connection cap)
@@ -333,8 +601,7 @@ round replaces that description with the real hash from `git log`.
   Kata-side step. The cap is per uid and counts threads; code with `CAP_SETUID` can switch
   uid, and with more than one uid the host `pids_limit` of 1536 (about 2 host threads per
   guest task) can still end the whole sandbox at about 750 guest tasks. (`src/sandfort/drivers/docker/hardening.py`, `tests/test_hardening_guest_nproc_b14.py`,
-  `tests/test_docker_process_cap_tiers_b14.py`, `tests/test_docker_driver_unit.py`, this
-  commit; the hash is recorded in the next round)
+  `tests/test_docker_process_cap_tiers_b14.py`, `tests/test_docker_driver_unit.py`, `0f128fcd`; the hash is recorded in the next round)
 - **docker: live tests pin the process limit on each isolation tier (B14 98a, 2026-11-27).**
   A new docker-marked test file runs the same fork loop through `docker exec` once per
   tier, in a container built by `build_host_config` as the driver builds it (1 CPU, 512 MiB,
@@ -346,7 +613,7 @@ round replaces that description with the real hash from `git log`.
   the sandbox, Kata clears the pids limit before the guest), and `docs/security.md` links there
   instead of repeating the measurement.
   (`tests/test_docker_process_cap_tiers_b14.py`, `docs/isolation-tiers.md`, `docs/security.md`,
-  `docs/architecture.md`, this commit; the hash is recorded in the next round)
+  `docs/architecture.md`, `cb5cb11c`; the hash is recorded in the next round)
 - **deploy: a host connection cap for open-network sandboxes (B16, 2026-11-27).**
   `deploy/host-setup.sh` now sources `deploy/egress-conn-cap.sh`, which adds one rule to
   `SANDFORT-EGRESS` before its final RETURN. A new flow from a sandbox address on `sf-br0` is
@@ -367,7 +634,7 @@ round replaces that description with the real hash from `git log`.
   (`deploy/egress-conn-cap.sh`, `deploy/host-setup.sh`,
   `deploy/release-bundle.sh`, `deploy/selfhost/INSTALL.md`,
   `tests/test_host_setup_conn_cap_r98.py`, `tests/test_docker_conn_cap_r98.py`,
-  `docs/security.md`, `docs/operations.md`, this commit; the hash is recorded in the next
+  `docs/security.md`, `docs/operations.md`, `55bad0cc`; the hash is recorded in the next
   round)
 
 #### Round 97 (after tag v0.1.0-beta.86, egress decision counters, gvisor out-of-memory verdict)
@@ -472,7 +739,7 @@ round replaces that description with the real hash from `git log`.
   action tables in `docs/governance.md` and `docs/connect-guide.md` list `org.created`,
   `sandbox.preview_token_created`, `webhook.endpoint_updated` and the new drift fields.
   `docs/operations.md` describes the drift fields and the deny log rate limit, and the generated
-  pages in `site/docs/` are rebuilt. (96aa4f02 and this commit; the hash is recorded in the next round)
+  pages in `site/docs/` are rebuilt. (96aa4f02; the hash is recorded in the next round)
 
 #### Round 95 (after tag v0.1.0-beta.85, edge access logs and the docs deploy)
 - **docs, deploy: the example Ingress turns the controller access log off (2026-11-26).**
@@ -519,7 +786,7 @@ round replaces that description with the real hash from `git log`.
   which the server cannot redact. Found in a beta client's evaluation.
   (`src/sandfort/proxy/hygiene.py`, `src/sandfort/proxy/app.py`, `src/sandfort/main.py`,
   `tests/test_proxy_token_hygiene_r94.py`, `tests/test_proxy_token_followup_r94.py`,
-  `tests/test_proxy_token_headers_r94.py`, this commit)
+  `tests/test_proxy_token_headers_r94.py`, `45a39e3e`)
 - **fix(proxy): a `Referrer-Policy` and `Cache-Control: no-store` where the token can
   leak (2026-11-26).** A response to a request whose URL names the token parameter gets
   `Referrer-Policy: strict-origin` and `Cache-Control: no-store` in place of any upstream
@@ -535,7 +802,7 @@ round replaces that description with the real hash from `git log`.
   overrides the header, and the proxy does not rewrite HTML. The first URL still carries
   the token, and moving it out of the URL closes both. Found in a beta client's evaluation.
   (`src/sandfort/proxy/hygiene.py`, `src/sandfort/proxy/app.py`,
-  `tests/test_proxy_token_headers_r94.py`, this commit)
+  `tests/test_proxy_token_headers_r94.py`, `45a39e3e`)
 
 #### Round 92 (after tag v0.1.0-beta.84, sandfort-mcp 0.1.1)
 - **fix(mcp): `upload_text_file` refuses content over 1 MiB (2026-11-26).** The tool encodes the

@@ -169,16 +169,16 @@ describe("sandbox handle", () => {
 
   it("percent-encodes the sandbox id in toolbox paths", async () => {
     const { fetch, requests } = stub([
-      ok({ id: "a/b", name: "demo", state: "started" }),
+      ok({ id: "a?b", name: "demo", state: "started" }),
       ok(execReply()),
     ]);
     const client = new SandfortClient({ baseUrl: "http://sf.test", apiKey: "sf_key", fetch });
-    const sandbox = await client.getSandbox("a/b");
+    const sandbox = await client.getSandbox("a?b");
 
     await sandbox.processExec("true");
 
     expect(at(requests, 1).url).toBe(
-      "http://sf.test/v1/sandboxes/a%2Fb/toolbox/process/execute",
+      "http://sf.test/v1/sandboxes/a%3Fb/toolbox/process/execute",
     );
   });
 });

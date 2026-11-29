@@ -30,6 +30,8 @@ from sandfort.ids import new_api_key_id, new_org_id
 from sandfort.services.audit import AuditRecorder
 from sandfort.services.audit_chain import FindingKind, link_hash
 
+pytestmark = pytest.mark.usefixtures("reads_unaudited")
+
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 6, 12, 0, tzinfo=UTC)
 PEPPER = "test-pepper"

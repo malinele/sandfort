@@ -18,6 +18,24 @@ export function requireNonBlank(value: string, label: string): void {
   if (value.trim() === "") fail(`${label} must not be empty`);
 }
 
+const DOT_SEGMENTS: ReadonlySet<string> = new Set([".", ".."]);
+
+/**
+ * An id that goes into a url path, returned percent-encoded as one segment. Refused: blank
+ * values, `.` and `..` (the URL parser would drop them as dot segments, so '/v1/sandboxes/..'
+ * becomes '/v1'), and any id with a `/` or a backslash. The server percent-decodes the path before it
+ * routes, so an encoded slash would still address another route of the API ('sbx_1/toolbox/pty/p1'
+ * as a sandbox id reaches a pty). Server ids never contain these characters.
+ */
+export function requirePathSegment(value: string, label: string): string {
+  requireNonBlank(value, label);
+  if (DOT_SEGMENTS.has(value.trim())) fail(`${label} must not be '.' or '..'`);
+  if (value.includes("/") || value.includes("\\")) {
+    fail(`${label} must not contain '/' or '\\'`);
+  }
+  return encodeURIComponent(value);
+}
+
 /** An integer in `[min, max]`; `label` names the option in the message. */
 export function requireInteger(value: number, label: string, min: number, max: number): void {
   if (!Number.isInteger(value)) fail(`${label} must be a whole number, got ${String(value)}`);

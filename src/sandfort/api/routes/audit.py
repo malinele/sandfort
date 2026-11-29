@@ -2,8 +2,9 @@
 
 ``GET ""`` lists events (cursor-paginated); ``GET /export`` streams the org's chained rows
 as ndjson (the admin ``audit-export`` line format, hash fields included); ``GET /verify``
-walks the org's whole hash chain, or the part from an anchor row on (``from_id``). All are
-GETs, so none of them writes an audit row.
+walks the org's whole hash chain, or the part from an anchor row on (``from_id``). The reads
+leave rows (``sandfort.services.audit_reads``): ``audit.exported`` before the first byte of an
+export, and ``audit.read`` for a list or verify, at most one per key and route per hour.
 
 Audit events are org-wide (a label scope only limits sandboxes), so every route here refuses a
 label-scoped key with 403.
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from pydantic import AfterValidator
 
-from sandfort.api.deps import get_settings, get_uow
+from sandfort.api.deps import get_audit_read_rows, get_settings, get_uow
 from sandfort.api.envelope import Envelope, ok
 from sandfort.api.pagination import AUDIT_EVENTS, decode_cursor, encode_cursor
 from sandfort.api.query_guard import KnownQuery, single_valued
@@ -45,6 +46,13 @@ from sandfort.services.audit_chain import (
 from sandfort.services.audit_chain_head import export_trailer
 from sandfort.services.audit_export_digest import ExportDigest
 from sandfort.services.audit_head_signing import HeadSigner
+from sandfort.services.audit_reads import (
+    ROUTE_LIST,
+    ROUTE_VERIFY,
+    AuditReadRows,
+    export_filter_values,
+    in_export_period,
+)
 
 router = APIRouter(prefix="/v1/audit-events", tags=["audit"])
 
@@ -63,6 +71,7 @@ async def _org_wide_reader(
 AuditReader = Annotated[Principal, Depends(_org_wide_reader)]
 Uow = Annotated[UnitOfWorkPort, Depends(get_uow)]
 ServerSettings = Annotated[Settings, Depends(get_settings)]
+ReadRows = Annotated[AuditReadRows, Depends(get_audit_read_rows)]
 ListOnce = Annotated[
     None,
     Depends(
@@ -130,6 +139,7 @@ def _check_period(since: datetime | None, until: datetime | None) -> None:
 async def list_audit_events(
     principal: AuditReader,
     uow: Uow,
+    reads: ReadRows,
     _known: KnownQuery,
     _once: ListOnce,
     actor_id: str | None = None,
@@ -180,6 +190,7 @@ async def list_audit_events(
         "order": order,
     }
     after = None if cursor is None else decode_cursor(cursor, bound, resource=AUDIT_EVENTS)
+    await reads.read(uow, principal, ROUTE_LIST)
     async with uow:
         # Fetch one extra row to learn whether another page exists.
         rows = await uow.audit.list(
@@ -223,13 +234,6 @@ async def _chain_rows(
         cursor = page[-1].event.id
 
 
-def _in_period(row: ChainedAuditEvent, since: datetime | None, until: datetime | None) -> bool:
-    occurred = row.event.occurred_at
-    if since is not None and occurred < since:
-        return False
-    return until is None or occurred < until
-
-
 async def _export_lines(
     uow: UnitOfWorkPort,
     org_id: str,
@@ -243,38 +247,27 @@ async def _export_lines(
     """The exported rows, then one trailer line, all read in the same unit of work.
 
     The trailer is a head signed over the last row this walk yielded (so it never names a row
-    the export did not include) and over the digest of the lines yielded; with a ``request_id``
-    or ``outcome`` filter it is marked ``filtered``. An empty export, or a server without a
-    chain key, gets the unsigned summary. ``signer`` is ``Settings.audit_signer()``.
+    the export did not include) and over the digest of the lines yielded, marked ``filtered``
+    by any filter given (B59) and ``unfiltered`` without one. An empty export, or a server
+    without a chain key, gets the unsigned summary. ``signer`` is ``Settings.audit_signer()``.
     """
     exported = 0
     digest = ExportDigest()
     last: ChainedAuditEvent | None = None
     async with uow:
         async for row in _chain_rows(uow, org_id, request_id=request_id, outcome=outcome):
-            if not _in_period(row, since, until):
+            if not in_export_period(row.event.occurred_at, since, until):
                 continue
             exported += 1
             last = row
             line = export_line(row) + "\n"
             digest.add(row.event.id, line)
             yield line
-        given = {"from": since, "to": until, "request_id": request_id, "outcome": outcome}
-        filters = [name for name, value in given.items() if value is not None]
-        narrowed = request_id is not None or outcome is not None
-        values = {name: _filter_text(value) for name, value in given.items() if value is not None}
+        values = export_filter_values(since, until, request_id, outcome)
         trailer = export_trailer(
-            key, org_id, last, exported, filters, signer, digest.binding(),
-            values if narrowed else None,
-        )  # fmt: skip
+            key, org_id, last, exported, list(values), signer, digest.binding(), values or None
+        )
         yield trailer + "\n"
-
-
-def _filter_text(value: datetime | str | AuditOutcome) -> str:
-    """A filter value as the text the filtered head records."""
-    if isinstance(value, datetime):
-        return value.isoformat()
-    return value.value if isinstance(value, AuditOutcome) else value
 
 
 @router.get(
@@ -286,6 +279,7 @@ async def export_audit_events(
     principal: AuditReader,
     uow: Uow,
     settings: ServerSettings,
+    reads: ReadRows,
     _known: KnownQuery,
     _once: ExportOnce,
     since: From = None,
@@ -312,10 +306,12 @@ async def export_audit_events(
       (the id of the first one) and `export_sha256` (hex SHA-256 over the exact UTF-8 bytes of
       every event line, each with its trailing newline, in order; not the trailer). They are
       covered by the HMAC and by the signature, so an auditor can recompute them from the file
-      and detect any added, removed, reordered or edited line. With a `request_id` or `outcome`
-      filter the export is not a contiguous run of the chain, so the head carries `filtered:
-      true` and `filters` (the filter values given, as text): a reader checks the content
-      binding but not the neighbour linkage of the rows.
+      and detect any added, removed, reordered or edited line. With any of the `from`, `to`,
+      `request_id` or `outcome` filters the head carries `filtered: true` and `filters` (the
+      values given, as text): the export is not the complete log, so a reader checks the content
+      binding but not the neighbour linkage of the rows. Without any filter the head carries
+      `unfiltered: true` instead and the export holds every row the server held for the org, from
+      the oldest one kept to the newest one it read (older heads carry neither marker).
       When the server also has an audit signing key (an Ed25519 key), the head carries `alg`
       (`ed25519`), `public_key` and `signature` (urlsafe base64) and `signed_at` (when the
       server signed it, UTC ISO 8601 to the second, e.g. `2026-11-11T04:52:33+00:00`): a
@@ -336,6 +332,8 @@ async def export_audit_events(
     sandboxes.
     """
     _check_period(since, until)
+    # Recorded and committed before the stream starts: the export contains its own row.
+    await reads.exported(uow, principal, export_filter_values(since, until, request_id, outcome))
     key = ChainPolicy.from_env().key
     signer = settings.audit_signer()
     lines = _export_lines(uow, principal.org_id, key, since, until, request_id, outcome, signer)
@@ -369,6 +367,7 @@ async def _bounded_verifier(uow: UnitOfWorkPort, org_id: str, from_id: str | Non
 async def verify_audit_chain(
     principal: AuditReader,
     uow: Uow,
+    reads: ReadRows,
     _known: KnownQuery,
     _once: VerifyOnce,
     from_id: Annotated[
@@ -402,6 +401,7 @@ async def verify_audit_chain(
     in the export, and a break after that row, in the re-anchor event itself or after it
     still makes `ok` false. `findings` lists only unacknowledged findings.
     """
+    await reads.read(uow, principal, ROUTE_VERIFY)  # before the walk, so it checks its own row
     # The incremental form of ``verify_chain``: state spans pages. The first row it sees
     # seeds the link (its prev_hash is not checked), so feeding the anchor first anchors it.
     # The latest re-anchor is looked up first, so the verifier stores at most MAX_FINDINGS.

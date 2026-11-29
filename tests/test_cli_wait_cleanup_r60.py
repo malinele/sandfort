@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "sdk" / "python" / "src"))
 sys.path.insert(0, str(ROOT / "cli" / "src"))
 
 import pytest  # noqa: E402
-from sandfort_cli import config, cp_cmd, sandboxes  # noqa: E402
+from sandfort_cli import config, cp_cmd, create_cmd  # noqa: E402
 from sandfort_cli.main import create_app  # noqa: E402
 from sandfort_sdk import ApiError, SandboxDestroyedError, SandboxFailedError  # noqa: E402
 from sandfort_sdk.models import ExecResult  # noqa: E402
@@ -86,7 +86,7 @@ class StubClient:
 
 
 def create(monkeypatch, client, *extra, as_json=False):
-    monkeypatch.setattr(sandboxes, "open_client", lambda: client)
+    monkeypatch.setattr(create_cmd, "open_client", lambda: client)
     args = (["--json"] if as_json else []) + ["sandbox", "create", "demo", "--wait", *extra]
     return RUNNER.invoke(create_app(None), args)
 

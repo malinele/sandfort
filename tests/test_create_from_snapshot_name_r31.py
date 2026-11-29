@@ -5,6 +5,7 @@ the snapshot id before every later step, so a create by name equals a create by 
 matches no snapshot stays an image reference.
 """
 
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from sandfort.api.openapi import OPENAPI_PATH, build_app, build_document
 from sandfort.db.unit_of_work import UnitOfWork
 from sandfort.domain.org import Scope
 from sandfort.drivers.fake import FakeDriver
@@ -23,6 +25,18 @@ from test_snapshot_scope import seed_key as seed_scoped_key
 
 SNAPSHOT_NAME = "snap"  # the name ``snapshot_of`` gives its snapshot
 UNKNOWN_IMAGE = "python:3.12"
+DESCRIBED_SENTENCES = (
+    "A snapshot name of the organization wins over an image of the same name.",
+    "A value without the `snap_` prefix that matches no snapshot name visible to the key, "
+    "including the name of a deleted snapshot or a mistyped name, is not refused at create: "
+    "it is pulled as an image reference, and the create job fails as `image_not_found` when "
+    "no such image exists.",
+    "A `snap_` id that matches no visible snapshot is refused at create with 404.",
+    "An image ID or a reserved repository reference is refused at create with 422.",
+    "`SANDFORT_ALLOWED_REGISTRIES`, when the operator sets it, limits the registries an image "
+    "reference may name (422 at create otherwise), and when it is empty any registry is "
+    "allowed.",
+)
 SCOPES = frozenset(
     {Scope.SANDBOXES_READ, Scope.SANDBOXES_WRITE, Scope.SNAPSHOTS_READ, Scope.SNAPSHOTS_WRITE}
 )
@@ -151,3 +165,74 @@ async def test_a_pending_snapshot_by_name_behaves_as_by_id(
     assert by_id["error"]["message"] == f"snapshot {pending['id']} is pending"
     listing = await send(client, "GET", SNAPSHOTS, key, status=200)
     assert [item["state"] for item in listing["data"]] == ["pending"]
+
+
+def _snapshot_field_description(document: dict[str, Any]) -> str:
+    schema = document["components"]["schemas"]["CreateSandboxRequest"]
+    description = schema["properties"]["snapshot"]["description"]
+    assert isinstance(description, str)
+    return description
+
+
+@pytest.mark.parametrize("source", ["app", "exported file"])
+def test_the_spec_describes_the_image_fallback_of_the_snapshot_field(source: str) -> None:
+    document = (
+        build_document(build_app())
+        if source == "app"
+        else json.loads(OPENAPI_PATH.read_text(encoding="utf-8"))
+    )
+
+    description = _snapshot_field_description(document)
+
+    for sentence in DESCRIBED_SENTENCES:
+        assert sentence in description
+
+
+async def test_a_deleted_snapshot_name_is_not_refused_and_stays_an_image_reference(
+    app: FastAPI, client: httpx.AsyncClient, key: str, org_id: str
+) -> None:
+    source = (await create(client, key, status=201))["data"]
+    snapshot = await snapshot_of(app, client, key, source["id"])
+    await send(client, "DELETE", f"{SNAPSHOTS}/{snapshot['id']}", key, status=200)
+
+    created = (await create(client, key, status=201, snapshot=SNAPSHOT_NAME))["data"]
+
+    assert await stored_image(app, org_id, created["id"]) == SNAPSHOT_NAME
+
+
+@pytest.mark.parametrize("snapshot_id", ["deleted", "mistyped"])
+async def test_a_snap_id_that_matches_no_visible_snapshot_is_a_404_at_create(
+    app: FastAPI, client: httpx.AsyncClient, key: str, snapshot_id: str
+) -> None:
+    source = (await create(client, key, status=201))["data"]
+    snapshot = await snapshot_of(app, client, key, source["id"])
+    await send(client, "DELETE", f"{SNAPSHOTS}/{snapshot['id']}", key, status=200)
+    value = snapshot["id"] if snapshot_id == "deleted" else "snap_typo123"
+
+    refused = await create(client, key, status=404, snapshot=value)
+
+    assert refused["error"]["code"] == "NOT_FOUND"
+
+
+async def test_an_image_id_is_a_422_at_create(client: httpx.AsyncClient, key: str) -> None:
+    refused = await create(client, key, status=422, snapshot="abcdef12")
+
+    assert "image IDs are not accepted" in refused["error"]["message"]
+
+
+async def test_an_unmatched_name_is_a_422_when_the_registry_allowlist_excludes_docker_hub(
+    tmp_path: Path,
+) -> None:
+    async with migrated_app(
+        tmp_path, isolation_runtimes=FULL_TIERS, allowed_registries=("ghcr.io",)
+    ) as restricted:
+        transport = httpx.ASGITransport(app=restricted)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+            org = await add_org(restricted, "restricted")
+            restricted_key = await seed_key(restricted, org, SCOPES)
+
+            refused = await create(http, restricted_key, status=422, snapshot="no-such-name")
+            allowed = await create(http, restricted_key, status=201, snapshot="ghcr.io/acme/tool:1")
+
+    assert "docker.io" in refused["error"]["message"]
+    assert await stored_image(restricted, org, allowed["data"]["id"]) == "ghcr.io/acme/tool:1"

@@ -124,11 +124,20 @@ async def test_entries_are_sent_as_given_without_local_validation(api, client):
 
 
 async def test_sandbox_id_is_percent_encoded_in_the_path(api, client):
-    route = api.patch("/v1/sandboxes/a%2Fb").respond(200, json=envelope(sandbox_json()))
+    route = api.patch("/v1/sandboxes/a%20b").respond(200, json=envelope(sandbox_json()))
 
-    await call(client.set_egress_allowlist, "a/b", ["pypi.org"])
+    await call(client.set_egress_allowlist, "a b", ["pypi.org"])
 
     assert route.call_count == 1
+
+
+async def test_sandbox_id_with_a_slash_is_refused_before_any_request(api, client):
+    route = api.patch(url__regex=r"/v1/sandboxes/.*").respond(200, json=envelope(sandbox_json()))
+
+    with pytest.raises(ValueError, match="path segment"):
+        await call(client.set_egress_allowlist, "a/b", ["pypi.org"])
+
+    assert route.call_count == 0
 
 
 async def test_a_bare_string_is_refused_before_any_request(api, client):

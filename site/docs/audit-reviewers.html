@@ -178,9 +178,17 @@ server also has a signing key, the head carries <code>alg</code> (<code>ed25519<
 <li><code>export_summary</code> otherwise: an empty export, or a server with no chain key. It is not signed and
 <code>verify-head</code> cannot use it.</li>
 </ul>
-<p>An export cut by <code>--request-id</code> or <code>--outcome</code> is marked <code>filtered</code>. Its rows are not a contiguous
-run of the chain, so the link between neighbouring rows is not checked. Do not treat a filtered
-export as complete.</p>
+<p>An export with any of <code>--from</code>, <code>--to</code>, <code>--request-id</code> or <code>--outcome</code> is marked <code>filtered</code>, and its
+head lists the values given in <code>filters</code>. Its rows need not be a contiguous run of the chain, so
+the link between neighbouring rows is not checked. Do not treat a filtered export as complete. A
+server from round 109 on marks an export without any of these filters <code>unfiltered</code>. An export
+marked <code>unfiltered</code> runs from the oldest row the server still holds to the newest row the server
+read when it signed the export at <code>signed_at</code>. A head from an older server carries neither marker,
+even when <code>--from</code> or <code>--to</code> cut the export, so a head without a marker does not tell you whether
+the file is complete. If you need the complete log, run <code>verify-head</code> with <code>--require-complete</code>.
+It passes only a head marked <code>unfiltered</code>, fails a filtered export with reason <code>filtered_export</code>
+and fails a head with neither marker with reason <code>completeness_unknown</code>. A file from an older
+server therefore cannot pass, so take a new export.</p>
 <p>A file that ends without a trailer may have been cut short. The CLI then warns on stderr and exits
 3.</p>
 <h3 id="get-the-public-key-from-a-second-channel">Get the public key from a second channel<a class="anchor" href="#get-the-public-key-from-a-second-channel" aria-label="Link to section: Get the public key from a second channel">#</a></h3>
@@ -204,23 +212,26 @@ trailer is a signed head.</li>
 </ol>
 <h3 id="verify-the-head">Verify the head<a class="anchor" href="#verify-the-head" aria-label="Link to section: Verify the head">#</a></h3>
 <div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 7" data-copy>Copy</button></div><pre class="code"><code>sandfort audit verify-head audit.ndjson --public-key &quot;$PINNED_KEY&quot; --expect-org &quot;$ORG_ID&quot;</code></pre></div>
-<p>The command checks the signature and <code>signed_at</code>. Then, when the head binds the content (newer
-servers do, older ones sign only the last row), it checks that the file&#x27;s rows are the ones the
-server signed: their SHA-256, their count and the first row. It also checks that every row has an
+<p>The command checks the signature and <code>signed_at</code>. Then it checks that the file&#x27;s rows are the ones
+the server signed: their SHA-256, their count and the first row. A signed head that binds no content
+(written by beta.65 and beta.66 servers, which signed only the last row) fails with
+<code>not_content_bound</code> unless you pass <code>--allow-legacy-head</code>. It also checks that every row has an
 id, a timestamp, an action and the head&#x27;s org, that the last row is the row the head names, and that
 each row&#x27;s <code>prev_hash</code> is the <code>hash</code> of the row before it. A file name of <code>-</code> reads standard input.</p>
 <p>Options:</p>
 <p><strong>Options of verify-head</strong></p>
-<div class="tbl-wrap" role="region" aria-label="Table: Options of verify-head" tabindex="0"><table><caption>Options of verify-head</caption><thead><tr><th scope="col">Option</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>--public-key</code></td><td>A 32-byte Ed25519 key, urlsafe or standard base64.</td></tr><tr><td><code>--expect-org</code></td><td>The head must name this org id, or the check fails with <code>expected_org_mismatch</code>. Without it, a genuine export of another org verifies.</td></tr><tr><td><code>--previous</code></td><td>An earlier export. Its rows must be an exact byte prefix of this file&#x27;s rows. The command reports the count of new rows.</td></tr><tr><td><code>--head-only</code></td><td>Check the signature alone.</td></tr><tr><td><code>--allow-unchained</code></td><td>Accept rows without hashes.</td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: Options of verify-head" tabindex="0"><table><caption>Options of verify-head</caption><thead><tr><th scope="col">Option</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>--public-key</code></td><td>A 32-byte Ed25519 key, urlsafe or standard base64.</td></tr><tr><td><code>--expect-org</code></td><td>The head must name this org id, or the check fails with <code>expected_org_mismatch</code>. The server signs the heads of every org with one key, so without it a genuine export of another org verifies. The command then prints a note on stderr: from sandfort-sdk 0.2.0 it requires <code>--expect-org</code> or <code>--any-org</code>.</td></tr><tr><td><code>--any-org</code></td><td>Accept a signed head of any org on purpose, for example to check another org&#x27;s file. No note is printed. It cannot be combined with <code>--expect-org</code>.</td></tr><tr><td><code>--allow-legacy-head</code></td><td>Accept a signed head that binds no content (an archived beta.65 or beta.66 export). Such a head binds only the last row, and the command notes that on stderr.</td></tr><tr><td><code>--previous</code></td><td>An earlier export. Its rows must be an exact byte prefix of this file&#x27;s rows. The command reports the count of new rows.</td></tr><tr><td><code>--head-only</code></td><td>Check the signature alone.</td></tr><tr><td><code>--require-complete</code></td><td>Pass only a head marked <code>unfiltered</code>. An export marked <code>filtered</code> fails with <code>filtered_export</code>, and a head with neither marker (an older server) fails with <code>completeness_unknown</code>. Use it when you need the complete log.</td></tr><tr><td><code>--allow-unchained</code></td><td>Accept rows without hashes.</td></tr></tbody></table></div>
 <p>Verify the file byte for byte as downloaded. A copy with changed line endings fails with
 <code>content_mismatch</code>.</p>
 <p><strong>Exit codes of verify-head</strong></p>
 <div class="tbl-wrap" role="region" aria-label="Table: Exit codes of verify-head" tabindex="0"><table><caption>Exit codes of verify-head</caption><thead><tr><th scope="col">Exit code</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td>0</td><td>Every check passed.</td></tr><tr><td>3</td><td>A check failed. The reason is printed, and <code>--json</code> carries it as <code>reason</code>.</td></tr><tr><td>2</td><td>The check could not run: the file or <code>--previous</code> is unreadable or empty, the file ends in an unsigned <code>export_summary</code>, or it has neither a usable trailer nor any valid row, <code>--public-key</code> is not 32 bytes, or no key is available.</td></tr><tr><td>1</td><td>Another CLI failure, for example a request that failed.</td></tr></tbody></table></div>
 <p>Reasons that exit 3 can name: <code>unsigned</code>, <code>signature</code>, <code>key_mismatch</code>, <code>undated</code>,
-<code>future_signed_at</code>, <code>expected_org_mismatch</code>, <code>truncated</code>, <code>head_mismatch</code>, <code>chain_break</code>,
+<code>future_signed_at</code>, <code>expected_org_mismatch</code>, <code>not_content_bound</code> (a signed head that binds no
+content, without <code>--allow-legacy-head</code>), <code>truncated</code>, <code>head_mismatch</code>, <code>chain_break</code>,
 <code>content_mismatch</code>, <code>count_mismatch</code>, <code>first_row_mismatch</code>, <code>org_mismatch</code>, <code>not_a_continuation</code>,
-<code>malformed_row</code>, <code>misplaced_trailer</code>, <code>unchained_rows</code> and <code>no_trailer</code> (event rows with no trailer
-line after them). A row whose text was edited fails as <code>content_mismatch</code>, because the content
+<code>malformed_row</code>, <code>misplaced_trailer</code>, <code>unchained_rows</code>, <code>no_trailer</code> (event rows with no trailer
+line after them), and <code>filtered_export</code> and <code>completeness_unknown</code> (both only with
+<code>--require-complete</code>). A row whose text was edited fails as <code>content_mismatch</code>, because the content
 digest is checked before the links. A removed row fails as <code>count_mismatch</code>. A wrong key fails as
 <code>key_mismatch</code>.</p>
 <p>On success, without <code>--json</code>, the command prints one stderr line that says what was proven and what
@@ -248,8 +259,9 @@ is rewritable by a database writer. An unkeyed row after a keyed one is a findin
 <ul>
 <li>the file is exactly the sequence of rows the server signed at <code>signed_at</code>, so a change made to the
 file after it was signed is detected,</li>
-<li>every row belongs to the head&#x27;s org, the last row is the head&#x27;s row, and the rows link to each
-other.</li>
+<li>every row belongs to the head&#x27;s org, the last row is the head&#x27;s row, and, on an export that is not
+marked <code>filtered</code>, the rows link to each other,</li>
+<li>with <code>--require-complete</code>, that the server marked the export <code>unfiltered</code>, so no filter cut it.</li>
 </ul>
 <p>It does not prove:</p>
 <ul>
@@ -262,12 +274,19 @@ to run <code>sandfort audit verify</code> with the chain key.</li>
 <li><strong>The keyed row hashes.</strong> Only the holder of the chain key can recompute them. <code>sandfort audit verify</code> does, but it runs on the server, so you trust the server for that check. A server that
 holds both keys can sign a fabricated export, and <code>verify-head</code> accepts it.</li>
 <li><strong>That the export is the newest.</strong> An older genuine export still verifies. Read <code>signed_at</code>, ask
-for a fresh export, and use <code>--previous</code> to show that a later export extends an earlier one.</li>
-<li><strong>Completeness of a filtered export.</strong></li>
+for a fresh export, and use <code>--previous</code> to show that a later export extends an earlier one. A
+<code>to</code> in the past gives a fresh <code>signed_at</code> over an older window, so also check that the head is
+marked <code>unfiltered</code>.</li>
+<li><strong>Completeness of a filtered export.</strong> Any of <code>from</code>, <code>to</code>, <code>request_id</code> or <code>outcome</code> marks the
+export <code>filtered</code>, and the CLI then prints the bounds and says that the file is not the complete
+log. Run <code>verify-head --require-complete</code> to fail such a file with reason <code>filtered_export</code>. A
+head from an older server carries no marker even when <code>from</code> or <code>to</code> cut the export, and
+<code>--require-complete</code> fails it with reason <code>completeness_unknown</code>.</li>
 <li><strong>Who changed anything.</strong> The chain shows that a row was changed, removed or reordered. It does
 not name the person. Access to the database or the Docker socket on the host leaves no row.</li>
-<li><strong>Anything before the last row, on a legacy head.</strong> Older servers sign only the last row. If the
-CLI notes a legacy head, ask for a fresh export.</li>
+<li><strong>Anything before the last row, on a legacy head.</strong> Servers of beta.65 and beta.66 signed only the
+last row. The check fails such a head with <code>not_content_bound</code>. With <code>--allow-legacy-head</code> it
+passes with a note, and rows before the last are not bound. Ask for a fresh export when you can.</li>
 </ul>
 <p>Retention can shorten the trail. When <code>SANDFORT_AUDIT_RETENTION_DAYS</code> is above 0 (the default is 0,
 keep forever), the server prunes only the oldest rows, never the newest, and verification starts
@@ -279,11 +298,18 @@ identity.</p>
 <h2 id="what-is-not-recorded">What is not recorded<a class="anchor" href="#what-is-not-recorded" aria-label="Link to section: What is not recorded">#</a></h2>
 <p>Check this list against your control objectives before you rely on the log.</p>
 <ul>
-<li><strong>Successful reads.</strong> Listing, exporting and verifying audit events, and listing or reading
-sandboxes, snapshots, volumes, jobs and usage, write no row. A few reads are recorded because they
+<li><strong>Most successful reads.</strong> Listing or reading sandboxes, snapshots, volumes, jobs and usage write
+no row. A few reads are recorded because they
 expose sandbox, volume or snapshot content: <code>sandbox.logs.read</code>, <code>toolbox.fs.list</code>,
 <code>toolbox.fs.stat</code>, <code>toolbox.fs.download</code>, <code>toolbox.git.status</code>, <code>volume.export</code> and
-<code>snapshot.exported</code>. A read that is refused after a valid key and after the route matched does
+<code>snapshot.exported</code>. Reads of the audit log are recorded too, with limits. An export writes one
+<code>audit.exported</code> row each time, before its first byte. A list or a verify writes an <code>audit.read</code>
+row, but at most one per API key and route per hour, and the calls it suppresses are counted in
+the next row as <code>reads_coalesced</code>. So the log shows that a key read it and roughly how often,
+not each call, and not which filters or cursor a list used. The hourly limit is kept in memory by
+each server process, so a restart or several <code>api</code> processes can write more rows. The admin
+commands <code>audit-export</code> and <code>audit-verify</code> read the database directly and write no row. A read
+that is refused after a valid key and after the route matched does
 write a <code>request.denied</code> row, for example a <code>404</code> for an unknown sandbox. A path that matches no
 route does not. A key without <code>audit:read</code> that tries to read the log leaves a <code>request.denied</code>
 row.</li>
@@ -336,6 +362,10 @@ a route you rely on by calling it with a test key and reading the row it writes.
 <code>sandbox.started</code>, <code>sandbox.stopped</code>, <code>sandbox.deleted</code>, <code>sandbox.error</code>, <code>sandbox.auto_stopped</code>,
 <code>snapshot.created</code>, <code>snapshot.active</code>, <code>snapshot.error</code>, <code>snapshot.deleted</code>, <code>volume.created</code>,
 <code>volume.deleted</code> and <code>quota.exceeded</code>. None of them is an audit row.</p>
+<p>Your own reads are recorded (see &quot;What is not recorded&quot;). Each export adds an <code>audit.exported</code> row
+before it starts, and the export contains that row when its filters admit it, so two exports run
+back to back differ by one row. Polling the list adds at most one <code>audit.read</code> row per key and route
+per hour.</p>
 <p>To pull events into your own store, poll:</p>
 <ul>
 <li>For a feed, call <code>GET /v1/audit-events</code> with <code>order=asc</code>. Follow <code>meta.next_cursor</code> until it is
@@ -350,7 +380,8 @@ the server reads the whole chain of the organization on each call (the <code>fro
 applied after the read). This page has no measured timing, so test one export at a quiet time
 before you schedule them.</li>
 </ul>
-<p>Both calls need only the audit-only key. Neither writes an audit row.</p>
+<p>Both calls need only the audit-only key. Each export writes one <code>audit.exported</code> row, and a list or
+verify writes at most one <code>audit.read</code> row per key, route and hour.</p>
 <h2 id="windows">Windows<a class="anchor" href="#windows" aria-label="Link to section: Windows">#</a></h2>
 <p>Reading the source shows that the <code>sandfort</code> CLI imports the Unix-only standard library modules
 <code>termios</code> and <code>tty</code> when it loads, so it should not start on native Windows. This was not run on
@@ -367,6 +398,17 @@ result = verify_export(body, &quot;&lt;pinned public key&gt;&quot;, expected_org
 print(result.ok, result.reason)</code></pre></div>
 <p><code>result.ok</code> is true when every check passed. Otherwise <code>result.reason</code> carries one of the reasons
 listed above. Pass <code>previous=</code> with an earlier export to check that this one extends it.</p>
+<p>Without <code>expected_org_id</code> the function still checks no org, but it emits an <code>UnboundOrgWarning</code>.
+From sandfort-sdk 0.2.0 the argument is required. Pass <code>expected_org_id=ANY_ORG</code> (from
+<code>sandfort_sdk</code>) to check another org&#x27;s file on purpose. <code>client.audit.verify_export</code> and
+<code>client.audit.verify_head</code> default to the org of the client&#x27;s own key, which they read once from
+<code>GET /v1/auth/whoami</code>. Any valid key can read that route, an audit-only key included, and it
+writes no audit row. A head that binds no content fails with <code>not_content_bound</code> unless you pass
+<code>require_content_bound=False</code>. The TypeScript SDK has the same defaults: <code>anyOrg: true</code>, a process
+warning with code <code>SANDFORT_UNBOUND_ORG</code> on the free functions (<code>@sandfort/sdk</code> 0.3.0 requires the
+org), and <code>requireContentBound: false</code>. In TypeScript an <code>expectedOrgId</code> of <code>null</code>, or any value
+that is not a non-empty text, throws <code>ValidationError</code> before any request instead of skipping the
+org check.</p>
 <h2 id="open-questions-for-the-operator">Open questions for the operator<a class="anchor" href="#open-questions-for-the-operator" aria-label="Link to section: Open questions for the operator">#</a></h2>
 <p>This page does not answer these, so ask:</p>
 <ul>
@@ -388,6 +430,9 @@ set, because without it anyone who can write the database can rewrite the chain.
 <code>--public-key</code>.</li>
 <li>[ ] The export was taken by you, and you checked <code>signed_at</code>.</li>
 <li>[ ] <code>sandfort audit verify-head</code> exited 0 with <code>--public-key</code> and <code>--expect-org</code>.</li>
+<li>[ ] For the complete log, the export was taken without <code>--from</code>, <code>--to</code>, <code>--request-id</code> or
+<code>--outcome</code> and <code>verify-head --require-complete</code> exited 0. A file from an older server fails
+with <code>completeness_unknown</code>, so take a new export.</li>
 <li>[ ] A later export verifies with <code>--previous</code> against an earlier one.</li>
 <li>[ ] The operator showed you a <code>sandfort audit verify</code> run on the server and the chain is not
 broken, or each finding is explained. Count this as the operator&#x27;s statement, not your own

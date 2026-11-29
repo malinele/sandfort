@@ -3,8 +3,8 @@
 #
 # Run as root on the Docker host after dockerd has started (it creates DOCKER-USER), and
 # again after every reboot or iptables flush, e.g. from a systemd unit ordered
-# After=docker.service. Re-running is safe: the script owns two chains, rebuilds them from
-# scratch, and keeps exactly one jump to each. The test suite only runs it with --dry-run,
+# After=docker.service. Re-running is safe: the script owns its chains, rebuilds them from
+# scratch (the egress chains atomically, see "Atomic load"), and keeps exactly one jump to each. The test suite only runs it with --dry-run,
 # against stub executables (tests/test_host_setup_r58.py).
 #
 #   sudo sh deploy/host-setup.sh            # apply
@@ -97,6 +97,19 @@
 # ICMP together, IPv4 and IPv6 apart). A probe chain checks xt_connlimit, xt_limit and xt_LOG
 # before any flush and stops with the fix. sf-br0 only: docker0 builds and sf-br1 are not covered.
 #
+# Atomic load. Every chain this script owns is declared in one ruleset per family: SANDFORT-EGRESS,
+# SANDFORT-EGRESS-BUILD, SANDFORT-CONNCAP, SANDFORT-HOST-GUARD, SANDFORT-EGRESS-PROXY and
+# SANDFORT-HOST-GUARD-PROXY for IPv4, and SANDFORT-EGRESS, SANDFORT-CONNCAP and
+# SANDFORT-EGRESS-PROXY for IPv6. None is flushed and refilled rule by rule. The rules are
+# collected and loaded with "iptables-restore --noflush" (ip6tables-restore for IPv6): the kernel
+# swaps in the new contents of the declared chains in a single transaction, so a rerun never
+# leaves a live chain without its rejects, its cap or its DNS sink exception. A failed restore
+# changes nothing in its family and stops the script before any jump is touched. The jumps are
+# installed after both restores, and each family's old jumps are removed first with that
+# family's own tool, so a rerun leaves exactly one jump per interface (IPv4 and IPv6). The tools
+# iptables-restore and ip6tables-restore must be installed (they ship with iptables); a dry run
+# prints the rules and one restore line per family.
+#
 # Production. The server cannot observe these rules from inside its process; prod start
 # requires SANDFORT_EGRESS_ACKNOWLEDGED=true after you ran this script on the node.
 
@@ -127,7 +140,7 @@ DEFAULT_PROXY_PORT="3128"  # used with a derived address when no port is given
 # 172.18.0.0/16 (gateway 172.18.0.1); the dry run shows that address, the real run reads it.
 DRY_RUN_GATEWAY_PLACEHOLDER="172.18.0.1"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-# Compose environment file next to compose.prod.yml (the one redeploy-beta.sh sources).
+# Compose environment file next to compose.prod.yml (the one the maintainer's beta deploy script sources).
 ENV_FILE="${SF_ENV_FILE:-$SCRIPT_DIR/sandfort.env}"
 # Link-local (covers the metadata address 169.254.169.254), carrier-grade NAT, Azure wire server.
 BLOCKED_SPECIAL_RANGES="169.254.0.0/16 100.64.0.0/10 168.63.129.16/32"
@@ -160,6 +173,78 @@ run_quiet() {
         return 0
     fi
     "$@" >/dev/null
+}
+
+# Atomic ruleset for the egress chains (see "Atomic load" in the header). Declarations and rules
+# are kept apart because iptables-restore wants every ":CHAIN" line before the first "-A".
+RS4_CHAINS=""
+RS4_RULES=""
+RS6_CHAINS=""
+RS6_RULES=""
+
+# rs_quote ARG: ARG as one iptables-restore token (double quotes when it holds anything but
+# plain characters, such as the trailing space of a log prefix).
+rs_quote() {
+    case "$1" in
+        "" | *[!A-Za-z0-9_./:,=@%+-]*) printf '"%s"' "$1" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# rs_add TOOL KIND LINE: append a line to the ruleset of the family of TOOL (KIND: chains|rules).
+rs_add() {
+    case "$1/$2" in
+        ip6tables/chains) RS6_CHAINS="$RS6_CHAINS$3
+" ;;
+        ip6tables/rules) RS6_RULES="$RS6_RULES$3
+" ;;
+        */chains) RS4_CHAINS="$RS4_CHAINS$3
+" ;;
+        */rules) RS4_RULES="$RS4_RULES$3
+" ;;
+    esac
+}
+
+# rs_chain TOOL CHAIN: declare CHAIN in the ruleset. Loaded with --noflush, the declaration
+# creates a missing chain and empties an existing one inside the same transaction.
+rs_chain() {
+    rs_add "$1" chains ":$2 - [0:0]"
+}
+
+# rs_rule TOOL CHAIN ARGS...: append "-A CHAIN ARGS" to the ruleset. A dry run prints it in the
+# same "+ TOOL -A CHAIN ARGS" form the other rules use.
+rs_rule() {
+    rs_tool="$1"
+    rs_name="$2"
+    shift 2
+    if [ "$DRY_RUN" = "1" ]; then
+        printf '+ %s -A %s %s\n' "$rs_tool" "$rs_name" "$*"
+    fi
+    rs_line="-A $rs_name"
+    for rs_arg in "$@"; do
+        rs_line="$rs_line $(rs_quote "$rs_arg")"
+    done
+    rs_add "$rs_tool" rules "$rs_line"
+}
+
+# rs_commit TOOL: load the collected ruleset of that family with TOOL-restore --noflush. Nothing
+# collected means nothing to do. A failed restore leaves that family's live chains as they were and
+# dies (IPv4 loads first, so an IPv6 failure comes after the IPv4 chains were already swapped).
+rs_commit() {
+    rs_tool="$1"
+    case "$rs_tool" in
+        ip6tables) rs_chains="$RS6_CHAINS"; rs_rules="$RS6_RULES" ;;
+        *) rs_chains="$RS4_CHAINS"; rs_rules="$RS4_RULES" ;;
+    esac
+    [ -n "$rs_chains" ] || return 0
+    rs_names="$(printf '%s' "$rs_chains" | sed 's/^:\([^ ]*\) .*/\1/' | tr '\n' ' ')"
+    if [ "$DRY_RUN" = "1" ]; then
+        printf '+ %s-restore --noflush  # one transaction: the -A rules above for %s\n' \
+            "$rs_tool" "${rs_names% }"
+        return 0
+    fi
+    printf '*filter\n%s%sCOMMIT\n' "$rs_chains" "$rs_rules" | "$rs_tool-restore" --noflush \
+        || fail "$rs_tool-restore failed: its chains and every jump were left as they were"
 }
 
 # The DNS sink exception (udp and tcp 53 to the sink address) lives in a sibling file. A copy
@@ -215,6 +300,14 @@ require_prerequisites() {
     fi
     iptables -n -L DOCKER-USER >/dev/null 2>&1 \
         || fail "chain DOCKER-USER missing: start dockerd (iptables backend) first"
+    if [ "$DRY_RUN" != "1" ]; then
+        command -v iptables-restore >/dev/null 2>&1 \
+            || fail "iptables-restore not found (the egress chains load atomically with it)"
+        if command -v ip6tables >/dev/null 2>&1; then
+            command -v ip6tables-restore >/dev/null 2>&1 \
+                || fail "ip6tables-restore not found (ip6tables is installed without it)"
+        fi
+    fi
 }
 
 # egress_gateway: the IPv4 gateway of the egress network (empty when it does not exist yet).
@@ -403,22 +496,16 @@ bridge_interface() {
     printf 'br-%s\n' "$(printf '%s' "$network_id" | cut -c1-12)"  # Docker's generated name
 }
 
-reset_chain() {
-    chain="$1"
-    if iptables -n -L "$chain" >/dev/null 2>&1; then
-        run iptables -F "$chain"
-    else
-        run iptables -N "$chain"
-    fi
-}
-
-# Delete every jump from chain $1 to chain $2 (a recreated network may have a new interface).
+# remove_jumps PARENT CHAIN [TOOL]: delete every jump from PARENT to CHAIN with TOOL (default
+# iptables, ip6tables for the IPv6 family). A recreated network may have a new interface, and a
+# rerun must not stack a second jump.
 remove_jumps() {
     parent="$1"
     chain="$2"
-    iptables -S "$parent" | grep -- "-j $chain\$" | sed 's/^-A /-D /' | while read -r rule; do
+    jump_tool="${3:-iptables}"
+    "$jump_tool" -S "$parent" | grep -- "-j $chain\$" | sed 's/^-A /-D /' | while read -r rule; do
         # shellcheck disable=SC2086 # the saved rule is deliberately word-split into arguments
-        run iptables $rule
+        run "$jump_tool" $rule
     done
 }
 
@@ -466,53 +553,46 @@ discover_build_dns() {
     done
 }
 
-# build_egress_chain CHAIN [RESOLVER...]: the egress chain; each RESOLVER gets udp and tcp
-# port 53 RETURN rules ahead of the rejects.
+# build_egress_chain CHAIN [RESOLVER...]: the egress chain, added to the IPv4 ruleset (loaded by
+# rs_commit); each RESOLVER gets udp and tcp port 53 RETURN rules ahead of the rejects.
 build_egress_chain() {
     chain="$1"
     shift
-    reset_chain "$chain"
-    run iptables -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    rs_chain iptables "$chain"
+    rs_rule iptables "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
     for resolver in "$@"; do
         for proto in udp tcp; do
-            run iptables -A "$chain" -p "$proto" -d "$resolver" --dport 53 -j RETURN
+            rs_rule iptables "$chain" -p "$proto" -d "$resolver" --dport 53 -j RETURN
         done
     done
     for range in $BLOCKED_SPECIAL_RANGES $PRIVATE_RANGES; do
-        run iptables -A "$chain" -d "$range" -j REJECT --reject-with icmp-admin-prohibited
+        rs_rule iptables "$chain" -d "$range" -j REJECT --reject-with icmp-admin-prohibited
     done
     if [ "$chain" = "$EGRESS_CHAIN" ]; then add_conn_cap iptables "$chain" 32; fi
-    run iptables -A "$chain" -j RETURN
+    rs_rule iptables "$chain" -j RETURN
 }
 
-# IPv6 mirror of the egress chain. Without ip6tables the step warns and does nothing.
+# IPv6 mirror of the egress chain, added to the IPv6 ruleset. Without ip6tables the step warns
+# and does nothing.
 build_egress_chain_v6() {
     if ! command -v ip6tables >/dev/null 2>&1; then
         say "warning: ip6tables not found; IPv6 egress is not filtered (sf-net is IPv4-only" \
             "unless IPv6 was enabled on it)"
         return 0
     fi
-    if ip6tables -n -L "$EGRESS_CHAIN" >/dev/null 2>&1; then
-        run ip6tables -F "$EGRESS_CHAIN"
-    else
-        run ip6tables -N "$EGRESS_CHAIN"
-    fi
-    run ip6tables -A "$EGRESS_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    rs_chain ip6tables "$EGRESS_CHAIN"
+    rs_rule ip6tables "$EGRESS_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
     for range in $BLOCKED_RANGES_V6; do
-        run ip6tables -A "$EGRESS_CHAIN" -d "$range" -j REJECT --reject-with icmp6-adm-prohibited
+        rs_rule ip6tables "$EGRESS_CHAIN" -d "$range" -j REJECT --reject-with icmp6-adm-prohibited
     done
     add_conn_cap ip6tables "$EGRESS_CHAIN" 128
-    run ip6tables -A "$EGRESS_CHAIN" -j RETURN
+    rs_rule ip6tables "$EGRESS_CHAIN" -j RETURN
 }
 
 install_jumps_v6() {
     command -v ip6tables >/dev/null 2>&1 || return 0
     if ip6tables -n -L DOCKER-USER >/dev/null 2>&1; then
-        ip6tables -S DOCKER-USER | grep -- "-j $EGRESS_CHAIN\$" | sed 's/^-A /-D /' \
-            | while read -r rule; do
-                # shellcheck disable=SC2086 # the saved rule is deliberately word-split
-                run ip6tables $rule
-            done
+        remove_jumps DOCKER-USER "$EGRESS_CHAIN" ip6tables
         for jump_iface in "$@"; do
             run ip6tables -I DOCKER-USER 1 -i "$jump_iface" -j "$EGRESS_CHAIN"
         done
@@ -521,40 +601,38 @@ install_jumps_v6() {
     fi
 }
 
+# The guard and proxy chains join the ruleset that rs_commit loads (one transaction per family),
+# so a rerun never leaves a live chain empty between a flush and its new rules.
 build_host_chain() {
-    reset_chain "$HOST_CHAIN"
-    run iptables -A "$HOST_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-    run iptables -A "$HOST_CHAIN" -j REJECT --reject-with icmp-admin-prohibited
+    rs_chain iptables "$HOST_CHAIN"
+    rs_rule iptables "$HOST_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    rs_rule iptables "$HOST_CHAIN" -j REJECT --reject-with icmp-admin-prohibited
 }
 
 # The egress-proxy network may reach the proxy address and receive replies, nothing else.
 build_proxy_chain() {
-    reset_chain "$PROXY_CHAIN"
-    run iptables -A "$PROXY_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-    run iptables -A "$PROXY_CHAIN" -p tcp -d "$EGRESS_PROXY" --dport "$EGRESS_PROXY_PORT" \
+    rs_chain iptables "$PROXY_CHAIN"
+    rs_rule iptables "$PROXY_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    rs_rule iptables "$PROXY_CHAIN" -p tcp -d "$EGRESS_PROXY" --dport "$EGRESS_PROXY_PORT" \
         -j RETURN
-    run iptables -A "$PROXY_CHAIN" -j REJECT --reject-with icmp-admin-prohibited
+    rs_rule iptables "$PROXY_CHAIN" -j REJECT --reject-with icmp-admin-prohibited
 }
 
 # INPUT guard for the egress-proxy bridge: replies and the proxy address and port only.
 build_proxy_host_chain() {
-    reset_chain "$PROXY_HOST_CHAIN"
-    run iptables -A "$PROXY_HOST_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-    run iptables -A "$PROXY_HOST_CHAIN" -p tcp -d "$EGRESS_PROXY" --dport "$EGRESS_PROXY_PORT" \
+    rs_chain iptables "$PROXY_HOST_CHAIN"
+    rs_rule iptables "$PROXY_HOST_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    rs_rule iptables "$PROXY_HOST_CHAIN" -p tcp -d "$EGRESS_PROXY" --dport "$EGRESS_PROXY_PORT" \
         -j RETURN
     add_dns_sink_exception "$PROXY_HOST_CHAIN"
-    run iptables -A "$PROXY_HOST_CHAIN" -j REJECT --reject-with icmp-admin-prohibited
+    rs_rule iptables "$PROXY_HOST_CHAIN" -j REJECT --reject-with icmp-admin-prohibited
 }
 
 build_proxy_chain_v6() {
     command -v ip6tables >/dev/null 2>&1 || return 0
-    if ip6tables -n -L "$PROXY_CHAIN" >/dev/null 2>&1; then
-        run ip6tables -F "$PROXY_CHAIN"
-    else
-        run ip6tables -N "$PROXY_CHAIN"
-    fi
-    run ip6tables -A "$PROXY_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-    run ip6tables -A "$PROXY_CHAIN" -j REJECT --reject-with icmp6-adm-prohibited
+    rs_chain ip6tables "$PROXY_CHAIN"
+    rs_rule ip6tables "$PROXY_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    rs_rule ip6tables "$PROXY_CHAIN" -j REJECT --reject-with icmp6-adm-prohibited
 }
 
 install_proxy_jump() {
@@ -564,6 +642,7 @@ install_proxy_jump() {
     run iptables -I DOCKER-USER 1 -i "$iface" -j "$PROXY_CHAIN"
     run iptables -I INPUT 1 -i "$iface" -j "$PROXY_HOST_CHAIN"
     if command -v ip6tables >/dev/null 2>&1 && ip6tables -n -L DOCKER-USER >/dev/null 2>&1; then
+        remove_jumps DOCKER-USER "$PROXY_CHAIN" ip6tables
         run ip6tables -I DOCKER-USER 1 -i "$iface" -j "$PROXY_CHAIN"
     fi
 }
@@ -636,12 +715,14 @@ main() {
     fi
     build_egress_chain_v6
     build_host_chain
-    install_jumps "$iface" "$default_ifaces"
-    # shellcheck disable=SC2086
-    install_jumps_v6 "$iface" $default_ifaces
     build_proxy_chain
     build_proxy_host_chain
     build_proxy_chain_v6
+    rs_commit iptables
+    rs_commit ip6tables
+    install_jumps "$iface" "$default_ifaces"
+    # shellcheck disable=SC2086
+    install_jumps_v6 "$iface" $default_ifaces
     install_proxy_jump "$egress_iface"
     say "done (IPv4 iptables): $NETWORK sandboxes are blocked from private ranges and host" \
         "services; $EGRESS_NETWORK sandboxes are limited to tcp" \

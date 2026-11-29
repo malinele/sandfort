@@ -49,6 +49,7 @@ python3.12 -m venv .venv
   `SANDFORT_API_KEY_PEPPER`, then run
   `.venv/bin/python -m sandfort.admin_cli migrate` and `bootstrap`; the full
   steps are in the `README.md` Quickstart)
+  `uvicorn --factory` does not raise the open-file limit. Start with `sandfort-server` or `python -m sandfort.main` to get it.
 
 ## Coding Conventions
 - Every file stays under 400 lines; prefer many small modules.

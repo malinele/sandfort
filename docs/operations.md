@@ -218,7 +218,15 @@ tier's runtime at startup.
 
 `deploy/node-setup.sh` does not touch the firewall. Run `deploy/host-setup.sh` (sandbox egress
 rules) as root after the preparation, and again on every boot, for example from a systemd unit
-ordered `After=docker.service`; `deploy/host-setup.sh` rebuilds its chains on each run.
+ordered `After=docker.service`; `deploy/host-setup.sh` rebuilds its chains on each run. All
+the chains it owns are loaded with `iptables-restore --noflush` (`ip6tables-restore` for IPv6) as
+one transaction per family: `SANDFORT-EGRESS`, `SANDFORT-EGRESS-BUILD`, `SANDFORT-CONNCAP`,
+`SANDFORT-HOST-GUARD`, `SANDFORT-EGRESS-PROXY` and `SANDFORT-HOST-GUARD-PROXY` for IPv4, and
+`SANDFORT-EGRESS`, `SANDFORT-CONNCAP` and `SANDFORT-EGRESS-PROXY` for IPv6. A rerun never leaves
+a live chain without its rejects, the connection cap or the DNS sink exception. The jumps are
+installed after both restores, and a rerun leaves one jump per interface in both families.
+Both restore tools must be installed. A restore applies one family at a time, so a failure in
+the IPv6 restore comes after the IPv4 chains were already swapped.
 In `prod` the egress probe then checks the result at every start; see "Production start gate".
 
 ### Daemon settings beyond node-setup.sh
@@ -745,8 +753,9 @@ Ed25519 signature.
 has no `id` field. It is the same `audit_head` line as the operator export writes (signed
 when the signing key is set) when the server has the chain key and the export holds at least
 one row (`src/sandfort/api/routes/audit.py`, `_export_lines`). The head names the last row of
-that export and binds its content (`row_count`, `first_row_id`, `export_sha256`); with a
-`request_id` or `outcome` filter it is marked `filtered: true`. An empty export, or a server
+that export and binds its content (`row_count`, `first_row_id`, `export_sha256`); with any of
+`from`, `to`, `request_id` or `outcome` it is marked `filtered: true`, and the file is not the
+complete log. An empty export, or a server
 without the chain key, ends in an `export_summary` line (`rows`, the row count, and `filters`,
 the filter names), which names no row and is not signed. The operator `audit-export` already carried the signed head line. A consumer that
 parses each line as a row must skip the last line.
@@ -824,9 +833,12 @@ the raw public key. `sandfort audit export` prints the same fingerprint on stder
    take it from the release notes or the operator's own channel, or from their `doctor`
    `audit keys` row, never only from the server being checked. Compare it with the
    `fingerprint` that `verify-head` prints (also on stderr after `sandfort audit export`).
-2. Export. Every non-empty export ends in a signed head; one cut by `request_id` or `outcome` is
-   marked `filtered`, and `verify-head` then skips the neighbour-linkage check. An empty
-   export ends with an unsigned `export_summary` line instead:
+2. Export. Every non-empty export ends in a signed head; one cut by any of `from`, `to`,
+   `request_id` or `outcome` is marked `filtered`, `verify-head` then skips the neighbour-linkage
+   check, and the file is not the complete log. A server older than the round 109 build
+   (`v0.1.0-beta.91` and older) marked only `request_id` and `outcome` exports, so take a fresh
+   export when you need the complete log. An empty export ends with an unsigned `export_summary`
+   line instead:
 
    ```bash
    sandfort audit export --output audit.ndjson
@@ -977,6 +989,7 @@ All names are read from `SANDFORT_*` by `src/sandfort/config.py`.
 | `SANDFORT_VOLUME_MAX_BYTES` | `0` (no limit) | Soft size limit per volume; see below. |
 | `SANDFORT_PREVIEW_MAX_CONCURRENT_PER_SANDBOX`, `SANDFORT_PREVIEW_MAX_CONCURRENT` | 768, 4096 | Preview proxy requests in flight plus open preview websockets, per sandbox and per process (`0` = no cap). Over either cap the proxy answers 503 `CAPACITY` with `Retry-After: 1` before it opens an upstream connection. The defaults hold three browsers on one preview, see the load test bullet below. |
 | `SANDFORT_PREVIEW_RESPONSE_HEADER_TIMEOUT_S` | 300 | Seconds the preview proxy waits for a sandbox's response headers (`0` = no limit). When it fires the proxy answers 502 `BAD_GATEWAY` and frees the request's slot. It does not bound a response body or a websocket once they stream. |
+| `SANDFORT_PREVIEW_IDLE_TIMEOUT_S` | 300 | Seconds an open preview response body or websocket may stay silent (`0` = no limit, at most 86400). A response body is idle when the sandbox sends no byte for that long, and the proxy then cuts the response without ending it. A websocket is idle when no data message crosses it in either direction for that long, and the proxy then closes it with code 1001. Pings do not count. Either way the slot is freed. |
 
 Read these limits as they are implemented:
 
@@ -1028,8 +1041,10 @@ Read these limits as they are implemented:
   not watched for a disconnect from the end of its body until its response headers arrive, so
   for it the header wait is what frees the slot when the sandbox never answers. Idle keep-alive
   connections hold no slot. An open websocket or server-sent event stream holds its slot while
-  it is open: the proxy has no idle timeout and does not close a stream when its preview token
-  expires (expiry is checked when a request or handshake starts). The caps are per process, and
+  it is open and active. After `SANDFORT_PREVIEW_IDLE_TIMEOUT_S` seconds without data the proxy
+  closes it and frees the slot (a stream that sends a byte now and then stays open for as long
+  as it does). The proxy does not close a stream when its preview token expires (expiry is
+  checked when a request or handshake starts). The caps are per process, and
   the web terminal page (`GET /terminal`) is not counted. A slot can hold a client connection
   and an upstream connection at once, so keep the process file descriptor limit well above
   twice `SANDFORT_PREVIEW_MAX_CONCURRENT`. `sandfort-server` raises its soft `RLIMIT_NOFILE` to
@@ -1037,7 +1052,15 @@ Read these limits as they are implemented:
   of 1024. It logs a warning when the limit stays below twice the process cap plus the upstream
   keep-alive pool plus 1024. Then raise the container's `nofile` limit (`ulimits` in compose)
   or lower the cap. That figure is a lower bound: web terminal websockets (two descriptors each,
-  not counted by the preview caps) and idle client connections only have the 1024 reserve. `uvicorn --factory sandfort.main:create_app` skips this step.
+  not counted by the preview caps) and idle client connections only have the 1024 reserve.
+  Measured 2026-11-29 on one local host (`tests/fd_reserve_harness.py`, SQLite, fake driver, API
+  and proxy in one process): a warm idle server holds 23 descriptors, an idle keep-alive client
+  one, a preview stream two and a terminal websocket one (the Docker driver adds one exec socket,
+  so two). With a Postgres pool (15) and the Docker client pool (64, `SANDFORT_DOCKER_THREAD_LIMIT`)
+  the floor is about 100, and each org at every cap (8 terminals, 16 async commands, 16 log
+  streams, 2 volume transfers) adds up to 84 at two descriptors each. The 1024 reserve
+  therefore carries about ten orgs at every cap. With more active orgs, raise `nofile` further. This is one session, not a production figure.
+  `uvicorn --factory sandfort.main:create_app` skips this step, so start with `sandfort-server` or `python -m sandfort.main` to get it.
 - **The preview cap defaults come from a load test.** A browser that cold loads a preview holds
   156 to 208 slots at its peak: a slot is freed only after the proxy's relay task finishes, and
   each tab's websocket holds one more. Two different browsers on one preview (a developer and a
@@ -1286,6 +1309,15 @@ network. Without the flag (or without `SANDFORT_EGRESS_SECRET`) the route is not
 and the proxy treats every policy as unavailable, which fails closed
 (`docs/egress-v2-design.md` section 3.6).
 
+`egress_tls` (round 108, `docs/credential-injection-design.md` section 4.4) is an optional list of
+per-host rules on create, `PATCH` and the sandbox response. Today it changes nothing at the proxy
+except to close it: no proxy terminates TLS yet, so a sandbox created with `egress_tls` is stored
+and answered, but the v1 policy route reports it with an empty rule list and every current proxy
+refuses all of its traffic, the plain allowlist hosts included. The same flag mounts a second
+route, `POST /internal/egress/v2/policies`, whose records add the stored rules in `tls`. No proxy
+reads it yet. Create such a sandbox only to test the API shape. Migration `0029` adds the
+nullable `sandboxes.egress_tls` column and backfills nothing.
+
 **The proxy port must match the INPUT guard port.** `3128` above is an example, not a fixed
 value. `deploy/host-setup.sh` opens exactly one tcp port to the proxy, on both INPUT
 (`SANDFORT-HOST-GUARD-PROXY`) and FORWARD (`SANDFORT-EGRESS-PROXY`). If the proxy listens on any
@@ -1298,9 +1330,9 @@ differs between the two variables. `SANDFORT_EGRESS_PROXY_ADDRESS` on the api an
 `SANDFORT_EGRESS_LISTEN_PORT` on the proxy must name the same port.
 
 On the hosted beta the proxy is the `egress` service of the compose project, and
-`deploy/redeploy-beta.sh api` builds and recreates it together with `api`, then requires the
-container to run and its log to show `egress allowed ports:`. `redeploy-beta.sh egress` does only
-that part. Deploy any other way and a proxy from an older image keeps its old rules, so restart it
+the maintainer's beta deploy script (not part of the public tree) builds and recreates it together
+with `api` when run as `redeploy-beta.sh api`, then requires the container to run and its log to
+show `egress allowed ports:`. `redeploy-beta.sh egress` does only that part. Deploy any other way and a proxy from an older image keeps its old rules, so restart it
 and read that startup line.
 
 Fail-closed behavior: with the proxy address or secret unset, an allowlisted create is refused
@@ -1500,8 +1532,8 @@ flush) rebuilds its own chains from scratch, so re-running is safe.
   creates the network; an existing network is reused and its real interface name is looked up.
 - **Run it with `SF_EGRESS_PROXY` set** to the address sandboxes reach the proxy on (an IPv4
   address, optionally `addr:port`), plus `SF_EGRESS_PROXY_PORT` when the address carries no port.
-  This is the value of `SANDFORT_EGRESS_PROXY_ADDRESS` in the api's env file. The redeploy
-  script (`deploy/redeploy-beta.sh`) prints the exact command, which reads that variable:
+  This is the value of `SANDFORT_EGRESS_PROXY_ADDRESS` in the api's env file. The maintainer's
+  redeploy script (not part of the public tree) prints the exact command, which reads that variable:
 
   ```sh
   cd /path/to/sandfort/deploy
@@ -1525,8 +1557,8 @@ flush) rebuilds its own chains from scratch, so re-running is safe.
   whole number from 1 to 100000, and `0` turns the cap off. The script reads it from the
   environment only, never from the env file. The helper `deploy/egress-conn-cap.sh` (keep it
   beside `host-setup.sh`) adds one rule to `SANDFORT-EGRESS` per IP family. It needs the kernel
-  modules `xt_connlimit`, `xt_limit` and `xt_LOG`. Before it flushes any chain, the script tries
-  those rules in a throwaway chain. If the kernel refuses them, it stops with
+  modules `xt_connlimit`, `xt_limit` and `xt_LOG`. Before it touches any real chain, the script
+  tries those rules in a throwaway chain. If the kernel refuses them, it stops with
   `connlimit, limit or LOG rule refused by the kernel`. The two fixes are `modprobe xt_connlimit`
   (and `xt_limit`, `xt_LOG`), or running with `SF_SANDBOX_CONN_LIMIT=0`. `docker0` (image builds)
   and `sf-br1` are not covered: the egress proxy caps only concurrent tunnels on `sf-br1`, not
@@ -1534,6 +1566,12 @@ flush) rebuilds its own chains from scratch, so re-running is safe.
   bound. The summary line
   `connection cap: N tracked flows per sandbox address on sf-br0` is followed, where the kernel
   exposes the table, by `conntrack: max X, in use Y`.
+  The cap chain and its rule are loaded in the same `iptables-restore --noflush` transaction as
+  the rejects of `SANDFORT-EGRESS`, so a rerun has no moment without them (both restore tools
+  must be installed). If a restore fails, the script stops with `iptables-restore failed` (or
+  `ip6tables-restore failed`) before it touches any jump, and the chains of the failed family
+  stay as they were (IPv4 loads first). The rules live in the running kernel, so rerun the
+  script after every boot.
 - **What a capped sandbox sees.** A new TCP connection to a public host and port fails with
   `Connection refused` while the flows the sandbox already holds keep working. A UDP or ICMP
   flow over the cap gets ICMP admin-prohibited (`No route to host`), the same error a blocked
@@ -1737,7 +1775,8 @@ works; remove the name and restart to recover them normally
 
 For what a release is and how it is tagged, see `docs/release.md`.
 
-The maintainer's docs site (`deploy/redeploy-beta.sh docs`) is served from two Kubernetes
+The maintainer's docs site (deployed with the maintainer's beta deploy script, which is not part of
+the public tree) is served from two Kubernetes
 ConfigMaps, because one ConfigMap is limited to 1 MiB: `sandfort-docs` holds the pages and
 assets, `sandfort-docs-spec` holds `openapi.json`. The `sandfort-docs` Deployment mounts both as
 one projected volume. The script creates or replaces both ConfigMaps and patches the Deployment
@@ -2444,9 +2483,15 @@ entries (relative symlinks only) before you export if you need the archive to re
 
 `GET /v1/status` is public (no API key) and answers, in the usual envelope:
 `status` (`ok` or `degraded`), `version` (the installed package version, `unknown` without
-package metadata), `build_sha` (`null` when unset), `started_at` (when this process started,
-UTC) and `notice` (`null` or `{message, updated_at}`). It is declared in the OpenAPI document
-without a security scheme. The Python SDK reads it with `client.status()`. `HEAD /v1/status`
+package metadata), `build_sha` (`null` when unset), `image_sha` (the commit baked into the
+container image, `null` when not baked in), `build_matches_image` (whether `build_sha` equals
+`image_sha`, `null` when either is unknown), `started_at` (when this process started, UTC),
+`notice` (`null` or `{message, updated_at}`), `audit_public_key` (the Ed25519 public key that
+verifies signed audit heads) and `audit_key_fingerprint` (the first 16 hex characters of the
+sha256 over the raw public key). Both audit fields are `null` unless heads are signed, which needs
+both audit keys set. The endpoint is public by design: deploy checks, the CLI login probe,
+operator notices and audit key pinning need to read it without an API key. It is declared in the
+OpenAPI document without a security scheme. The Python SDK reads it with `client.status()`. `HEAD /v1/status`
 answers 200 with the status and headers of the `GET` answer, content length included, and no
 body, for uptime probes; it is not listed in the OpenAPI document.
 
@@ -2540,7 +2585,7 @@ told that absence of a notice is not a guarantee (the beta has no SLA).
 (`create_sandbox`, `start_sandbox`, `stop_sandbox`, `run_code`, `run_command`,
 `upload_text_file`, `download_text_file`, `list_sandboxes`, `delete_sandbox`,
 `create_snapshot`, and the filesystem tools `list_directory`, `stat_path`, `make_directory`,
-`delete_path`, `upload_binary_file`, `download_binary_file`: 16 tools in all) to any MCP
+`delete_path`, `upload_binary_file`, `download_binary_file`, and from `sandfort-mcp` 0.1.2 `get_sandbox_briefing`: 17 tools in all) to any MCP
 client. `create_sandbox` takes optional `auto_stop_minutes`, `auto_delete_minutes`, `labels`,
 `block_network`, `egress_allowlist` and `isolation`, and an option left out keeps the server
 default (`isolation` left out uses the tier recorded on the snapshot, else the server

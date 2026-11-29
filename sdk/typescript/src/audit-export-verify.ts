@@ -18,15 +18,16 @@
 
 import type { LineSource } from "./audit-continuation.js";
 import {
-  checkExpectedOrg,
+  checkHead,
   headBinding,
   headIsFiltered,
+  headIsUnfiltered,
   trustedKeyText,
-  verifyHead,
   type HeadReason,
   type HeadRecord,
   type HeadVerification,
 } from "./audit-head.js";
+import { orgOrWarn, type OrgCheck, type OrgOptions } from "./audit-org.js";
 import { scanExport, type ExportScan } from "./audit-scan.js";
 
 /** Why an export did not verify, besides the head reasons. */
@@ -43,7 +44,9 @@ export type ExportReason =
   | "chain_break"
   | "unchained_rows"
   | "not_a_continuation"
-  | "no_trailer";
+  | "no_trailer"
+  | "filtered_export"
+  | "completeness_unknown";
 
 /**
  * The outcome of `verifyExport`: the head verification plus the file checks. `ok` and `reason`
@@ -63,7 +66,9 @@ export type ExportReason =
  * only with `previous`, `"not_a_continuation"` (the earlier export's event lines are not an
  * exact byte prefix of this export's). `"no_trailer"` replaces all of these when the file has
  * valid event rows but its last non-blank line is not a usable `audit_head` (`rowId` and
- * `entryHash` are then empty).
+ * `entryHash` are then empty). `"filtered_export"` and `"completeness_unknown"` (the head carries
+ * neither the `filtered` nor the `unfiltered` marker) are reasons only with `requireUnfiltered`,
+ * after every other check has passed.
  */
 export interface ExportVerification extends Omit<HeadVerification, "reason"> {
   reason: ExportReason | null;
@@ -84,13 +89,23 @@ export interface ExportVerification extends Omit<HeadVerification, "reason"> {
   contentBound: boolean;
   /** The head marks a filtered export: its rows are not a contiguous run, so linkage is not checked. */
   filtered: boolean;
+  /**
+   * The signed `filters` of a filtered head (the values of `from`, `to`, `request_id` and
+   * `outcome` that were given, as the server wrote them, frozen); `null` when not filtered.
+   */
+  filters: Readonly<Record<string, string>> | null;
+  /**
+   * The signed head carries `unfiltered: true`: a server from round 109 on made the export
+   * without a `from`, `to`, `request_id` or `outcome` filter.
+   */
+  unfiltered: boolean;
   /** With `previous` and a passing check: the number of event lines of the earlier export. */
   previousRows: number | null;
   /** With `previous` and a passing check: the number of event lines added since. */
   newRows: number | null;
 }
 
-export interface VerifyExportOptions {
+export interface VerifyExportOptions extends OrgOptions {
   /**
    * Accept rows without a `hash` before the first hashed row (they are only counted in
    * `unchained` and skipped by the chain comparison; one after it is still a break).
@@ -100,11 +115,37 @@ export interface VerifyExportOptions {
   previous?: LineSource;
   /**
    * The org the signed head must name, else the reason is `"expected_org_mismatch"` (head-level,
-   * no `badLine`; the file checks do not run). Without it a genuinely signed export of another
-   * org verifies: `orgId` of the result tells whose it is. Not to be confused with
-   * `"org_mismatch"`, where a row's org differs from the head's. Empty: `ValidationError`.
+   * no `badLine`; the file checks do not run). Without it, and without `anyOrg: true`, a genuinely
+   * signed export of another org verifies (`orgId` of the result tells whose it is) and a
+   * `SANDFORT_UNBOUND_ORG` process warning is emitted. Not to be confused with `"org_mismatch"`,
+   * where a row's org differs from the head's. Empty: `ValidationError`.
    */
   expectedOrgId?: string;
+  /**
+   * Refuse a signed, dated head that binds no content (beta.65 and beta.66) with reason
+   * `"not_content_bound"`, at the head, before the file checks. Default `true`.
+   */
+  requireContentBound?: boolean;
+  /**
+   * Accept only a head marked `unfiltered`. A head marked filtered (any of `from`, `to`,
+   * `request_id` or `outcome`) fails with `"filtered_export"`, and a head with neither marker
+   * (signed before round 109, also for a `from` or `to` export) with `"completeness_unknown"`,
+   * both checked after the signature, the org and the file checks.
+   */
+  requireUnfiltered?: boolean;
+}
+
+/** Why `requireUnfiltered` refuses `head`: filtered, or no completeness marker at all. */
+function completenessReason(head: HeadRecord): ExportReason | null {
+  if (headIsFiltered(head)) return "filtered_export";
+  if (!headIsUnfiltered(head)) return "completeness_unknown";
+  return null;
+}
+
+/** The frozen `filters` of a filtered head; `null` when the head is not filtered. */
+function signedFilters(head: HeadRecord): Readonly<Record<string, string>> | null {
+  if (!headIsFiltered(head)) return null;
+  return Object.freeze({ ...(head["filters"] as Record<string, string>) });
 }
 
 function contentReason(scan: ExportScan, head: HeadRecord): ExportReason | null {
@@ -158,6 +199,8 @@ function noTrailerResult(scan: ExportScan, publicKey: string | Uint8Array): Expo
     badLine: scan.trailerLine,
     contentBound: false,
     filtered: false,
+    filters: null,
+    unfiltered: false,
     previousRows: null,
     newRows: null,
   };
@@ -178,24 +221,35 @@ function badLineOf(reason: ExportReason | null, scan: ExportScan, head: HeadReco
   }
 }
 
+/** What `exportResult` checks besides the file: the org (`ANY_ORG_CHECK` for any) and the flags. */
+export interface ExportChecks {
+  allowUnchained: boolean;
+  expectedOrg: OrgCheck;
+  requireUnfiltered: boolean;
+  requireContentBound: boolean;
+}
+
 /**
  * The head signature of `scan` checked against `publicKey`, then the file checks. A scan without
  * a usable trailer fails with `"no_trailer"` (the key is still validated); throws
- * `ValidationError` for an unusable `publicKey`.
+ * `ValidationError` for an unusable `publicKey`. A head without a content binding fails with
+ * `"not_content_bound"` when `requireContentBound`. With `requireUnfiltered` a head marked
+ * filtered fails with `"filtered_export"`, and one without the `unfiltered` marker with
+ * `"completeness_unknown"`, once every other check has passed.
  */
 export function exportResult(
   scan: ExportScan,
   publicKey: string | Uint8Array,
-  allowUnchained = false,
-  expectedOrgId?: string,
+  checks: ExportChecks,
 ): ExportVerification {
-  checkExpectedOrg(expectedOrgId);
+  const { allowUnchained, expectedOrg, requireUnfiltered, requireContentBound } = checks;
   const record = scan.head;
   if (record === null) return noTrailerResult(scan, publicKey);
-  const head = verifyHead(record, publicKey, expectedOrgId === undefined ? {} : { expectedOrgId });
+  const head = checkHead(record, publicKey, expectedOrg, requireContentBound);
   let reason: ExportReason | null = head.reason;
   if (head.ok) reason = contentReason(scan, record) ?? fileReason(scan, head, record, allowUnchained);
   const filtered = headIsFiltered(record);
+  if (reason === null && requireUnfiltered) reason = completenessReason(record);
   const continued = scan.previousOk !== null && reason === null;
   return {
     ok: reason === null,
@@ -212,6 +266,8 @@ export function exportResult(
     badLine: badLineOf(reason, scan, record),
     contentBound: headBinding(record) !== null,
     filtered,
+    filters: signedFilters(record),
+    unfiltered: headIsUnfiltered(record),
     previousRows: continued ? scan.previousLines : null,
     newRows: continued ? scan.lineCount - scan.previousLines : null,
   };
@@ -235,6 +291,20 @@ export function exportResult(
  * client, so a server that signs a fabricated export verifies: only the server-side
  * verification (`client.audit.verifyChain()`) proves the full chain.
  *
+ * Any of the `from`, `to`, `request_id` or `outcome` filters marks the server's head filtered
+ * (servers from round 109 on; before that only `request_id` and `outcome` did): `filtered` is
+ * true and `filters` holds the signed values. Such a file is not the complete log. An export
+ * without any filter gets `unfiltered: true` instead. A head with neither marker was signed before
+ * round 109, when a `from` or `to` export was not marked either, so it does not say whether the
+ * file is complete. `requireUnfiltered: true` accepts only `unfiltered`: it fails a filtered head
+ * with `"filtered_export"` and a head with neither marker with `"completeness_unknown"`.
+ *
+ * A signed, dated head without a content binding (beta.65 and beta.66) fails with
+ * `"not_content_bound"` at the head unless `requireContentBound: false`. With that escape the
+ * legacy checks above apply. Without `expectedOrgId` and without `anyOrg: true` a genuine export of
+ * any org verifies, and a `SANDFORT_UNBOUND_ORG` process warning says that `@sandfort/sdk` 0.3.0
+ * requires one of them.
+ *
  * Throws `ValidationError` for an unusable file or key: an empty file, a file without any valid
  * event row whose last line is no usable `audit_head` (this includes a last `export_summary`),
  * or a malformed key.
@@ -244,6 +314,12 @@ export async function verifyExport(
   publicKey: string | Uint8Array,
   options: VerifyExportOptions = {},
 ): Promise<ExportVerification> {
+  const expectedOrg = orgOrWarn(options, "verifyExport");
   const scan = await scanExport(lines, options.previous ?? null);
-  return exportResult(scan, publicKey, options.allowUnchained ?? false, options.expectedOrgId);
+  return exportResult(scan, publicKey, {
+    allowUnchained: options.allowUnchained ?? false,
+    expectedOrg,
+    requireUnfiltered: options.requireUnfiltered ?? false,
+    requireContentBound: options.requireContentBound ?? true,
+  });
 }

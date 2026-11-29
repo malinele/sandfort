@@ -21,9 +21,12 @@
 # SF_SANDBOX_CONN_LIMIT (environment only) is the limit: a whole number from 1 to 100000, default
 # 512, empty means the default, 0 turns the cap off (the chain is then not referenced). Anything
 # else dies before any rule is written. The kernel needs xt_connlimit, xt_limit and xt_LOG: a
-# probe chain checks them before any real chain is flushed (not in a dry run).
+# probe chain checks them before any real chain is touched (not in a dry run).
 #
-# Needs from host-setup.sh: say, fail, run, DRY_RUN, EGRESS_CHAIN, SANDBOX_IFACE.
+# The chain and the rule are added to the ruleset that host-setup.sh loads with iptables-restore
+# --noflush, together with SANDFORT-EGRESS, so the cap and the rejects arrive in one transaction.
+#
+# Needs from host-setup.sh: say, fail, rs_chain, rs_rule, DRY_RUN, EGRESS_CHAIN, SANDBOX_IFACE.
 
 CONN_CAP_VAR="SF_SANDBOX_CONN_LIMIT"
 CONN_CAP_DEFAULT="512"
@@ -89,18 +92,15 @@ probe_conn_cap() {
     fi
 }
 
-# cc_build_chain TOOL REJECT_TYPE: create or flush the cap chain and fill it. Never removes it.
+# cc_build_chain TOOL REJECT_TYPE: add the cap chain and its three rules to the ruleset that
+# host-setup.sh loads atomically (rs_chain, rs_rule, rs_commit). Nothing is created or flushed here.
 cc_build_chain() {
     cc_tool="$1"
-    if "$cc_tool" -n -L "$CONN_CAP_CHAIN" >/dev/null 2>&1; then
-        run "$cc_tool" -F "$CONN_CAP_CHAIN"
-    else
-        run "$cc_tool" -N "$CONN_CAP_CHAIN"
-    fi
-    run "$cc_tool" -A "$CONN_CAP_CHAIN" -m limit --limit 1/min --limit-burst 5 \
+    rs_chain "$cc_tool" "$CONN_CAP_CHAIN"
+    rs_rule "$cc_tool" "$CONN_CAP_CHAIN" -m limit --limit 1/min --limit-burst 5 \
         -j LOG --log-prefix "sandfort-conncap: " --log-level warning
-    run "$cc_tool" -A "$CONN_CAP_CHAIN" -p tcp -j REJECT --reject-with tcp-reset
-    run "$cc_tool" -A "$CONN_CAP_CHAIN" -j REJECT --reject-with "$2"
+    rs_rule "$cc_tool" "$CONN_CAP_CHAIN" -p tcp -j REJECT --reject-with tcp-reset
+    rs_rule "$cc_tool" "$CONN_CAP_CHAIN" -j REJECT --reject-with "$2"
 }
 
 # build_conn_cap_chains: the cap chain in each family that has its tool. Does nothing when off.
@@ -119,7 +119,7 @@ add_conn_cap() {
     if [ "$CONN_CAP" = "0" ]; then
         return 0
     fi
-    run "$1" -A "$2" -i "$SANDBOX_IFACE" -m conntrack --ctstate NEW -m connlimit \
+    rs_rule "$1" "$2" -i "$SANDBOX_IFACE" -m conntrack --ctstate NEW -m connlimit \
         --connlimit-above "$CONN_CAP" --connlimit-mask "$3" --connlimit-saddr \
         -j "$CONN_CAP_CHAIN"
 }

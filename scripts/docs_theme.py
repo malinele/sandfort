@@ -29,7 +29,7 @@ MAILTO = (
     "Stack%20(Python%2C%20TypeScript%2C%20MCP%2C%20CLI)%3A%0A"
 )
 # Umami tracker (self-hosted, no cookies). The website ID is a placeholder until the operator
-# creates the docs.sandfort.dev website in Umami (deploy/umami/README.md section 5). The
+# creates the docs.sandfort.dev website in Umami (the maintainer's Umami notes, section 5). The
 # host must also be allowed by script-src and connect-src in deploy/static-nginx/docs.conf.
 UMAMI_HOST = "https://umami.sandfort.dev"
 UMAMI_DOCS_WEBSITE_ID = "f88825f1-b3cc-441a-b5e8-e7ff35c9e74c"
