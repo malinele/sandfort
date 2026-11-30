@@ -1,12 +1,14 @@
 """``/v1/webhooks``: endpoint management, delivery history and redelivery.
 
-Every route needs the ``webhooks:write`` scope and is org scoped; another org's endpoint is a
-404. Endpoint URLs are vetted by the SSRF guard on create and on every URL change (the
-dispatcher vets again on each delivery attempt). The signing secret is generated here, sealed
-with the configured ``SecretBox`` before it is stored, and returned in plaintext by the create
-call only; no other route echoes it. Without ``SANDFORT_WEBHOOK_SECRET_KEY`` the secret is
-stored as is, which the ``prod`` environment refuses. Updating an endpoint seals a legacy
-plaintext secret when a key is configured.
+Every route needs the ``webhooks:write`` scope and a key without sandbox labels, and is org
+scoped. Endpoints are org-wide (one receives the events of every sandbox in the org), so a
+label-scoped key gets 403 on every route, with one ``request.denied`` audit row. Another org's
+endpoint is a 404. Endpoint URLs are vetted by the SSRF guard on create and on every URL change,
+before the unit of work opens (the dispatcher vets again on each delivery attempt). The signing
+secret is generated here, sealed with the configured ``SecretBox`` before it is stored, and
+returned in plaintext by the create call only; no other route echoes it. Without
+``SANDFORT_WEBHOOK_SECRET_KEY`` the secret is stored as is, which the ``prod`` environment
+refuses. Updating an endpoint seals a legacy plaintext secret when a key is configured.
 """
 
 from dataclasses import dataclass, replace
@@ -29,6 +31,7 @@ from sandfort.api.schemas.webhooks import (
     delivery_response,
     endpoint_response,
 )
+from sandfort.auth.label_scope import current_label_scope
 from sandfort.auth.principal import Principal
 from sandfort.auth.scopes import require_scopes
 from sandfort.clock import SystemClock
@@ -42,7 +45,14 @@ from sandfort.db.repositories.ports import (
 from sandfort.db.repositories.webhooks import delivery_queries
 from sandfort.domain.events import ActorType
 from sandfort.domain.org import Scope
-from sandfort.errors import DnsUnavailable, InternalError, InvalidState, NotFound, Unprocessable
+from sandfort.errors import (
+    DnsUnavailable,
+    Forbidden,
+    InternalError,
+    InvalidState,
+    NotFound,
+    Unprocessable,
+)
 from sandfort.ids import WEBHOOK, new_id
 from sandfort.services.audit import AuditRecorder
 from sandfort.webhooks.delivery import redeliver as requeue
@@ -59,12 +69,27 @@ DELIVERY_REDELIVERED = "webhook.redelivered"
 REDELIVERABLE = (DeliveryState.FAILED.value, DeliveryState.DISABLED.value)
 NOT_RESOLVED_REASON = "not_resolved"
 DNS_UNAVAILABLE_MESSAGE = "could not verify the webhook host: DNS lookup failed; try again"
+WEBHOOKS_LABEL_SCOPED_MESSAGE = (
+    "webhook endpoints are org-wide, use an API key without sandbox labels"
+)
 MAX_EVENT_TYPE_LENGTH = 64
 SCAN_BATCH = MAX_PAGE_SIZE  # rows read per round when a filter has to skip some
 SCAN_CAP = 10 * MAX_PAGE_SIZE  # rows a filtered list scans per request
 _CLOCK = SystemClock()
 
-Writer = Annotated[Principal, Depends(require_scopes(Scope.WEBHOOKS_WRITE))]
+
+async def _org_wide_writer(
+    principal: Annotated[Principal, Depends(require_scopes(Scope.WEBHOOKS_WRITE))],
+) -> Principal:
+    """The principal, unless its key is limited to some sandboxes by labels (403)."""
+    # Endpoints and their deliveries are org-wide: an endpoint receives the events of every
+    # sandbox in the org, so a key limited to some sandboxes must not read or change them.
+    if current_label_scope() is not None:
+        raise Forbidden(WEBHOOKS_LABEL_SCOPED_MESSAGE)
+    return principal
+
+
+Writer = Annotated[Principal, Depends(_org_wide_writer)]
 Uow = Annotated[UnitOfWorkPort, Depends(get_uow)]
 Recorder = Annotated[AuditRecorder, Depends(get_audit_recorder)]
 Config = Annotated[Settings, Depends(get_settings)]
@@ -189,10 +214,10 @@ async def update_endpoint(
     config: Config,
 ) -> Envelope[EndpointResponse]:
     box = SecretBox(config.webhook_secret_key)
+    if body.url is not None:
+        await _admit(body.url)  # the lookup can take seconds: it runs before the transaction opens
     async with uow:
         current = await _require(uow, principal.org_id, endpoint_id)
-        if body.url is not None:
-            await _admit(body.url)
         re_enabled = body.enabled is True and not current.enabled
         updated = replace(
             current,
@@ -301,7 +326,8 @@ async def list_deliveries(
     The server scans at most ``10 x`` the max page size (``SCAN_CAP`` = 1000) rows per request;
     when a filter skips so many rows that the bound is reached first, the page may be short
     or empty and ``meta.next_cursor`` points at the last scanned row, so the client continues
-    from the cursor until it is ``null``.
+    from the cursor until it is ``null``. A key with sandbox labels answers 403 ``FORBIDDEN``,
+    because webhook endpoints are org-wide.
     """
     state_value = None if state is None else state.value
     bound = {"endpoint_id": endpoint_id, "event_type": event_type, "state": state_value}
@@ -324,7 +350,8 @@ async def list_deliveries(
 async def get_delivery(
     endpoint_id: str, delivery_id: str, principal: Writer, uow: Uow, _known: KnownQuery
 ) -> Envelope[DeliveryResponse]:
-    """One delivery of an endpoint with its outcome and attempt history."""
+    """One delivery of an endpoint with its outcome and attempt history. A key with sandbox
+    labels answers 403 ``FORBIDDEN``, because webhook endpoints are org-wide."""
     async with uow:
         await _require(uow, principal.org_id, endpoint_id)
         delivery = await delivery_queries(uow).get_delivery(
@@ -345,7 +372,8 @@ async def redeliver(
     ``next_attempt_at`` stays null: the API process clock never schedules a send (a worker
     whose clock is behind would delay it); the dispatcher stamps the time on its next attempt.
     The attempt history is kept and a ``redelivered`` entry naming the calling key is
-    appended; the last status and the last error are cleared together.
+    appended; the last status and the last error are cleared together. A key with sandbox
+    labels answers 403 ``FORBIDDEN``, because webhook endpoints are org-wide.
     """
     async with uow:
         endpoint = await _require(uow, principal.org_id, endpoint_id)

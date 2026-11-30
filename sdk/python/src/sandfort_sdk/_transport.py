@@ -134,7 +134,7 @@ def _envelope_error(error: Any, response: httpx.Response) -> ApiError:
 
 def _settle(attempts: CallAttempts, outcome: Outcome, now: float) -> Reply:
     if isinstance(outcome, httpx.HTTPError):
-        raise attempts.error(outcome, now) from outcome
+        raise attempts.error(outcome, now)  # not chained: the error holds the request
     return parse_response(outcome)
 
 
@@ -143,7 +143,8 @@ def _transport_error(method: str, path: str, exc: httpx.HTTPError) -> TransportE
 
 
 def stream_read_error(exc: httpx.HTTPError) -> TransportError:
-    return TransportError(f"reading the response stream failed: {type(exc).__name__}: {exc}")
+    message = f"reading the response stream failed: {type(exc).__name__}: {exc}"
+    return TransportError(message, cause_type=type(exc).__name__)
 
 
 def _stream_error(response: httpx.Response) -> ApiError:
@@ -237,19 +238,20 @@ class SyncTransport:
         request = self._http.build_request(
             method, path, params=params, json=json, headers=headers, timeout=timeout
         )
+        failure: ApiError | TransportError
         try:
             response = self._http.send(request, stream=True)
+            if not response.is_error:
+                return response
+            try:
+                response.read()
+            finally:
+                response.close()
         except httpx.HTTPError as exc:
-            raise _transport_error(method, path, exc) from exc
-        if not response.is_error:
-            return response
-        try:
-            response.read()
-        except httpx.HTTPError as exc:
-            raise _transport_error(method, path, exc) from exc
-        finally:
-            response.close()
-        raise _stream_error(response)
+            failure = _transport_error(method, path, exc)
+        else:
+            failure = _stream_error(response)
+        raise failure  # after the handler: neither __cause__ nor __context__ holds the request
 
     def close(self) -> None:
         self._http.close()
@@ -327,19 +329,20 @@ class AsyncTransport:
         request = self._http.build_request(
             method, path, params=params, json=json, headers=headers, timeout=timeout
         )
+        failure: ApiError | TransportError
         try:
             response = await self._http.send(request, stream=True)
+            if not response.is_error:
+                return response
+            try:
+                await response.aread()
+            finally:
+                await response.aclose()
         except httpx.HTTPError as exc:
-            raise _transport_error(method, path, exc) from exc
-        if not response.is_error:
-            return response
-        try:
-            await response.aread()
-        except httpx.HTTPError as exc:
-            raise _transport_error(method, path, exc) from exc
-        finally:
-            await response.aclose()
-        raise _stream_error(response)
+            failure = _transport_error(method, path, exc)
+        else:
+            failure = _stream_error(response)
+        raise failure
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -362,8 +365,9 @@ class ByteStream:
             self.close()
             raise
         except httpx.HTTPError as exc:
-            self.close()
-            raise stream_read_error(exc) from exc
+            failure = stream_read_error(exc)
+        self.close()
+        raise failure
 
     def read_bytes(self) -> bytes:
         """Drain the remaining body into memory (convenience for small files)."""
@@ -406,8 +410,9 @@ class AsyncByteStream:
             await self.aclose()
             raise
         except httpx.HTTPError as exc:
-            await self.aclose()
-            raise stream_read_error(exc) from exc
+            failure = stream_read_error(exc)
+        await self.aclose()
+        raise failure
 
     async def read_bytes(self) -> bytes:
         async with self:

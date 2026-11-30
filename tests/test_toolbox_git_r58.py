@@ -3,7 +3,7 @@
 The host the askpass helper answers for used to come from ``git remote get-url`` inside the
 sandbox, which sandbox code controls. Now a credentialed push or pull carries ``remote_url``;
 the service refuses with 422 ``UNPROCESSABLE`` when the repository's remote names another
-scheme or host, and hands git the caller's url instead of the remote name. Uncredentialed
+scheme, host or path, and hands git the caller's url instead of the remote name. Uncredentialed
 push and pull by remote name are unchanged. FakeDriver, temp SQLite, httpx over ASGI.
 """
 
@@ -33,6 +33,7 @@ from test_toolbox_git import (  # noqa: E402
     CREDENTIAL,
     FULL_ACCESS,
     HARDENING,
+    ISOLATE,
     NO_PROMPT,
     NULL_CONFIG,
     PEPPER,
@@ -191,20 +192,23 @@ async def test_matching_remote_runs_git_against_the_callers_url(
     client: httpx.AsyncClient, key: str, driver: FakeDriver, action: str
 ) -> None:
     sandbox_id = await create_sandbox(client, key)
-    resolved = "https://someone@GIT.example.test/acme/other.git\n"
+    resolved = "https://someone@GIT.example.test/acme/app.git\n"
     handler = script(driver, git={"remote": out(resolved)})
 
     await post_git(client, key, sandbox_id, action, bound(branch="main"))
 
-    lookup, mkdir, write, run, remove = handler.seen
+    lookup, check, mkdir, write, run, remove = handler.seen
     push_flag = ["--push"] if action == "push" else []
     get_url = ["remote", "get-url", *push_flag, "origin"]
-    assert list(lookup.argv) == ["git", "-C", REPO, *HARDENING, *get_url]
+    assert list(lookup.argv) == [*ISOLATE, "git", "-C", REPO, *HARDENING, *get_url]
     assert lookup.env == {**NO_PROMPT, **NULL_CONFIG}
+    listing = ["git", "-C", REPO, "config", "--list", "--no-includes", "-z"]
+    assert list(check.argv) == [*ISOLATE, *listing]
     assert mkdir.argv[0] == "mkdir"
     assert remove.argv[0] == "rm"
     assert write.stdin == render_askpass(GitCredential(username=USERNAME, token=TOKEN), URL)
-    expected = ["git", "-C", REPO, *HARDENING, *TARGET_PINS, action, URL, "main"]
+    flags = ["--no-recurse-submodules"]  # submodule config is never listed
+    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, action, *flags, URL, "main"]
     assert list(run.argv) == expected
     assert run.env["GIT_ASKPASS"] == remove.argv[-1]
     assert_token_absent(handler.seen)
@@ -220,10 +224,29 @@ async def test_userinfo_in_remote_url_never_reaches_the_argv_or_audit(
     await post_git(client, key, sandbox_id, "push", bound(remote_url=secret_url))
 
     pushed = [argv for argv in handler.argvs() if subcommand(argv) == "push"]
-    assert pushed == [["git", "-C", REPO, *HARDENING, *TARGET_PINS, "push", URL]]
+    flags = ["--no-recurse-submodules"]
+    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, "push", *flags, URL]
+    assert pushed == [expected]
     assert_token_absent(handler.seen)
     events = await git_events(app, org_id, "push")
     assert [event.details["remote_url"] for event in events] == [URL]
+
+
+@pytest.mark.parametrize("action", ACTIONS)
+async def test_push_refuses_a_remote_with_another_path(
+    client: httpx.AsyncClient, key: str, driver: FakeDriver, action: str
+) -> None:
+    sandbox_id = await create_sandbox(client, key)
+    handler = script(driver, git={"remote": out("https://git.example.test/acme2/app.git\n")})
+
+    response = await post_git(client, key, sandbox_id, action, bound(), status=422)
+
+    error = response.json()["error"]
+    assert error["code"] == "UNPROCESSABLE"
+    assert error["details"] == {"field": "remote_url"}
+    assert "acme2" not in response.text
+    assert [subcommand(argv) for argv in handler.argvs()] == ["remote"]
+    assert_token_absent(handler.seen)
 
 
 # --- uncredentialed by name unchanged -------------------------------------------------------
@@ -254,8 +277,14 @@ async def test_uncredentialed_push_and_pull_by_name_are_unchanged(
 # --- units ----------------------------------------------------------------------------------
 
 
-def test_same_target_ignores_host_case_path_and_userinfo() -> None:
-    require_same_target("https://bot@GIT.Example.Test/x/y.git", URL)
+def test_same_target_ignores_host_case_and_userinfo() -> None:
+    require_same_target("https://bot@GIT.Example.Test/acme/app.git", URL)
+
+
+def test_same_target_refuses_another_path() -> None:
+    with pytest.raises(Unprocessable) as caught:
+        require_same_target("https://github.com/acme2/r.git", "https://github.com/acme/r.git")
+    assert "acme2" not in str(caught.value)
 
 
 @pytest.mark.parametrize(

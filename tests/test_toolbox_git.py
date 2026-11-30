@@ -58,24 +58,78 @@ REPO = "/work/app"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0"}
 NULL_CONFIG = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+NO_EDITOR = {"GIT_EDITOR": ":", "GIT_SEQUENCE_EDITOR": ":"}
 BASE_URL = "https://git.example.test/"
+# ``env -u`` for each git env name a credentialed exec must not inherit (rounds 110, 111).
+ISOLATE = [
+    "env",
+    *(
+        arg
+        for name in (
+            "GIT_CONFIG",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_EXEC_PATH",
+            "GIT_TEMPLATE_DIR",
+            "GIT_ALLOW_PROTOCOL",
+            "GIT_SSL_NO_VERIFY",
+            "GIT_TRACE_REDACT",
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_INDEX_FILE",
+            "GIT_NAMESPACE",
+            "GIT_CEILING_DIRECTORIES",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        )
+        for arg in ("-u", name)
+    ),
+]
 HARDENING = [
     "-c",
     "credential.helper=",
-    "-c",
-    "core.hooksPath=/nonexistent/sandfort-no-hooks",
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "http.sslVerify=true",
-    "-c",
-    "http.proxy=",
+    *(
+        arg
+        for pin in (
+            "core.hooksPath=/dev/null",
+            "core.fsmonitor=false",
+            "http.sslVerify=true",
+            "http.proxy=",
+            "core.alternateRefsCommand=",
+            "commit.gpgSign=false",
+            "tag.gpgSign=false",
+            "push.gpgSign=false",
+            "merge.verifySignatures=false",
+            "gpg.program=/dev/null",
+            "gpg.openpgp.program=/dev/null",
+            "gpg.x509.program=/dev/null",
+            "gpg.ssh.program=/dev/null",
+            "gc.auto=0",
+            "maintenance.auto=false",
+            "transfer.bundleURI=false",
+        )
+        for arg in ("-c", pin)
+    ),
 ]
 TARGET_PINS = [
     "-c",
     f"credential.username={USERNAME}",
     "-c",
     f"url.{BASE_URL}.insteadOf={BASE_URL}",
+    "-c",
+    "protocol.allow=never",
+    "-c",
+    "protocol.https.allow=always",
+    "-c",
+    "protocol.ext.allow=never",
+    "-c",
+    "protocol.file.allow=never",
+    "-c",
+    "protocol.ssh.allow=never",
+    "-c",
+    "protocol.git.allow=never",
 ]
 
 type Outcome = ExecResult | Exception | Callable[[ExecRequest], ExecResult]
@@ -190,9 +244,19 @@ def failed(stderr: str, exit_code: int = 128) -> ExecResult:
     return ExecResult(exit_code=exit_code, stderr=stderr.encode())
 
 
+def git_argv(argv: Sequence[str]) -> list[str]:
+    """``argv`` without a leading ``env -u <name>...`` prefix."""
+    args = list(argv)
+    if args[:1] == ["env"]:
+        args = args[1:]
+        while args[:1] == ["-u"]:
+            args = args[2:]
+    return args
+
+
 def subcommand(argv: Sequence[str]) -> str:
-    """The git subcommand after global ``-C <dir>`` / ``-c <key=value>`` options."""
-    args = list(argv[1:])
+    """The git subcommand after ``env -u`` and global ``-C <dir>`` / ``-c`` options."""
+    args = git_argv(argv)[1:]
     while args[:1] in (["-C"], ["-c"]):
         args = args[2:]
     return args[0] if args else ""
@@ -213,7 +277,7 @@ class ScriptedExec:
 
     def __call__(self, env: Mapping[str, str], request: ExecRequest) -> ExecResult:
         self.seen.append(request)
-        if request.argv[0] == "git":
+        if git_argv(request.argv)[:1] == ["git"]:
             outcome = self.git.get(subcommand(request.argv), ExecResult(exit_code=0))
         else:
             outcome = self.helpers.get(request.argv[0], ExecResult(exit_code=0))
@@ -225,7 +289,7 @@ class ScriptedExec:
         return [list(request.argv) for request in self.seen]
 
     def git_requests(self) -> list[ExecRequest]:
-        return [request for request in self.seen if request.argv[0] == "git"]
+        return [request for request in self.seen if git_argv(request.argv)[:1] == ["git"]]
 
 
 def script(
@@ -297,10 +361,12 @@ async def test_clone_with_credential_sets_askpass_on_the_git_exec_only(
     assert list(write.argv) == ["sh", "-c", WRITE_SCRIPT, WRITE_ARGV0, helper]
     assert write.stdin == render_askpass(GitCredential(username=USERNAME, token=TOKEN), URL)
     assert list(clone.argv) == [
+        *ISOLATE,
         "git",
         *HARDENING,
         *TARGET_PINS,
         "clone",
+        "--template=",
         "--branch",
         "main",
         "--depth",
@@ -309,7 +375,7 @@ async def test_clone_with_credential_sets_askpass_on_the_git_exec_only(
         URL,
         REPO,
     ]
-    assert clone.env == {**NO_PROMPT, **NULL_CONFIG, "GIT_ASKPASS": helper}
+    assert clone.env == {**NO_PROMPT, **NULL_CONFIG, **NO_EDITOR, "GIT_ASKPASS": helper}
     assert list(remove.argv) == ["rm", "-f", helper]
     with_askpass = ["GIT_ASKPASS" in request.env for request in handler.seen]
     assert with_askpass == [False, False, True, False]
@@ -417,7 +483,8 @@ async def test_credentialed_push_and_pull_use_a_fresh_helper_each_time(
 
     gits = [request for request in handler.git_requests() if subcommand(request.argv) == action]
     helpers = [request.env["GIT_ASKPASS"] for request in gits]
-    expected = ["git", "-C", REPO, *HARDENING, *TARGET_PINS, action, URL, "main"]
+    flags = ["--no-recurse-submodules"]
+    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, action, *flags, URL, "main"]
     assert [list(request.argv) for request in gits] == [expected, expected]
     assert len(set(helpers)) == 2
     removed = [request.argv[-1] for request in handler.seen if request.argv[0] == "rm"]
@@ -437,7 +504,7 @@ async def test_credentialed_push_resolves_the_remote_url_without_the_askpass_env
     await post_git(client, key, sandbox_id, "push", payload)
 
     lookup = handler.seen[0]
-    expected = ["git", "-C", REPO, *HARDENING, "remote", "get-url", "--push", "origin"]
+    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, "remote", "get-url", "--push", "origin"]
     assert list(lookup.argv) == expected
     assert lookup.env == {**NO_PROMPT, **NULL_CONFIG}
 
@@ -474,7 +541,14 @@ async def test_helper_is_removed_when_the_git_exec_fails(
     response = await post_git(client, key, sandbox_id, "push", payload, status=409)
 
     helper = handler.git_requests()[-1].env["GIT_ASKPASS"]
-    assert [argv[0] for argv in handler.argvs()] == ["git", "mkdir", "sh", "git", "rm"]
+    assert [git_argv(argv)[0] for argv in handler.argvs()] == [
+        "git",
+        "git",
+        "mkdir",
+        "sh",
+        "git",
+        "rm",
+    ]
     assert handler.argvs()[-1] == ["rm", "-f", helper]
     assert TOKEN not in response.text and helper not in response.text
     assert REDACTED in response.json()["error"]["message"]
@@ -489,7 +563,7 @@ async def test_helper_is_removed_when_the_driver_raises(
 
     await post_git(client, key, sandbox_id, "clone", payload, status=502)
 
-    assert [argv[0] for argv in handler.argvs()] == ["mkdir", "sh", "git", "rm"]
+    assert [git_argv(argv)[0] for argv in handler.argvs()] == ["mkdir", "sh", "git", "rm"]
 
 
 async def test_failed_install_runs_no_git_but_still_removes(
@@ -501,7 +575,7 @@ async def test_failed_install_runs_no_git_but_still_removes(
 
     await post_git(client, key, sandbox_id, "pull", payload, status=502)
 
-    assert [argv[0] for argv in handler.argvs()] == ["git", "mkdir", "sh", "rm"]
+    assert [git_argv(argv)[0] for argv in handler.argvs()] == ["git", "git", "mkdir", "sh", "rm"]
 
 
 async def test_cleanup_failure_after_success_is_reported(
@@ -657,7 +731,7 @@ def run_askpass(tmp_path: Path, credential: GitCredential, url: str, prompt: str
     "prompt",
     [
         "Password for 'https://git.example.test': ",
-        f"Password for 'https://{USERNAME}@git.example.test': ",
+        "Password for 'https://bot's@git.example.test': ",
     ],
 )
 def test_askpass_script_answers_the_expected_host_password_prompt_verbatim(
@@ -683,6 +757,8 @@ def test_askpass_script_answers_the_expected_host_password_prompt_verbatim(
         "Username for 'https://evil.example.test': ",
         "Enter passphrase: ",
         "",
+        f"Password for 'https://{USERNAME}@git.example.test': x",
+        "Password for 'https://git.example.test'@evil.example.test': ",
     ],
 )
 def test_askpass_script_refuses_every_other_prompt(tmp_path: Path, prompt: str) -> None:
@@ -700,6 +776,16 @@ def test_askpass_script_quotes_the_baked_host_literal_safely(tmp_path: Path) -> 
     prompt = "Password for 'https://h'$(touch pwn).test:8443': "
 
     completed = run_askpass(tmp_path, credential, hostile, prompt)
+
+    assert completed.stdout.decode() == TOKEN + "\n"
+    assert not (Path.cwd() / "pwn").exists()
+
+
+def test_askpass_script_quotes_a_hostile_username_safely(tmp_path: Path) -> None:
+    credential = GitCredential(username="x'$(touch pwn)", token=TOKEN)
+    prompt = "Password for 'https://x'$(touch pwn)@git.example.test': "
+
+    completed = run_askpass(tmp_path, credential, URL, prompt)
 
     assert completed.stdout.decode() == TOKEN + "\n"
     assert not (Path.cwd() / "pwn").exists()

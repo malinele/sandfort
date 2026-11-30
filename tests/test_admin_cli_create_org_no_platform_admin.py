@@ -1,7 +1,8 @@
-"""GAP-06: ``sandfort-admin create-org --no-platform-admin`` issues a tenant-safe key.
+"""GAP-06 and B80: ``sandfort-admin create-org`` issues a tenant-safe key by default.
 
 A platform-admin key passes the platform check on ``PUT /v1/org/quota``, so a tenant handed one
-could change its own quota. The default stays platform-admin; ``bootstrap`` is unchanged.
+could change its own quota. The default is now a tenant key (B80) and ``--platform-admin`` opts
+in; ``bootstrap`` is unchanged.
 Sync tests: the admin CLI runs its own event loop.
 """
 
@@ -89,17 +90,15 @@ def _put_quota(db_path: Path, key: str) -> httpx.Response:
     return asyncio.run(call())
 
 
-def test_no_platform_admin_issues_a_non_platform_key_and_default_stays_platform(
-    db_path: Path,
-) -> None:
+def test_no_platform_admin_and_the_default_both_issue_a_non_platform_key(db_path: Path) -> None:
     _issued_key(_create_org(*CREATE_TENANT, "--no-platform-admin"))
     _issued_key(_create_org(*CREATE_DEFAULT))
 
     assert _is_platform_admin(db_path, "tenant") == 0
-    assert _is_platform_admin(db_path, "default") == 1
+    assert _is_platform_admin(db_path, "default") == 0
 
 
-def test_explicit_platform_admin_flag_matches_the_default(db_path: Path) -> None:
+def test_explicit_platform_admin_flag_issues_a_platform_admin_key(db_path: Path) -> None:
     _issued_key(_create_org(*CREATE_TENANT, "--platform-admin"))
 
     assert _is_platform_admin(db_path, "tenant") == 1
@@ -114,8 +113,17 @@ def test_put_quota_is_forbidden_for_the_no_platform_admin_key(db_path: Path) -> 
     assert response.json()["error"]["code"] == "FORBIDDEN"
 
 
-def test_put_quota_succeeds_for_the_default_create_org_key(db_path: Path) -> None:
+def test_put_quota_is_forbidden_for_the_default_create_org_key(db_path: Path) -> None:
     key = _issued_key(_create_org(*CREATE_DEFAULT))
+
+    response = _put_quota(db_path, key)
+
+    assert response.status_code == 403, response.text
+    assert response.json()["error"]["code"] == "FORBIDDEN"
+
+
+def test_put_quota_succeeds_for_the_platform_admin_create_org_key(db_path: Path) -> None:
+    key = _issued_key(_create_org(*CREATE_DEFAULT, "--platform-admin"))
 
     response = _put_quota(db_path, key)
 

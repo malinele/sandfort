@@ -60,9 +60,13 @@ export interface GitSyncOptions extends CallOptions {
   branch?: string;
   credential?: GitCredential;
   /**
-   * The http(s) url of the remote. Required together with `credential`: the server binds the
-   * token to this host and pushes or pulls against this url, not against whatever url the
-   * sandbox's own git config names for `remote`.
+   * The http(s) url of the remote. Required together with `credential`. The server refuses (422)
+   * when the repository's remote names another scheme, host or path, or when the repository's own
+   * git config sets keys that can redirect the credential or run a program (`filter.*` is not
+   * refused), and it pushes or pulls against this url, not against whatever url the sandbox's own
+   * git config names for `remote`. This is not a guarantee: any credential handed to a sandbox is
+   * disclosed to the code running there, which can read it during the call, change the repository
+   * config after the check, or run a `filter.*` command during a pull.
    */
   remoteUrl?: string;
 }

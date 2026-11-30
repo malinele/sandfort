@@ -165,14 +165,23 @@ DESCRIPTIONS: dict[tuple[str, str], str] = {
     ),
     ("POST", _GIT + "/pull"): (
         "Pulls from a remote into the repository at `path`. With a `credential` the "
-        "`remote_url` is required and must match the repository's remote scheme and host "
-        "(422 otherwise); a git failure answers 409 `CONFLICT` with reason "
-        "`operation_failed`. " + _STARTED
+        "`remote_url` is required. It must match the repository's remote scheme, host and "
+        "path, and the repository's git config must not set url, http, protocol, credential, "
+        "include or gpg keys, or other keys that redirect the call or run a program during it "
+        "(422 otherwise). `filter.*` drivers are the exception: they are not refused, because "
+        "Git LFS sets them, so a filter command in the repository config runs during a "
+        "credentialed pull with the credential in reach. A credentialed pull does not fetch "
+        "or update submodules. A git "
+        "failure answers 409 `CONFLICT` with reason `operation_failed`. " + _STARTED
     ),
     ("POST", _GIT + "/push"): (
         "Pushes the repository at `path` to a remote. With a `credential` the `remote_url` is "
-        "required and must match the repository's remote scheme and host (422 otherwise); a "
-        "rejected push answers 409 `CONFLICT` with reason `operation_failed`. " + _STARTED
+        "required. It must match the repository's remote scheme, host and path, and the "
+        "repository's git config must not set url, http, protocol, credential, include or gpg "
+        "keys, or other keys that redirect the call or run a program during it (422 "
+        "otherwise). `filter.*` keys are not refused (Git LFS sets them). A credentialed push "
+        "does not push submodules. A rejected push "
+        "answers 409 `CONFLICT` with reason `operation_failed`. " + _STARTED
     ),
     ("GET", _GIT + "/status"): (
         "Returns the branch, ahead and behind counts and the changed files of the repository "
@@ -263,7 +272,8 @@ DESCRIPTIONS: dict[tuple[str, str], str] = {
     # -- webhooks ---------------------------------------------------------------------------
     ("GET", "/v1/webhooks"): (
         "Lists the org's webhook endpoints; the signing secret is never included. The list "
-        "is not paginated."
+        "is not paginated. A key with sandbox labels answers 403 `FORBIDDEN`, because webhook "
+        "endpoints are org-wide."
     ),
     ("POST", "/v1/webhooks"): (
         "Creates a webhook endpoint and returns its signing secret once; it is not shown "
@@ -272,21 +282,26 @@ DESCRIPTIONS: dict[tuple[str, str], str] = {
         "resolve carries `error.details.reason` `not_resolved`. A resolver that times out or "
         "fails is not a verdict on the URL: the lookup is retried once, then the call answers "
         "503 `DNS_UNAVAILABLE` (`error.details.reason` `dns_unavailable`, with `Retry-After`) "
-        "and creates nothing; retry it. A lookup is cut off after 2.5 s per attempt."
+        "and creates nothing; retry it. A lookup is cut off after 2.5 s per attempt. A key with "
+        "sandbox labels answers 403 `FORBIDDEN`, because webhook endpoints are org-wide."
     ),
     ("DELETE", "/v1/webhooks/{endpoint_id}"): (
         "Deletes a webhook endpoint and returns it. An unknown endpoint, or one of another "
-        "org, answers 404."
+        "org, answers 404. A key with sandbox labels answers 403 `FORBIDDEN`, because webhook "
+        "endpoints are org-wide."
     ),
     ("GET", "/v1/webhooks/{endpoint_id}"): (
         "Returns one webhook endpoint without its secret. An unknown endpoint, or one of "
-        "another org, answers 404."
+        "another org, answers 404. A key with sandbox labels answers 403 `FORBIDDEN`, because "
+        "webhook endpoints are org-wide."
     ),
     ("PATCH", "/v1/webhooks/{endpoint_id}"): (
         "Changes the URL, event filter or enabled flag of an endpoint; omitted fields keep "
         "their value. A new URL is vetted by the SSRF guard (422, or 503 `DNS_UNAVAILABLE` when "
         "the DNS lookup failed; see the create call), and enabling a disabled endpoint resets "
-        "its failure count."
+        "its failure count. The new URL is checked before the endpoint is looked up, so a refused "
+        "URL answers 422 even for an unknown id. A key with sandbox labels answers 403 "
+        "`FORBIDDEN`, because webhook endpoints are org-wide."
     ),
 }
 

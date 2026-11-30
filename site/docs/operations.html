@@ -331,9 +331,9 @@ chmod 600 new.key</code></pre></div>
 <li>Select the org with <code>--org-slug</code> or <code>--org-id</code>; give exactly one. An unknown org prints
 <code>error: unknown organisation &lt;slug&gt;</code> and exits 1; nothing is written.</li>
 <li><code>--name</code> defaults to <code>admin</code>. The replacement key is org-wide (no label scope, no sandbox cap,
-no expiry) and holds the full scope set, whatever the lost key was: if the lost key was
-narrower, the new one is broader. It is a platform-admin key only if you pass
-<code>--platform-admin</code>; without the flag it is not.</li>
+no expiry). Without <code>--scope</code> it holds the full scope set, whatever the lost key was. With one
+or more <code>--scope</code> options it holds exactly those scopes. It is a platform-admin key only if you
+pass <code>--platform-admin</code>.</li>
 <li>The plaintext key goes to stdout exactly once; the two hints go to stderr, as in <code>create-org</code>.
 Keep stdout out of shell history and logs.</li>
 <li>The command writes an <code>api_key.created</code> audit event in that org (actor type <code>platform_admin</code>,
@@ -932,8 +932,9 @@ Docker, the gVisor or QEMU overhead of your tier, and the server pod. Keep
 <code>SANDFORT_HOST_OVERCOMMIT_FACTOR</code> at <code>1.0</code>. Set per-org quotas.</li>
 <li><strong>Measure with the load profile.</strong> <code>tests/load/test_load_profile.py</code> creates, runs one
 exec echo round trip in and deletes sandboxes against a real local Docker daemon:
-<code>SLO_LOAD_SANDBOXES=50 SLO_LOAD_CONCURRENCY=10 .venv/bin/python -m pytest tests/load/test_load_profile.py -m docker -s</code>
-(defaults 20 and 5; <code>-s</code> shows the one summary line). It asserts p95 limits (create 2 s,
+<code>SLO_LOAD_SANDBOXES=50 SLO_LOAD_CONCURRENCY=10 .venv/bin/python -m pytest tests/load/test_load_profile.py -m load -s</code>
+(defaults 20 and 5; <code>-s</code> shows the one summary line). The profile carries the <code>load</code> marker
+and is left out of a plain <code>pytest</code> run, so <code>-m load</code> is required. It asserts p95 limits (create 2 s,
 exec 0.4 s, delete 2 s) and is skipped when no daemon is reachable. Know what it is: it
 runs the app in process with SQLite and default settings, so it uses the daemon&#x27;s default
 runtime, not your tiers or disk quota, and each sandbox is deleted right after its exec.
@@ -1472,8 +1473,10 @@ on hosts where <code>host-setup.sh</code> ran (<code>SF_SANDBOX_CONN_LIMIT</code
 <li>Default org quota: <code>SANDFORT_DEFAULT_ORG_MAX_SANDBOXES</code>, <code>SANDFORT_DEFAULT_ORG_MAX_VCPUS</code>,
 <code>SANDFORT_DEFAULT_ORG_MAX_MEMORY_MIB</code> and <code>SANDFORT_DEFAULT_ORG_MAX_DISK_GIB</code>. They set the
 quota a new organization starts with, when <code>admin_cli</code> bootstraps or creates it. An unset
-variable leaves that dimension unlimited. To change the quota of an organization later, use
-<code>PUT /v1/org/quota</code>.</li>
+variable leaves that dimension unlimited. To change the quota of an organization later, run
+<code>python -m sandfort.admin_cli set-quota --org-slug &lt;slug&gt; --max-vcpus &lt;n&gt;</code> on the host, or call
+<code>PUT /v1/org/quota</code> with a platform-admin key. Like the PUT, <code>set-quota</code> replaces all four
+limits, and a limit you leave out becomes unlimited.</li>
 </ul>
 <h3 id="fault-injection-test-hook">Fault injection test hook<a class="anchor" href="#fault-injection-test-hook" aria-label="Link to section: Fault injection test hook">#</a></h3>
 <p><code>SANDFORT_FAULT_INJECTION</code> (comma separated, default empty) is a test hook for an agreed

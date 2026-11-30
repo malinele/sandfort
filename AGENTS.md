@@ -38,7 +38,7 @@ python3.12 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 ```
 
-- `.venv/bin/python -m pytest -q` (unit; add `-m docker` for driver tests)
+- `.venv/bin/python -m pytest -q` (unit, the `load` profile is deselected by default. Add `-m "docker and not load"` for driver tests and `-m load tests/load/test_load_profile.py` for the load profile, alone.)
 - Single test: `.venv/bin/python -m pytest tests/path/test_file.py::test_name -q`
 - `.venv/bin/python -m mypy --strict src/sandfort`
 - `.venv/bin/ruff check .`

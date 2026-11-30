@@ -1,7 +1,8 @@
 # Sandfort Python SDK
 
 Synchronous (`Client`) and asynchronous (`AsyncClient`) client for the Sandfort REST API.
-Version `0.1.0`. Python 3.12 or newer; runtime dependencies are `httpx` and `websockets`.
+Version `0.1.0`. Python 3.12 or newer. Runtime dependencies are `httpx` (0.27 or newer, below 1.0),
+`websockets` (17.1 or newer) and `cryptography`.
 
 This guide assumes the server from the repo quickstart is running on port 8000. Every call
 below exists in `src/sandfort_sdk/`; the end-to-end versions are the gate scripts in
@@ -667,6 +668,12 @@ server; `SandboxFailedError`, `SandboxTimeoutError`, `AmbiguousSandboxName` and
 - `TransportError`: no response (connect failure, timeout) or a log stream that ended early.
   `RequestTimedOut` (a subclass) is the timeout case. `request_id` is set when a code-context
   run stream broke off after its response began (its `x-request-id`), else `None`.
+  `cause_type` is the class name of the underlying `httpx` or `websockets` error (for example
+  `ConnectError` or `ReadTimeout`), or `None`. The SDK does not chain that error, so `__cause__`
+  and `__context__` are `None`, because it holds the request with the API key header and the
+  request body. The traceback frames still hold the request as local variables, so a reporter
+  that captures local variables (for example Sentry with `include_local_variables`) can still
+  see the key and the body.
 - `InvalidResponseError`: a successful response with an unexpected shape, or a file/directory
   mismatch on download; `request_id` as for `TransportError`.
 - `CONTEXT_GONE_ERRORS`: the tuple `(NoContainer, NotFound)`, for one `except` around calls on a

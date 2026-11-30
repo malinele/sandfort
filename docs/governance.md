@@ -22,7 +22,7 @@ that lists it.
 | `volumes:read` | `GET /v1/volumes`, `GET /v1/volumes/{id}` |
 | `volumes:write` | `POST /v1/volumes`, `DELETE /v1/volumes/{id}` |
 | `api_keys:admin` | `/v1/api-keys` (create, list, revoke); `POST /v1/org/members`, `PATCH`/`DELETE /v1/org/members/{id}`; `PUT /v1/org/quota` (also needs a platform-admin key); `/v1/org/scim-tokens` when `SANDFORT_SCIM_ENABLED=true` |
-| `webhooks:write` | all of `/v1/webhooks`, including list, get, deliveries and redeliver |
+| `webhooks:write` | all of `/v1/webhooks`, including list, get, deliveries and redeliver; an org-wide key only, a key with `sandbox_labels` gets 403 |
 | `usage:read` | `GET /v1/org/usage` |
 | `audit:read` | `GET /v1/audit-events`, `GET /v1/audit-events/export`, `GET /v1/audit-events/verify` |
 
@@ -108,6 +108,11 @@ access requires an org-wide key: the three audit routes (`GET /v1/audit-events`,
 key with `sandbox_labels`, even when it holds `audit:read`, because audit events belong to the
 whole organization and a label scope only limits sandboxes (`src/sandfort/api/routes/audit.py`,
 commit 41f9d3e).
+Webhook endpoints are org-wide as well: every `/v1/webhooks` route answers 403 to a key with
+`sandbox_labels`, even when it holds `webhooks:write`, and the refusal is audited as
+`request.denied`. An endpoint receives the events of every sandbox in the organization that its
+filter admits, so a label scope cannot narrow what it receives
+(`src/sandfort/api/routes/webhooks.py`, `src/sandfort/workers/webhook_dispatcher.py`).
 Workers (reconciler, auto-stop, garbage collector) are not scoped. In a multi-node
 deployment a forwarded request carries the caller's own credential and is checked again on
 the node that owns the sandbox.
@@ -307,7 +312,7 @@ To read and verify an organization's audit log as a reviewer, see
   | `volume.create`, `volume.delete`, `volume.restore`, `volume.export` | volumes, including a restore and an export |
   | `image.build.request`, `image.build.complete` | an image build request and its end |
   | `org.created` | `bootstrap` or `create-org` on the host: the first row of the new org's chain (name, slug, the command, the default quota), actor `platform_admin` / `sandfort-admin`. Orgs created before 2026-11-26 have no such row |
-  | `api_key.created`, `api_key.revoked`, `quota.updated` | key and quota admin. The first key, written by `bootstrap` or `create-org`, has the same row shape with actor `platform_admin` / `sandfort-admin` and no request id, IP or user agent |
+  | `api_key.created`, `api_key.revoked`, `quota.updated` | key and quota admin. The first key, written by `bootstrap` or `create-org`, has the same row shape with actor `platform_admin` / `sandfort-admin` and no request id, IP or user agent. `quota.updated` also comes from `set-quota` on the host, with the same actor and no request id, IP or user agent |
   | `user.created`, `membership.added`, `membership.role_changed`, `membership.removed`, `membership.external_id_changed` | member admin, including SCIM Users calls |
   | `session.created` | an OIDC sign-in exchange |
   | `scim_token.created`, `scim_token.revoked` | SCIM token admin |
@@ -698,9 +703,19 @@ To read and verify an organization's audit log as a reviewer, see
 
 ## Webhooks
 
-- 13 event types: `sandbox.created`, `.started`, `.stopped`, `.deleted`, `.error`,
-  `.auto_stopped`; `snapshot.created`, `.active`, `.error`, `.deleted`; `volume.created`,
-  `.deleted`; `quota.exceeded`. Delivery is at least once.
+- Emitted event types: the server emits 5 types today, all for sandboxes: `sandbox.created`,
+  `sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and `sandbox.error`
+  (`src/sandfort/services/events.py`). Delivery is at least once.
+- Not emitted yet: the catalog in `src/sandfort/domain/events.py` also names
+  `sandbox.auto_stopped`, `snapshot.created`, `snapshot.active`, `snapshot.error`,
+  `snapshot.deleted`, `volume.created`, `volume.deleted` and `quota.exceeded`, but no code path
+  sends them. A filter for one of them is accepted and matches nothing.
+- An auto stop arrives as `sandbox.stopped` with `stop_cause` `auto_stop`.
+  `sandbox.auto_stopped` is an audit action, not a webhook event.
+- Payload: the signed body is a JSON object with `id` (the `webhook-id`), `type`, `created_at`
+  and `data`. `data` holds `sandbox_id`, `state`, `reason`, `error_code` and `stop_cause` and
+  nothing else. An endpoint whose filter is `*` or empty receives these events for every sandbox
+  in the organization.
 - Filters per endpoint: `*`, an exact type, or `prefix.*`; an empty list means all events;
   at most 32 filters.
 - Signing follows Standard Webhooks. Headers `webhook-id` (stable per event, use it to
@@ -733,6 +748,36 @@ To read and verify an organization's audit log as a reviewer, see
   delivery; it is forced on in `prod`.
 - The hosted beta sets both `SANDFORT_WEBHOOK_REQUIRE_HTTPS` and `SANDFORT_WEBHOOK_SECRET_KEY`:
   webhook URLs on the beta must use `https`, and webhook secrets are encrypted at rest.
+
+### Replacing a webhook secret
+
+There is no route that rotates a secret, and `PATCH /v1/webhooks/{id}` keeps the existing one. To
+replace a secret without a gap in deliveries, run two endpoints for a while:
+
+1. Create a second endpoint with the same `url` and `event_types` and with `"enabled": false`, so
+   that it receives nothing before the receiver knows its secret. An endpoint is disabled after 50
+   failed attempts in a row, so an enabled endpoint with an unknown secret can end up disabled.
+   Create does not refuse a URL that another endpoint already uses. Store the new `whsec_` secret
+   from the create answer.
+2. Make the receiver accept a signature made with either secret. Once it does, enable the new
+   endpoint with `PATCH /v1/webhooks/{new}` and `"enabled": true`. Each event is now delivered once
+   per endpoint with the same `webhook-id`, so deduplicate on `webhook-id`.
+3. Before you delete the old endpoint, wait until `GET /v1/webhooks/{old}/deliveries?state=pending`
+   returns no delivery. Read every page, not only the first. The server scans at most 1000 rows
+   per request, so when the endpoint has many older deliveries a page can be empty while a pending
+   one exists further on. Repeat the request with `cursor` set to the `meta.next_cursor` of the
+   previous answer, with the same `state` filter, until `meta.next_cursor` is `null`. Only a pass
+   that ends with a `null` cursor and no row on any page shows that none is pending. Deleting an
+   endpoint also deletes its deliveries, so a retry still due on it would be lost. With the default
+   settings and no backlog a delivery makes its last attempt about 8 minutes after it was created
+   (delays of 1, 5, 25, 60 and 300 s, a 5 s dispatch interval and a 10 s timeout per attempt). The
+   8 minutes are the usual wait with no backlog and not an upper bound, because an endpoint sends
+   one delivery at a time and a backlog delays its retries.
+4. Delete the old endpoint and drop the old secret from the receiver.
+
+An event reaches the new endpoint only when the dispatcher hands it out after the endpoint is
+enabled, so an event from before step 2 can reach the old endpoint alone. The create and the
+delete are audited as `webhook.endpoint_created` and `webhook.endpoint_deleted`.
 
 ## Data retention and deletion
 

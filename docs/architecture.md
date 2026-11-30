@@ -248,7 +248,7 @@ src/sandfort/
     volumes.py                 volume CRUD + mount validation
     orgs.py                    org CRUD, quota admin
     api_key_admin.py           create/list/revoke keys
-    webhooks.py                endpoint CRUD, secret issue, test event, redeliver
+    webhooks.py                endpoint CRUD, secret issue, redeliver
     audit.py                   AuditRecorder + redaction rules
     events.py                  EventPublisher (outbox insert)
     usage.py                   open/close intervals, usage queries
@@ -423,10 +423,12 @@ Every toolbox call requires `state=started` (else 409) and touches `last_activit
 
 ### Event types (webhooks)
 
-- `sandbox.{created,started,stopped,deleted,error,auto_stopped}`
-- `snapshot.{created,active,error,deleted}`
-- `volume.{created,deleted}`
-- `quota.exceeded`
+The server emits five types, from the sandbox repository wrapper in `services/events.py`:
+`sandbox.created` on insert, and `sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and
+`sandbox.error` when a sandbox enters `started`, `stopped`, `destroyed` or `error`. The catalog in
+`domain/events.py` also names `sandbox.auto_stopped`, `snapshot.created`, `snapshot.active`,
+`snapshot.error`, `snapshot.deleted`, `volume.created`, `volume.deleted` and `quota.exceeded`,
+which nothing emits yet. An auto stop arrives as `sandbox.stopped` with `stop_cause` `auto_stop`.
 
 ---
 
@@ -528,7 +530,7 @@ Snapshotting is a job flag, not a state. The sandbox stays `started`; the contai
 | 3.2 Snapshots | Register a registry image (pull, digest pin), commit from a sandbox (pause), delete with reference check | `drivers/docker/images.py`, `services/{snapshots,snapshot_jobs}.py`, `db/repositories/snapshots.py`, `api/routes/snapshots.py` | sandbox → snapshot → new sandbox sees the file; delete while referenced → 409; `layer_count` recorded; auto-flatten when depth exceeds 20 |
 | 3.3 Declarative image builder | ImageSpec → deterministic Dockerfile; BuildKit build with CPU/mem/time limits; build-log SSE; `spec_hash` cache | `images/{dockerfile,sdk_dsl_schema}.py`, `drivers/docker/build.py` | golden-file Dockerfile tests; package names validated by regex (no shell metacharacters reach `RUN`); the same spec skips the build; a build over the timeout is killed |
 | 3.4 Volumes | CRUD, mount on create, deletion guard, size sampling | `drivers/docker/volumes.py`, `services/volumes.py`, `db/repositories/volumes.py`, `api/routes/volumes.py` | two sandboxes share a file through a volume; another org's volume → 404; delete while mounted → 409 |
-| 3.5 Auto-stop and auto-delete | Activity debounce, scanner, `auto_stopped` event | `services/activity.py`, `workers/autostop.py` | FrozenClock tests: idle 15 min → stopped; toolbox activity resets the timer; `auto_delete_minutes=0` deletes on stop |
+| 3.5 Auto-stop and auto-delete | Activity debounce, scanner, `sandbox.auto_stopped` audit row | `services/activity.py`, `workers/autostop.py` | FrozenClock tests: idle 15 min → stopped; toolbox activity resets the timer; `auto_delete_minutes=0` deletes on stop |
 | 3.6 Reconciler and GC | Drift repair, orphan removal, unreferenced image/volume GC | `workers/{reconciler,gc}.py`, `drivers/docker/capabilities.py` | kill a container behind the platform's back → `error` within 60 s; a manually created labelled container is removed after the grace period; startup reconcile is idempotent |
 | 3.7 SDK and CLI for images, snapshots, volumes | `Image` DSL (`debian_slim().pip_install().apt_install().add_file()`), snapshot/volume clients, CLI commands | `sdk/python/src/sandfort_sdk/{image,snapshots,volumes}.py`, `cli/src/sandfort_cli/{snapshot,volume}.py` | DSL serializes to exactly the server ImageSpec JSON schema (schema-compat test) |
 

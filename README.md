@@ -150,7 +150,8 @@ If you want to try the API before installing anything, the maintainer runs an in
 ```bash
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/python -m pytest -q                 # unit tests
-.venv/bin/python -m pytest -q -m docker       # driver tests, require a Docker daemon
+.venv/bin/python -m pytest -q -m "docker and not load"   # driver tests, require a Docker daemon
+.venv/bin/python -m pytest -q -m load tests/load/test_load_profile.py   # load profile, run alone on an idle host
 .venv/bin/python -m mypy --strict src/sandfort
 .venv/bin/ruff check .
 .venv/bin/lint-imports                        # import-linter layering contracts

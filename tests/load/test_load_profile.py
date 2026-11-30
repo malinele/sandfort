@@ -5,6 +5,10 @@ the docker driver on ``alpine:3.20``. Totals and concurrency are tunable from th
 (``SLO_LOAD_SANDBOXES``, ``SLO_LOAD_CONCURRENCY``); the defaults are a laptop-friendly twenty
 sandboxes, five at a time. The p95 objectives below are asserted and one summary line is
 printed so the gate log records the numbers.
+
+The profile is marked ``load`` and left out of the default run, because it measures latency
+and fails on a busy host. Run it alone with
+``.venv/bin/python -m pytest -q -m load tests/load/test_load_profile.py -s``.
 """
 
 import asyncio
@@ -33,7 +37,7 @@ from sandfort.drivers.docker.client import make_client
 from sandfort.drivers.docker.labels import LABEL_ORG_ID
 from sandfort.ids import new_api_key_id, new_org_id
 
-pytestmark = pytest.mark.docker
+pytestmark = [pytest.mark.docker, pytest.mark.load]
 
 docker = pytest.importorskip("docker")
 

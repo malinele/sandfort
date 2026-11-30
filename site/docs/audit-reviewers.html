@@ -338,7 +338,7 @@ set) and <code>api_key.created</code> (key name, prefix, scopes, never the key).
 created before this change have no such rows: their chain starts at the first API call.</li>
 <li><strong>Host-level access.</strong> Operator commands such as <code>migrate</code>, <code>audit-verify</code>, <code>audit-export</code>,
 <code>repair-labels</code> and <code>doctor</code>, and any direct access to the database or the Docker socket, leave
-no row. The exceptions are <code>create-org</code>, <code>bootstrap</code>, <code>create-key</code>, <code>revoke-key</code> and
+no row. The exceptions are <code>create-org</code>, <code>bootstrap</code>, <code>create-key</code>, <code>revoke-key</code>, <code>set-quota</code> and
 <code>audit-reanchor</code>.</li>
 <li><strong>Command text, stdin and output.</strong> A <code>toolbox.process.execute</code> row holds a digest and byte length
 of the command, the arguments and stdin, the names of the environment variables and no values, and
@@ -358,10 +358,10 @@ a route you rely on by calling it with a test key and reading the row it writes.
 <li><strong>Person-level identity.</strong> A row names a key id or a session token id, not a person.</li>
 </ul>
 <h2 id="getting-events-out-continuously">Getting events out continuously<a class="anchor" href="#getting-events-out-continuously" aria-label="Link to section: Getting events out continuously">#</a></h2>
-<p>There is no audit webhook. The 13 webhook event types are lifecycle only: <code>sandbox.created</code>,
-<code>sandbox.started</code>, <code>sandbox.stopped</code>, <code>sandbox.deleted</code>, <code>sandbox.error</code>, <code>sandbox.auto_stopped</code>,
-<code>snapshot.created</code>, <code>snapshot.active</code>, <code>snapshot.error</code>, <code>snapshot.deleted</code>, <code>volume.created</code>,
-<code>volume.deleted</code> and <code>quota.exceeded</code>. None of them is an audit row.</p>
+<p>There is no audit webhook. Webhook events are lifecycle only, and the server emits five types,
+all for sandboxes: <code>sandbox.created</code>, <code>sandbox.started</code>, <code>sandbox.stopped</code>, <code>sandbox.deleted</code> and
+<code>sandbox.error</code>. The other eight types in the catalog are not emitted yet. None of them is an
+audit row.</p>
 <p>Your own reads are recorded (see &quot;What is not recorded&quot;). Each export adds an <code>audit.exported</code> row
 before it starts, and the export contains that row when its filters admit it, so two exports run
 back to back differ by one row. Polling the list adds at most one <code>audit.read</code> row per key and route

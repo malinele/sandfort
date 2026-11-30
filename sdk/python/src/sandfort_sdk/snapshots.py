@@ -219,7 +219,10 @@ class BuildLogStream:
             for chunk in self._response.iter_bytes():
                 yield from decoder.feed(chunk)
         except httpx.HTTPError as exc:
-            raise stream_read_error(exc) from exc
+            failure = stream_read_error(exc)
+        else:
+            return
+        raise failure
 
     def _decode(self) -> Generator[BuildLogEvent, None, None]:
         for frame in self._frames():
@@ -278,7 +281,10 @@ class AsyncBuildLogStream:
                 for frame in decoder.feed(chunk):
                     yield frame
         except httpx.HTTPError as exc:
-            raise stream_read_error(exc) from exc
+            failure = stream_read_error(exc)
+        else:
+            return
+        raise failure
 
     async def _decode(self) -> AsyncGenerator[BuildLogEvent, None]:
         async for frame in self._source:

@@ -250,10 +250,18 @@ trailers and its fingerprint; both `null` while the server signs no heads).
 ## Git credentials
 
 A credentialed `git.push` or `git.pull` must pass `remoteUrl` (the http(s) url of the remote)
-together with `credential`. The server binds the token to that host and runs git against that
-url, not against the url the sandbox's own git config names for the remote, so code running in
-the sandbox cannot redirect the token. Without `remoteUrl` the SDK throws before any
-request; without a credential `remoteUrl` is optional.
+together with `credential`. The server answers 422 when the repository's remote names another
+scheme, host or path, or when the repository's own git config sets keys that can redirect the
+credential or run a program during the call (`filter.*` drivers are not refused, because Git LFS
+sets them). It then runs git against `remoteUrl` itself, not against the url the sandbox's own
+git config names for the remote, and without recursing into submodules. That is a check made
+before the call, not a guarantee: any credential handed to a sandbox is disclosed to the code
+running there. Code in the sandbox can read the token while the call runs, replace `git`, change
+the repository config after the check, run a `filter.*` command during a `pull` with the token in
+reach, or keep running and wait for the next credentialed call. A partial clone's promisor remote
+at another path on the same host can also receive the token. Treat every token you send as given
+to the sandbox code. Without `remoteUrl` the SDK throws before any request; without a credential
+`remoteUrl` is optional.
 
 ```ts
 await sandbox.git.push("/work/repo", {
@@ -301,7 +309,8 @@ process only: two creates of one name racing across processes may both succeed.
 ## Webhooks
 
 `client.webhooks` manages endpoints and their delivery history. Every route needs the
-`webhooks:write` scope. The server generates the signing secret and returns it on the answer of
+`webhooks:write` scope and a key without sandbox labels (endpoints are org-wide, so a label-scoped
+key gets 403). The server generates the signing secret and returns it on the answer of
 `create` only; it is readable as `endpoint.secret` but not enumerable, so it stays out of
 `JSON.stringify` and logs.
 

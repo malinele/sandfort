@@ -55,9 +55,18 @@ class GitCommitRequest(RequestModel):
 
 REMOTE_URL_DESCRIPTION = (
     "http(s) url of the remote, supplied by the caller. Required with a credential. The "
-    "repository's remote must name the same scheme and host (422 otherwise), and git is "
-    "run against this url instead of the remote name, so sandbox config cannot redirect "
-    "the credential."
+    "repository's remote must name the same scheme, host and path (422 otherwise), and git "
+    "is run against this url instead of the remote name. A credentialed call is also "
+    "refused with 422 when the repository's own git config sets url, http, protocol, "
+    "credential, include or gpg keys, other keys that run a program during the call "
+    "(`filter.*` excepted, see below), or names a remote like a url, and it does not recurse "
+    "into submodules. Config written in the sandbox before the call therefore cannot point "
+    "git itself at another host or proxy. The credential can still leave the bound url: "
+    "`filter.*` drivers are not refused, because Git LFS sets them, so a filter command in "
+    "the repository config runs during a pull with the credential in reach and can send it "
+    "to any host the sandbox reaches; a partial clone's promisor remote at another path on "
+    "the same host can receive it; and code running in the sandbox during the call can read "
+    "it."
 )
 
 

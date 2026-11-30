@@ -358,9 +358,9 @@ chmod 600 new.key
 - Select the org with `--org-slug` or `--org-id`; give exactly one. An unknown org prints
   `error: unknown organisation <slug>` and exits 1; nothing is written.
 - `--name` defaults to `admin`. The replacement key is org-wide (no label scope, no sandbox cap,
-  no expiry) and holds the full scope set, whatever the lost key was: if the lost key was
-  narrower, the new one is broader. It is a platform-admin key only if you pass
-  `--platform-admin`; without the flag it is not.
+  no expiry). Without `--scope` it holds the full scope set, whatever the lost key was. With one
+  or more `--scope` options it holds exactly those scopes. It is a platform-admin key only if you
+  pass `--platform-admin`.
 - The plaintext key goes to stdout exactly once; the two hints go to stderr, as in `create-org`.
   Keep stdout out of shell history and logs.
 - The command writes an `api_key.created` audit event in that org (actor type `platform_admin`,
@@ -1101,8 +1101,9 @@ Read these limits as they are implemented:
    `SANDFORT_HOST_OVERCOMMIT_FACTOR` at `1.0`. Set per-org quotas.
 2. **Measure with the load profile.** `tests/load/test_load_profile.py` creates, runs one
    exec echo round trip in and deletes sandboxes against a real local Docker daemon:
-   `SLO_LOAD_SANDBOXES=50 SLO_LOAD_CONCURRENCY=10 .venv/bin/python -m pytest tests/load/test_load_profile.py -m docker -s`
-   (defaults 20 and 5; `-s` shows the one summary line). It asserts p95 limits (create 2 s,
+   `SLO_LOAD_SANDBOXES=50 SLO_LOAD_CONCURRENCY=10 .venv/bin/python -m pytest tests/load/test_load_profile.py -m load -s`
+   (defaults 20 and 5; `-s` shows the one summary line). The profile carries the `load` marker
+   and is left out of a plain `pytest` run, so `-m load` is required. It asserts p95 limits (create 2 s,
    exec 0.4 s, delete 2 s) and is skipped when no daemon is reachable. Know what it is: it
    runs the app in process with SQLite and default settings, so it uses the daemon's default
    runtime, not your tiers or disk quota, and each sandbox is deleted right after its exec.
@@ -1745,8 +1746,10 @@ Two settings let the operator constrain what tenants can ask for. Both are read 
 - Default org quota: `SANDFORT_DEFAULT_ORG_MAX_SANDBOXES`, `SANDFORT_DEFAULT_ORG_MAX_VCPUS`,
   `SANDFORT_DEFAULT_ORG_MAX_MEMORY_MIB` and `SANDFORT_DEFAULT_ORG_MAX_DISK_GIB`. They set the
   quota a new organization starts with, when `admin_cli` bootstraps or creates it. An unset
-  variable leaves that dimension unlimited. To change the quota of an organization later, use
-  `PUT /v1/org/quota`.
+  variable leaves that dimension unlimited. To change the quota of an organization later, run
+  `python -m sandfort.admin_cli set-quota --org-slug <slug> --max-vcpus <n>` on the host, or call
+  `PUT /v1/org/quota` with a platform-admin key. Like the PUT, `set-quota` replaces all four
+  limits, and a limit you leave out becomes unlimited.
 
 ### Fault injection test hook
 

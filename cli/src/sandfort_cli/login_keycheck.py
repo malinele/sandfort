@@ -311,7 +311,8 @@ def send_key_check(base_url: str, api_key: str, *, strict: bool = False) -> http
                 f"could not verify the api key against {shown} (GET {SANDBOXES_PATH}): {reason}; "
                 f"the profile was not saved, {advice}"
             )
-        raise KeyCheckError(text, client=request_never_sent(exc)) from None
+        failure = KeyCheckError(text, client=request_never_sent(exc))
+    raise failure  # after the handler: the httpx error holds the request and its Authorization
 
 
 def verify_key(base_url: str, api_key: str, *, strict: bool = False) -> KeyCheck:

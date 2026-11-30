@@ -109,7 +109,13 @@ UPDATE_LABELS_DESCRIPTION = (
 
 
 class VolumeMountSpec(RequestModel):
-    """Mount the org's volume ``volume_id`` at the absolute ``mount_path``."""
+    """Mount the org's volume ``volume_id`` at the absolute ``mount_path``.
+
+    Several sandboxes may mount the same volume at once, read-write in each. Every mount points
+    at the same Docker volume, with no copy per sandbox and no locking, so a write in one
+    sandbox is readable in the others and concurrent writers race. Set ``read_only`` where one
+    sandbox must not change files another sandbox reads or runs.
+    """
 
     volume_id: str = Field(min_length=1, max_length=MAX_VOLUME_ID_LENGTH)
     mount_path: str = Field(min_length=1, max_length=MAX_MOUNT_PATH_LENGTH)
@@ -117,7 +123,8 @@ class VolumeMountSpec(RequestModel):
         default=False,
         description=(
             "Mount the volume read-only. A read-only mount needs `volumes:read`, a read-write "
-            "mount needs `volumes:write`."
+            "mount needs `volumes:write`. Other sandboxes can mount the same volume at the same "
+            "time, and a read-write mount changes the files they see, with no locking."
         ),
     )
 

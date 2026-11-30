@@ -2,9 +2,16 @@
 
 A :class:`GitCredential` is passed per call and only ever serialized into that request's
 JSON body: the facade keeps no reference to it and its token is excluded from ``repr``.
-A credentialed ``push`` or ``pull`` also needs ``remote_url``: the server refuses (422)
-when the repository's remote names another host and runs git against that url, so code
-inside the sandbox cannot redirect the token by rewriting the remote.
+A credentialed ``push`` or ``pull`` also needs ``remote_url``. The server refuses (422)
+when the repository's remote names another scheme, host or path, or when the repository's
+own git config sets url, http, protocol, credential, include or gpg keys or other keys
+that run a program during the call (``filter.*`` excepted), and it runs git against that
+url without recursing into submodules. Config written in the sandbox before the call
+therefore cannot point git itself at another host or proxy. The token can still leave the
+bound url: ``filter.*`` drivers are not refused, because Git LFS sets them, so a filter
+command in the repository config runs during a ``pull`` with the token in reach; a
+partial clone's promisor remote at another path on the same host can receive it; and
+code running in the sandbox during the call can read it.
 """
 
 from collections.abc import Sequence

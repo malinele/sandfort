@@ -200,9 +200,12 @@ class Audit(AuditVerifyMixin):
             if pending:
                 yield pending
         except httpx.HTTPError as exc:
-            raise stream_read_error(exc) from exc
+            failure = stream_read_error(exc)
+        else:
+            return
         finally:
             response.close()
+        raise failure
 
     def export(
         self,
@@ -316,9 +319,12 @@ class AsyncAudit(AsyncAuditVerifyMixin):
             if pending:
                 yield pending
         except httpx.HTTPError as exc:
-            raise stream_read_error(exc) from exc
+            failure = stream_read_error(exc)
+        else:
+            return
         finally:
             await response.aclose()
+        raise failure
 
     async def export(
         self,

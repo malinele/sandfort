@@ -29,7 +29,7 @@ KEY_PATTERN = re.compile(r"sf_live_[a-z0-9]{8}_[A-Za-z0-9_-]{43}")
 KEYS_URL = "/v1/api-keys"
 REVOKED = "api_key.revoked"
 RUNNER = CliRunner()
-CREATE_ACME = ["create-org", "--org-name", "Acme", "--org-slug", "acme"]
+CREATE_ACME = ["create-org", "--org-name", "Acme", "--org-slug", "acme", "--platform-admin"]
 CREATE_OTHER = ["create-org", "--org-name", "Other", "--org-slug", "other"]
 
 

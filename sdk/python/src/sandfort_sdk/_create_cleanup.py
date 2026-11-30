@@ -104,8 +104,8 @@ def transport_error(
     """A timeout (or any failure once the deadline ``expired``) is a :class:`RequestTimedOut`."""
     message = f"{method} {path} failed: {type(exc).__name__}: {exc}"
     if not (expired or isinstance(exc, httpx.TimeoutException)):
-        return TransportError(message)
-    return RequestTimedOut(message, request_sent=sent)
+        return TransportError(message, cause_type=type(exc).__name__)
+    return RequestTimedOut(message, request_sent=sent, cause_type=type(exc).__name__)
 
 
 class CallAttempts:

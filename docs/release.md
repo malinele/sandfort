@@ -15,6 +15,10 @@ The license is source-available (FSL-1.1-Apache-2.0); see `LICENSE.md`.
 
 - Run the probe in "Edge transport policy" (`docs/operations.md`) and match its expected output.
 
+Run the load profile alone on an idle host once per release:
+`.venv/bin/python -m pytest -q -m load tests/load/test_load_profile.py -s`. It is left out of the
+default run because it measures latency and fails when other work shares the host.
+
 ## How artifacts are built and signed
 
 `deploy/release-wheels.sh <tag> [out-dir]` does the whole job. The output directory defaults to

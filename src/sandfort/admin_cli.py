@@ -3,8 +3,11 @@
 Run as ``python -m sandfort.admin_cli <command>``; settings come from ``SANDFORT_*``
 env. ``bootstrap`` prints the plaintext key to stdout exactly once (only its
 salted hash is stored) and refuses to run when a platform-admin key exists.
-``create-org`` provisions additional orgs the same way, refusing duplicate slugs.
-``create-key`` issues a replacement org-wide key for an existing org (lost plaintext).
+``create-org`` provisions additional orgs the same way, refusing duplicate slugs. Its key is
+not platform-admin unless ``--platform-admin`` is given. ``create-key`` issues a replacement
+org-wide key for an existing org (lost plaintext). ``create-org`` and ``create-key`` take a
+repeatable ``--scope``. ``set-quota`` replaces an org's quota from the host; logic in
+``admin_keys_cli``.
 ``revoke-key`` revokes a key from the host (platform-admin keys too); logic in ``admin_keys``.
 ``repair-labels`` rewrites unreadable characters in stored sandbox labels.
 """
@@ -22,8 +25,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sandfort import admin_doctor, admin_keys
-from sandfort.admin_provision_audit import record_key_created, record_org_provisioned
+from sandfort import admin_doctor, admin_keys, admin_keys_cli
+from sandfort.admin_provision_audit import record_org_provisioned
 from sandfort.auth.api_keys import generate_api_key
 from sandfort.auth.scopes import ALL_SCOPES
 from sandfort.clock import SystemClock
@@ -35,7 +38,7 @@ from sandfort.db.repositories.orgs import SqlOrgRepository
 from sandfort.db.repositories.ports import ChainedAuditEvent, UnitOfWorkPort
 from sandfort.db.unit_of_work import UnitOfWork
 from sandfort.domain.events import ActorType
-from sandfort.domain.org import ApiKey, Org
+from sandfort.domain.org import ApiKey, Org, Scope
 from sandfort.domain.quota import OrgQuota
 from sandfort.errors import Conflict, NotFound, SandfortError, ValidationFailed
 from sandfort.ids import new_api_key_id, new_org_id
@@ -65,7 +68,6 @@ from sandfort.services.audit_head_signing import (
 BOOTSTRAP_KEY_NAME = "bootstrap-admin"
 BOOTSTRAP_ACTOR = "sandfort-admin"
 DEFAULT_KEY_NAME = "admin"
-MAX_KEY_NAME_LENGTH = 255
 MAX_ORG_NAME_LENGTH = 255
 SLUG_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
@@ -97,21 +99,9 @@ def bootstrap(org_name: str, org_slug: str) -> str:
     return _provision(org_name, org_slug, first_org=True).key
 
 
-def create_org(org_name: str, org_slug: str) -> str:
-    """Create an additional org and its platform-admin key; return the plaintext key."""
-    return _provision(org_name, org_slug, first_org=False).key
-
-
-def create_key(
-    org_slug: str | None, org_id: str | None, name: str, *, platform_admin: bool = False
-) -> str:
-    """Issue an org-wide key (all scopes) for an existing org; return the plaintext key."""
-    if (org_slug is None) == (org_id is None):
-        raise ValidationFailed("give exactly one of --org-slug and --org-id")
-    if not name.strip() or len(name) > MAX_KEY_NAME_LENGTH:
-        raise ValidationFailed(f"key name must be 1-{MAX_KEY_NAME_LENGTH} characters")
-    settings = _provisioning_settings()
-    return asyncio.run(_create_key_async(settings, org_slug, org_id, name, platform_admin))
+def create_org(org_name: str, org_slug: str, *, platform_admin: bool = False) -> str:
+    """Create an additional org and its first key; return the plaintext key."""
+    return _provision(org_name, org_slug, first_org=False, platform_admin=platform_admin).key
 
 
 def revoke_key(
@@ -162,27 +152,42 @@ def create_org_command(
         bool,
         typer.Option(
             "--platform-admin/--no-platform-admin",
-            help="Issue a platform-admin key (default). Use --no-platform-admin for tenants.",
+            help="Make the first key a platform-admin key. Default: --no-platform-admin.",
         ),
-    ] = True,
+    ] = False,
+    scope: admin_keys_cli.ScopeOption = None,
 ) -> None:
     """Create an additional org and its key; print the key exactly once.
 
-    The key is a platform-admin key by default. --no-platform-admin is recommended for tenant
-    organizations: a platform-admin key passes the platform check on PUT /v1/org/quota, so a
-    tenant holding one could change its own quota.
+    The key is not a platform-admin key unless --platform-admin is given, because a
+    platform-admin key passes the platform check on PUT /v1/org/quota and a tenant holding one
+    could change its own quota. Set a tenant's quota from the host with set-quota instead.
+    --scope (repeatable) narrows the key's scopes, and without it the key holds every scope.
 
     Stdout is exactly the key. The org id, the key id and the key prefix go to stderr.
     """
-    _provision_and_print(org_name, org_slug, first_org=False, platform_admin=platform_admin)
+    _provision_and_print(
+        org_name, org_slug, first_org=False, platform_admin=platform_admin, scopes=scope
+    )
 
 
 def _provision_and_print(
-    org_name: str, org_slug: str, *, first_org: bool, platform_admin: bool = True
+    org_name: str,
+    org_slug: str,
+    *,
+    first_org: bool,
+    platform_admin: bool = True,
+    scopes: list[str] | None = None,
 ) -> None:
     """Provision an org and its key: the key on stdout, its identifiers and hints on stderr."""
     try:
-        issued = _provision(org_name, org_slug, first_org=first_org, platform_admin=platform_admin)
+        issued = _provision(
+            org_name,
+            org_slug,
+            first_org=first_org,
+            platform_admin=platform_admin,
+            scopes=admin_keys_cli.parse_scopes(scopes),
+        )
     except (SandfortError, ValueError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -201,15 +206,25 @@ def create_key_command(
     platform_admin: Annotated[
         bool, typer.Option("--platform-admin", help="Make it a platform-admin key.")
     ] = False,
+    scope: admin_keys_cli.ScopeOption = None,
 ) -> None:
-    """Issue a new org-wide key (full scope set) for an existing org; print it exactly once.
+    """Issue a new org-wide key for an existing org; print it exactly once.
 
     Recovery of a lost key: issue a new one, then revoke the old one. When the lost key was the
     bootstrap key or another platform-admin key, pass --platform-admin (only a platform-admin
     key can revoke one over the API) or revoke it from the host with revoke-key. Records an
-    api_key.created audit event in the org.
+    api_key.created audit event in the org. --scope (repeatable) narrows the key's scopes, for
+    example --scope audit:read for a monitor. Without it the key holds every scope.
     """
-    _run_and_print_key(lambda: create_key(org_slug, org_id, name, platform_admin=platform_admin))
+    _run_and_print_key(
+        lambda: admin_keys_cli.create_key(
+            org_slug,
+            org_id,
+            name,
+            platform_admin=platform_admin,
+            scopes=admin_keys_cli.parse_scopes(scope),
+        )
+    )
 
 
 @app.command("revoke-key")
@@ -413,22 +428,28 @@ def _echo_key_hints() -> None:
 
 
 def _provision(
-    org_name: str, org_slug: str, *, first_org: bool, platform_admin: bool = True
+    org_name: str,
+    org_slug: str,
+    *,
+    first_org: bool,
+    platform_admin: bool = True,
+    scopes: frozenset[Scope] = ALL_SCOPES,
 ) -> IssuedKey:
     _validate_org(org_name, org_slug)
     settings = _provisioning_settings()
     return asyncio.run(
         _provision_async(
-            settings, org_name, org_slug, first_org=first_org, platform_admin=platform_admin
+            settings,
+            org_name,
+            org_slug,
+            first_org=first_org,
+            platform_admin=platform_admin,
+            scopes=scopes,
         )
     )
 
 
-def _provisioning_settings() -> Settings:
-    settings = Settings.from_env()
-    if not settings.api_key_pepper:
-        raise ValidationFailed("SANDFORT_API_KEY_PEPPER must be set before provisioning")
-    return settings
+_provisioning_settings = admin_keys_cli.provisioning_settings
 
 
 def _validate_org(org_name: str, org_slug: str) -> None:
@@ -456,6 +477,7 @@ async def _provision_async(
     *,
     first_org: bool,
     platform_admin: bool = True,
+    scopes: frozenset[Scope] = ALL_SCOPES,
 ) -> IssuedKey:
     engine = create_engine(settings)
     try:
@@ -470,6 +492,7 @@ async def _provision_async(
                 org_slug,
                 created_via="bootstrap" if first_org else "create-org",
                 platform_admin=platform_admin,
+                scopes=scopes,
             )
             await uow.commit()
     finally:
@@ -496,6 +519,7 @@ async def _create_org_and_key(
     *,
     created_via: str,
     platform_admin: bool,
+    scopes: frozenset[Scope],
 ) -> IssuedKey:
     """Add the org, its default quota, its first key and their audit rows; the caller commits."""
     now = SystemClock().now()
@@ -507,7 +531,7 @@ async def _create_org_and_key(
         name=BOOTSTRAP_KEY_NAME,
         prefix=generated.prefix,
         secret_hash=generated.secret_hash,
-        scopes=ALL_SCOPES,
+        scopes=scopes,
         is_platform_admin=platform_admin,
         created_by=BOOTSTRAP_ACTOR,
         created_at=now,
@@ -526,39 +550,6 @@ async def _create_org_and_key(
         default_quota=default_quota,
     )
     return IssuedKey(generated.key, org.id, key.id, key.prefix)
-
-
-async def _create_key_async(
-    settings: Settings, org_slug: str | None, org_id: str | None, name: str, platform_admin: bool
-) -> str:
-    engine = create_engine(settings)
-    try:
-        async with UnitOfWork(create_session_factory(engine)) as uow:
-            if org_slug is not None:
-                org = await uow.orgs.get_by_slug(org_slug)
-            else:
-                org = await uow.orgs.get(org_id or "")
-            if org is None:
-                raise NotFound(f"unknown organisation {org_slug or org_id}")
-            generated = generate_api_key(settings.api_key_pepper)
-            now = SystemClock().now()
-            key = ApiKey(
-                id=new_api_key_id(),
-                org_id=org.id,
-                name=name,
-                prefix=generated.prefix,
-                secret_hash=generated.secret_hash,
-                scopes=ALL_SCOPES,
-                is_platform_admin=platform_admin,
-                created_by=BOOTSTRAP_ACTOR,
-                created_at=now,
-            )
-            await uow.api_keys.add(key)
-            await record_key_created(uow, key, actor_id=BOOTSTRAP_ACTOR)
-            await uow.commit()
-    finally:
-        await engine.dispose()
-    return generated.key
 
 
 def _read_heads(path: Path) -> list[SignedHead]:
@@ -802,6 +793,9 @@ async def _label_rows(
         if len(page) < REPAIR_PAGE_SIZE:
             return
         cursor = page[-1][0]
+
+
+admin_keys_cli.register(app)
 
 
 if __name__ == "__main__":

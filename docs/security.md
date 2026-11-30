@@ -252,13 +252,83 @@ strong runtime.
     the token out. Code can also keep running between calls and wait for the next
     credentialed operation, so one leaked token is not limited to one call. Treat every
     token you send as given to the sandbox code.
-  - **Push and pull are bound to the caller's host.** A credentialed push or pull must
-    carry `remote_url`. The server reads the repository's remote, refuses with 422
-    `UNPROCESSABLE` when its scheme or host differs from `remote_url`, and runs git
-    against `remote_url` itself, not the remote name. The helper answers only password
-    prompts for that host. A planted remote url or `insteadOf` rule therefore cannot send
-    the token to another host through git. This does not protect against the disclosure
-    described above.
+  - **Push and pull are bound to the caller's url.** A credentialed push or pull must
+    carry `remote_url`. The server reads the repository's remote and refuses with 422
+    `UNPROCESSABLE` when its scheme, host or path differs from `remote_url`. Host names
+    compare without regard to case and paths compare exactly. The server then lists the
+    repository's own git config and refuses with 422 when it sets a key under `url.`,
+    `http.`, `protocol.`, `credential.`, `include.`, `includeIf.`, `gpg.`, `hook.` or
+    `bundle.`, or sets `core.askPass`, `core.gitProxy`, `core.sshCommand`, `core.worktree`,
+    `core.alternateRefsCommand`, `fetch.bundleURI`, `pull.twohead`, `pull.octopus`, a merge
+    driver, a branch's `mergeOptions`, or a remote's `proxy`, `receivepack`, `uploadpack` or
+    `vcs`. The `hook.` section holds config-based hooks (`hook.<name>.command` with
+    `hook.<name>.event`, git 2.54 and newer), which run a program during a pull and which the
+    hooks path pin does not cover. A bundle uri makes git fetch a bundle first from a path of
+    the sandbox's choice on the bound host, and the helper is bound to the host and not the
+    path. It also refuses any `remote.<name>.*` key whose name contains `:`. Git looks a url
+    argument up as a remote name first, so a remote named after `remote_url` could point
+    the call at another path, and git itself does not accept such names. The answer does
+    not name the key or its value. Git then runs against `remote_url` itself. A
+    submodule's own config is not checked, so a credentialed push or pull runs with
+    `--no-recurse-submodules` and does not fetch, update or push submodules.
+  - **What the credentialed git call pins.** Every git exec of a credentialed clone, push
+    or pull (and the remote lookup and config listing before a push or pull) runs as
+    `env -u <name>... git -c <setting>...`. `env -u` removes `GIT_CONFIG`,
+    `GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_EXEC_PATH`, `GIT_TEMPLATE_DIR`,
+    `GIT_ALLOW_PROTOCOL`, `GIT_SSL_NO_VERIFY` and `GIT_TRACE_REDACT`, and also the names that
+    choose which repository git works on: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
+    `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_INDEX_FILE`,
+    `GIT_NAMESPACE`, `GIT_CEILING_DIRECTORIES` and `GIT_DISCOVERY_ACROSS_FILESYSTEM`. It
+    does so whether the image or the create request set them. So config passed through the
+    environment is neither checked nor used, the check and the call read the config of the
+    repository named by `path` and not of one the environment points at, and git uses its
+    own helpers. The global and system config are replaced by `/dev/null`. The `-c` settings,
+    which win over the repository config, turn off the credential helpers, file hooks (the hooks
+    path is `/dev/null`, under which no file can exist), fsmonitor, every proxy (an empty
+    `http.proxy` also makes git ignore `https_proxy` and the other proxy variables),
+    `core.alternateRefsCommand`, commit, tag and push signing, merge signature checks,
+    automatic gc and maintenance, and the use of a bundle uri that the server advertises
+    (`transfer.bundleURI=false`, which does not cover `fetch.bundleURI` from the repository
+    config, so that key is refused above). They set every gpg program to `/dev/null`, so no `gpg`
+    runs, also not one planted on `PATH` when a signed tag is merged. They force TLS
+    verification and allow only the https transport (and http when the url is http).
+    `GIT_EDITOR` and `GIT_SEQUENCE_EDITOR` are set to `:`, git's no-op editor, so a pull
+    with `pull.rebase=interactive` opens no editor. A credentialed clone passes
+    `--template=` and so copies no template config or hooks into the new repository, and
+    it reads no repository config. The helper answers only git's exact password prompt for
+    that host, with the credential's username or no username. For a clone it also answers
+    for the username written in the clone url. A url rewrite, proxy, TLS or transport
+    setting, a bundle uri, or a command-running key listed here (config-based hooks
+    included), written into the repository, submodule or template config before the call
+    therefore cannot send the token to another host, through another proxy, to another path
+    on the bound host through a bundle fetch, or to a program git starts. A `filter.*` driver is the
+    exception, see the next item. `GIT_` names are not reserved at
+    sandbox create. The credentialed calls clear the `GIT_` names listed above instead,
+    which also covers an image's `ENV`. These calls need an `env` program in the image (coreutils or busybox).
+  - **What the binding does not cover.** Code that runs during the call can change the
+    repository config after the check, read the helper or replace `git`, as described
+    above. The same holds for files git uses on its own, which a root sandbox can
+    rewrite: the `git` binary, the programs in its exec path (for example
+    `git-remote-https`) and the system CA bundle. Filter settings (`filter.*`) are not
+    refused or pinned, because repositories that use Git LFS set them. A
+    `filter.<name>.smudge`, `.clean` or `.process` command in the repository config,
+    applied through any attributes source (`.gitattributes`, `.git/info/attributes`, a
+    file named by `core.attributesFile`, `attr.tree` or `GIT_ATTR_SOURCE`), therefore runs during a pull (merge, rebase or checkout) as the
+    sandbox user with the helper in reach, and can send the token to any host the sandbox
+    reaches. No process has to keep running in the sandbox for this: config and an
+    attributes file written before the call are enough. A clone runs no filter, since it
+    reads no config. Environment names that are not cleared still apply: `GIT_SSL_CAINFO`
+    and `GIT_SSL_CAPATH`, and also `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH` and `LD_AUDIT`.
+    An image `ENV` or a create env that sets one of these can run another program in place
+    of `env` or `git`, or load code into them, on every credentialed call. This also works
+    for a sandbox that does not run as root, and no process has to keep running. The proxy variables do not apply: the empty
+    `http.proxy` pin turns off every proxy for a credentialed call, also one set in the
+    environment. On a sandbox with an `egress_allowlist`, whose only way out is the egress
+    proxy named in `https_proxy`, a credentialed clone, push or pull therefore connects
+    directly instead of through that proxy and most likely fails. No test covers that case
+    yet. A
+    partial clone's promisor remote that names another path on the bound host can receive
+    the token for a lazy fetch, since the helper is bound to the host and not the path.
   - **A snapshot taken during the operation can contain the token.** The helper lives in
     `/tmp/.sandfort-git/`, which is part of the sandbox root filesystem, and a snapshot
     commit (`POST /v1/snapshots/from-sandbox`) pauses the container but copies that

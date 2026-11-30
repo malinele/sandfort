@@ -9,12 +9,14 @@ step whether the operation succeeded or not. The token never reaches an argv, an
 environment, an audit row or an error message: ``redact`` scrubs it (and the helper path)
 from any text the git service surfaces. Credential objects live for one call only.
 
-The script answers only a password prompt that names the expected host (derived from the
-operation's remote url and baked in as a literal). Every other prompt, including username
-prompts and prompts for other hosts, prints nothing and exits non-zero; the username
-travels as ``credential.username`` config instead (see ``toolbox.git``). For push and
-pull the expected host comes from the caller's ``remote_url``, never from the repository
-config inside the sandbox (``require_same_target``).
+The script answers only git's exact password prompt for the expected host, with the
+caller's username or with none (for a clone, also with the username written in the clone
+url). Each prompt is baked in as a fully quoted literal, with no wildcard. Every other
+prompt, including username prompts, prompts for other hosts and prompts with extra text,
+prints nothing and exits non-zero. The username travels as ``credential.username`` config
+instead (see ``toolbox.git``). For push and pull the expected host comes from the caller's
+``remote_url``, never from the repository config inside the sandbox, and that config must
+name the same scheme, host and path (``require_same_target``).
 
 Residual risk, stated plainly: any process inside the sandbox can still read the token
 file during the operation window, because the script (and so the token) lives in the
@@ -35,7 +37,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Protocol
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from sandfort.drivers.base import ExecRequest, ExecResult, SandboxDriver
 from sandfort.drivers.errors import DriverError
@@ -111,36 +113,62 @@ def remote_base(url: str) -> str:
 
 
 def require_same_target(resolved: str, expected: str) -> None:
-    """Refuse unless ``resolved`` (read from the sandbox) names the caller's scheme and host.
+    """Refuse unless ``resolved`` (read from the sandbox) names the caller's url.
 
     ``expected`` is the caller's ``remote_url``; ``resolved`` is what the repository config
     inside the sandbox says the remote is, which sandbox code controls. Scheme and
-    ``host[:port]`` compare case-insensitively; the resolved value is never echoed.
+    ``host[:port]`` compare case-insensitively, the path compares exactly (no ``.git`` or
+    trailing-slash normalization) and userinfo is ignored. The resolved value is never
+    echoed.
     """
     scheme, host = _target(expected)
     try:
         found_scheme, found_host = _target(resolved)
-    except Unprocessable:
-        found_scheme = found_host = ""
-    if (found_scheme, found_host.lower()) != (scheme, host.lower()):
+        found_path = urlsplit(resolved).path
+    except (Unprocessable, ValueError):
+        found_scheme = found_host = found_path = ""
+    found = (found_scheme, found_host.lower(), found_path)
+    if found != (scheme, host.lower(), urlsplit(expected).path):
         raise Unprocessable(
-            "the repository's remote url host does not match remote_url",
+            "the repository's remote url does not match remote_url "
+            "(scheme, host and path must be equal)",
             details={"field": "remote_url"},
         )
+
+
+def _prompt(scheme: str, host: str, username: str | None) -> str:
+    """Git's password prompt for ``scheme://[username@]host``, byte for byte."""
+    user = "" if username is None else f"{username}@"
+    return f"Password for '{scheme}://{user}{host}': "
+
+
+def _url_username(url: str) -> tuple[str, ...]:
+    """The percent-decoded username written in ``url``, if any (git prompts with it)."""
+    try:
+        netloc = urlsplit(url).netloc
+    except ValueError:
+        return ()
+    if "@" not in netloc:
+        return ()
+    name = unquote(netloc.rpartition("@")[0].partition(":")[0])
+    return (name,) if name and not _CONTROL.search(name) else ()
 
 
 def render_askpass(credential: Credential, url: str) -> bytes:
     """The helper script: git calls it with the prompt text as ``$1``.
 
-    Only ``Password for '<scheme>://[user@]<host>'`` for the host of ``url`` is answered.
+    Only the exact prompts ``Password for '<scheme>://<host>': `` and the same with the
+    credential's username (or the username written in ``url``) are answered. Every case
+    pattern is fully quoted, so ``sh`` matches it literally.
     """
     scheme, host = _target(url)
-    plain = _shell_quote(f"Password for '{scheme}://{host}'")
-    userinfo = _shell_quote(f"Password for '{scheme}://") + "*" + _shell_quote(f"@{host}'")
+    names = dict.fromkeys((credential.username, *_url_username(url)))
+    prompts = [_prompt(scheme, host, None), *(_prompt(scheme, host, n) for n in names)]
+    patterns = "|".join(_shell_quote(prompt) for prompt in prompts)
     lines = [
         "#!/bin/sh",
         'case "$1" in',
-        f"  {plain}*|{userinfo}*) printf '%s\\n' {_shell_quote(credential.token)} ;;",
+        f"  {patterns}) printf '%s\\n' {_shell_quote(credential.token)} ;;",
         "  *) exit 1 ;;",
         "esac",
     ]

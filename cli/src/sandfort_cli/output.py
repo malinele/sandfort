@@ -1240,7 +1240,11 @@ def never_sent(exc: BaseException) -> bool:
         return True
     if isinstance(exc, RequestTimedOut):
         return not exc.request_sent
-    return isinstance(exc, TransportError) and isinstance(exc.__cause__, httpx.ConnectError)
+    # ``getattr``: the CLI also runs on an older SDK, whose TransportError has no cause_type.
+    return isinstance(exc, TransportError) and (
+        getattr(exc, "cause_type", None) == "ConnectError"
+        or isinstance(exc.__cause__, httpx.ConnectError)
+    )
 
 
 def error_payload(exc: SandfortSDKError | CliError, hint: str | None = None) -> dict[str, Any]:

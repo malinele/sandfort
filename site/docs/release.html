@@ -50,6 +50,9 @@ The license is source-available (FSL-1.1-Apache-2.0); see <code>LICENSE.md</code
 <ul>
 <li>Run the probe in &quot;Edge transport policy&quot; (<code>docs/operations.md</code>) and match its expected output.</li>
 </ul>
+<p>Run the load profile alone on an idle host once per release:
+<code>.venv/bin/python -m pytest -q -m load tests/load/test_load_profile.py -s</code>. It is left out of the
+default run because it measures latency and fails when other work shares the host.</p>
 <h2 id="how-artifacts-are-built-and-signed">How artifacts are built and signed<a class="anchor" href="#how-artifacts-are-built-and-signed" aria-label="Link to section: How artifacts are built and signed">#</a></h2>
 <p><code>deploy/release-wheels.sh &lt;tag&gt; [out-dir]</code> does the whole job. The output directory defaults to
 <code>dist/&lt;tag&gt;</code>. The maintainer runs it with the signing key in the environment:</p>

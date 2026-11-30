@@ -97,7 +97,7 @@ def _connect_error(exc: Exception, token: str) -> TransportError:
     detail = f"{type(exc).__name__}: {exc}"
     for secret in (token, quote_plus(token), quote(token, safe="")):
         detail = detail.replace(secret, "***")
-    return TransportError(f"pty websocket connect failed: {detail}")
+    return TransportError(f"pty websocket connect failed: {detail}", cause_type=type(exc).__name__)
 
 
 def exit_code_from_close(code: int | None) -> int | None:
@@ -141,14 +141,16 @@ def _open(url: str, token: str) -> sync_ws.ClientConnection:
     try:
         return sync_ws.connect(url, legacy=True, logger=TokenRedactingLogger(token))
     except (WebSocketException, OSError) as exc:
-        raise _connect_error(exc, token) from None  # the cause may carry the token-bearing url
+        failure = _connect_error(exc, token)
+    raise failure  # after the handler: __cause__ and __context__ must not hold the token url
 
 
 async def _aopen(url: str, token: str) -> async_ws.ClientConnection:
     try:
         return await async_ws.connect(url, logger=TokenRedactingLogger(token))
     except (WebSocketException, OSError) as exc:
-        raise _connect_error(exc, token) from None
+        failure = _connect_error(exc, token)
+    raise failure
 
 
 class PtySession:

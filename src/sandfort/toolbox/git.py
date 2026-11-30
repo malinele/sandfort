@@ -7,11 +7,17 @@ writes its audit row before the driver is touched (intent-then-act); audit detai
 the url or remote with any userinfo stripped and never a credential. Credentialed clone,
 push and pull run inside ``ephemeral_askpass``: the helper exists only around that one git
 exec, sandbox credential helpers are disabled for it, and surfaced text is ``redact``-ed.
-Credentialed execs are also hardened against sandbox-written config: hooks, fsmonitor and
-proxies are off, TLS verification is forced, url rewriting for the target is pinned, and
-the global and system git config are replaced by a null file for that one exec. A
-credentialed push or pull is bound to the caller's ``remote_url``: the repository's remote
-must name the same host and git receives that url, not the remote name.
+Credentialed execs are also hardened against sandbox-written config and env
+(``toolbox.git_hardening``): they run under ``env -u`` for the git env names that would
+add, hide or override config, with command-line pins for hooks, fsmonitor, proxy, TLS,
+alternate refs, signing, gpg programs, automatic maintenance and transports, a no-op
+editor, and a null global and system config. A credentialed clone also skips templates.
+Command-line settings do not beat url-scoped repository keys, so a credentialed push or
+pull first lists the repository config and refuses (422) keys that can redirect the
+credential or run a program (``toolbox.git_config_guard``). A credentialed push or pull is
+bound to the caller's ``remote_url``: the repository's remote must name the same scheme,
+host and path, and git receives that url, not the remote name, and never recurses into
+submodules.
 """
 
 import re
@@ -27,6 +33,7 @@ from sandfort.drivers.base import ExecRequest, ExecResult, SandboxDriver
 from sandfort.drivers.errors import DriverTimeout
 from sandfort.errors import OPERATION_FAILED, Conflict, Unprocessable, no_container_conflict
 from sandfort.toolbox.fs import Actor, AuditSink
+from sandfort.toolbox.git_config_guard import config_list_argv, refuse_unsafe_config
 from sandfort.toolbox.git_credentials import (
     Credential,
     ephemeral_askpass,
@@ -36,6 +43,13 @@ from sandfort.toolbox.git_credentials import (
     strip_userinfo,
     validate_credential,
 )
+from sandfort.toolbox.git_hardening import (
+    EDITOR_ENV,
+    HARDENING_OVERRIDES,
+    ISOLATED_CONFIG_ENV,
+    credential_overrides,
+    isolated,
+)
 from sandfort.toolbox.guards import load_started_sandbox
 from sandfort.toolbox.paths import normalize_path
 
@@ -44,27 +58,10 @@ LOCAL_TIMEOUT_S = 60.0
 REMOTE_TIMEOUT_S = 600.0
 OUTPUT_BYTES = 1024 * 1024
 ERROR_EXCERPT_CHARS = 500
-NO_CREDENTIAL_HELPER = ("-c", "credential.helper=")
-NO_HOOKS_PATH = "/nonexistent/sandfort-no-hooks"
-# Config overrides for every credentialed exec (before the target-specific ones below).
-HARDENING_OVERRIDES = (
-    *NO_CREDENTIAL_HELPER,
-    "-c",
-    f"core.hooksPath={NO_HOOKS_PATH}",
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "http.sslVerify=true",
-    "-c",
-    "http.proxy=",
-)
-# Sandbox-written global config and the system config must not inject settings.
-ISOLATED_CONFIG_ENV: Mapping[str, str] = {
-    "GIT_CONFIG_GLOBAL": "/dev/null",
-    "GIT_CONFIG_NOSYSTEM": "1",
-}
+__all__ = ["HARDENING_OVERRIDES", "ISOLATED_CONFIG_ENV", "GitToolbox", "credential_overrides"]
 # Remote operations never wait on a terminal prompt: without a credential they fail fast.
 REMOTE_ENV: Mapping[str, str] = {"GIT_TERMINAL_PROMPT": "0"}
+_LISTING_ENV: Mapping[str, str] = {**REMOTE_ENV, **ISOLATED_CONFIG_ENV}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # Commit runs with untranslated messages so the English markers below always match.
 COMMIT_LOCALE_ENV: Mapping[str, str] = {"LC_ALL": "C", "LANGUAGE": "C"}
@@ -88,9 +85,12 @@ GIT_MISSING_MESSAGE = (
     "create the sandbox from an image that has git, for example snapshot python:3.12"
 )
 COMMAND_NOT_FOUND_EXIT_CODE = 127
-# The runner's own line, or a shell's ("sh: 1: git: not found", "bash: git: command not found").
+# The runner's own line, a shell's ("sh: 1: git: not found", "bash: git: command not found"),
+# or the isolating ``env`` prefix's (coreutils, busybox and BSD wording).
 _GIT_NOT_FOUND = re.compile(
-    r"^(?:command not found: git|(?:[^:\n]+: )*git: (?:command )?not found)$", re.MULTILINE
+    r"^(?:command not found: git|(?:[^:\n]+: )*git: (?:command )?not found"
+    r"|env: (?:can't execute )?'?git'?: No such file or directory)$",
+    re.MULTILINE,
 )
 
 
@@ -147,26 +147,11 @@ def _check_files(files: Sequence[str]) -> list[str]:
 # -- argv builders -------------------------------------------------------------------
 
 
-def credential_overrides(url: str, username: str) -> list[str]:
-    """Config overrides for a credentialed exec against ``url``.
-
-    The username is config (not an askpass answer); the target's own url prefix is pinned
-    with an identity ``insteadOf`` rule so a shorter rewrite of its scheme cannot win.
-    """
-    base = remote_base(url)
-    return [
-        *HARDENING_OVERRIDES,
-        "-c",
-        f"credential.username={username}",
-        "-c",
-        f"url.{base}.insteadOf={base}",
-    ]
-
-
 def clone_argv(
     url: str, target: str, *, branch: str | None, depth: int | None, overrides: Sequence[str] = ()
 ) -> list[str]:
-    argv = [GIT, *overrides, "clone"]
+    """A credentialed clone (``overrides`` given) copies no template dir into the new repo."""
+    argv = [GIT, *overrides, "clone", *(["--template="] if overrides else [])]
     if branch is not None:
         argv += ["--branch", branch]
     if depth is not None:
@@ -361,10 +346,10 @@ class GitToolbox:
             hidden = (credential.token, askpass.path)
             result = await self._run(
                 sandbox,
-                argv_for(overrides),
+                isolated(argv_for(overrides)),
                 action=action,
                 timeout_s=REMOTE_TIMEOUT_S,
-                env={**REMOTE_ENV, **ISOLATED_CONFIG_ENV, **askpass.env},
+                env={**REMOTE_ENV, **ISOLATED_CONFIG_ENV, **EDITOR_ENV, **askpass.env},
                 hidden=hidden,
             )
             return _text(result, hidden)
@@ -377,10 +362,8 @@ class GitToolbox:
         if ":" in remote:  # ref names cannot contain ':', so this is a url
             return remote
         push = ["--push"] if action == "push" else []
-        argv = [GIT, "-C", repo, *HARDENING_OVERRIDES, "remote", "get-url", *push, remote]
-        result = await self._run(
-            sandbox, argv, action="remote-url", env={**REMOTE_ENV, **ISOLATED_CONFIG_ENV}
-        )
+        argv = isolated([GIT, "-C", repo, *HARDENING_OVERRIDES, "remote", "get-url", *push, remote])
+        result = await self._run(sandbox, argv, action="remote-url", env=_LISTING_ENV)
         return result.stdout.decode(errors="replace").strip()
 
     # -- operations ----------------------------------------------------------------------
@@ -515,8 +498,8 @@ class GitToolbox:
     ) -> GitOutput:
         """``push`` or ``pull`` of ``remote`` (and ``branch`` when given).
 
-        With ``remote_url`` the repository's remote must name the same scheme and host
-        (422 otherwise) and git is handed the caller's url, so sandbox config cannot
+        With ``remote_url`` the repository's remote must name the same scheme, host and
+        path (422 otherwise) and git is handed the caller's url, so sandbox config cannot
         redirect where the credential goes. A credential requires ``remote_url``.
         """
         repo = normalize_path(path)
@@ -533,11 +516,18 @@ class GitToolbox:
         if bound is not None:
             resolved = await self._remote_url(sandbox, repo, target.remote, action)
             require_same_target(resolved, bound)
+        if target.credential is not None:  # url-scoped repo keys beat ``-c`` (B69)
+            listed = await self._run(
+                sandbox, config_list_argv(GIT, repo), action="config-check", env=_LISTING_ENV
+            )
+            refuse_unsafe_config(listed.stdout, truncated=listed.truncated)
 
         def argv_for(overrides: Sequence[str]) -> list[str]:
             refs = [] if target.branch is None else [target.branch]
             where = target.remote if bound is None else bound
-            return [GIT, "-C", repo, *overrides, action, where, *refs]
+            # A submodule's own config is never listed, so a credentialed call never recurses.
+            flags = ["--no-recurse-submodules"] if target.credential is not None else []
+            return [GIT, "-C", repo, *overrides, action, *flags, where, *refs]
 
         output = await self._remote(
             sandbox, argv_for, action=action, credential=target.credential, url=bound or ""

@@ -55,7 +55,8 @@ you do not receive the source code at this stage.
   exactly once and cannot be recovered later; the server stores only a salted hash. Save it in your
   secret manager when you open the link. If you lose it, write to `office@sandfort.dev` for a new one.
   The beta key is an organization admin key. For automation, create a narrower key and keep the
-  admin key out of CI. A key holds some of these 12 scopes: `org:read`, `sandboxes:read`,
+  admin key out of CI.
+  See "Mint a working key first" below. A key holds some of these 12 scopes: `org:read`, `sandboxes:read`,
   `sandboxes:write`, `toolbox:use`, `snapshots:read`, `snapshots:write`, `volumes:read`,
   `volumes:write`, `api_keys:admin`, `webhooks:write`, `usage:read` and `audit:read`. A key can only
   grant scopes its creator holds. A scope covers an action, not a single sandbox. A `toolbox:use`
@@ -80,6 +81,33 @@ you do not receive the source code at this stage.
   shasum -a 256 -c SHA256SUMS
   ```
 
+### Mint a working key first
+
+The key from your one-time link is your organization's admin key. It holds all 12 scopes,
+`api_keys:admin` and `audit:read` included. Keep it in your secret manager and use it to mint and
+revoke keys and to read audit events, not in an agent loop or in CI. Give your agent a working key
+with only the scopes it needs:
+
+```bash
+sandfort key create agent -s sandboxes:read -s sandboxes:write -s toolbox:use \
+  -s snapshots:read -s snapshots:write -s volumes:read -s volumes:write -s org:read -s usage:read
+```
+
+```python
+agent = client.create_api_key(
+    "agent",
+    ["sandboxes:read", "sandboxes:write", "toolbox:use", "snapshots:read", "snapshots:write",
+     "volumes:read", "volumes:write", "org:read", "usage:read"],
+)
+print(agent.key)        # store it now, it is not shown again
+```
+
+The working key cannot mint keys, read audit events or manage webhooks. Add `webhooks:write` when
+the agent manages endpoints, or add `sandbox_labels` to limit it to some sandboxes (see "Keys
+limited to labelled sandboxes"). A key minted with the admin key names it in `created_by`. A plain
+revoke of the admin key leaves the working key valid, and a revoke with cascade revokes it too (see
+"A leaked key").
+
 ### Scopes and what they allow
 
 Every authenticated route requires exactly one scope. A missing scope answers 403 and lists it
@@ -96,7 +124,7 @@ Every authenticated route requires exactly one scope. A missing scope answers 40
 | `volumes:read` | List and get volumes |
 | `volumes:write` | Create and delete volumes |
 | `api_keys:admin` | Create, list and revoke API keys; add, change and remove organization members; `PUT /v1/org/quota` (that call also needs a platform-admin key, so it is not available to a partner key) |
-| `webhooks:write` | All `/v1/webhooks` routes, including list, deliveries and redeliver |
+| `webhooks:write` | All `/v1/webhooks` routes, including list, deliveries and redeliver. An org-wide key only, a key with `sandbox_labels` gets 403 |
 | `usage:read` | `GET /v1/org/usage` (a key with `sandbox_labels` sees only its own sandboxes) |
 | `audit:read` | `GET /v1/audit-events`, `/v1/audit-events/export`, `/v1/audit-events/verify`; an org-wide key only, a key with `sandbox_labels` gets 403 |
 
@@ -303,6 +331,49 @@ scope.
 `create_api_key(..., max_sandboxes=...)` without `sandbox_labels` raises `ValueError` ("'max_sandboxes'
 needs a non-empty 'sandbox_labels'") in the SDK before any request is sent; the REST API answers
 the same mistake with 422. An empty `name` or an empty `scopes` list also raises `ValueError`.
+
+#### Rotating a key
+
+There is no rotate call. Mint the replacement with the same scopes and labels, move your code to
+it, then revoke the old key without `--cascade`:
+
+```bash
+sandfort key create ci-runner-2 -s sandboxes:read -s sandboxes:write -s toolbox:use
+sandfort key revoke key_...            # the old key, keys it minted stay valid
+```
+
+Mint the replacement with an admin key that is not the old key, such as the key from your one-time
+link. A key minted by a key that expires must expire no later than its creator, and the create
+answers 422 and names the bound otherwise. A revoke with cascade revokes every key that the revoked
+key minted, even when the revoked key was revoked earlier, so a replacement minted by the old key
+dies if anyone later runs `sandfort key revoke <old id> --cascade`.
+
+#### A leaked key
+
+Revoke a leaked key with cascade, so every key it minted is revoked in the same call:
+
+```bash
+sandfort key revoke key_... --cascade
+```
+
+```python
+revoked = client.revoke_api_key("key_...", cascade=True)
+print([k.id for k in revoked.dependants])    # the descendants revoked with it
+```
+
+In REST it is `DELETE /v1/api-keys/{id}?cascade=true`. Without cascade the keys it minted keep
+working, and the answer lists them under `dependants`. Then check what is left with an org-wide
+admin key: `sandfort --json key list --status active` shows `created_by` on each key, and no active
+key should name the leaked id. To see what the leaked key did, list its audit events with
+`sandfort audit list --actor key_...` (REST `GET /v1/audit-events?actor_id=key_...`). A cascade
+revokes API keys only, so go through the audit events of the leaked key and undo what they show.
+A webhook endpoint it created (`webhook.endpoint_created`) keeps receiving the events of every
+sandbox in the organization until you delete it. A preview token it minted
+(`sandbox.preview_token_created`) cannot be revoked and lasts up to 7 days, so stop the sandbox it
+names or delete the sandbox. The preview proxy refuses a sandbox that is not started, so a stop
+ends the use of the token until the sandbox starts again and a delete ends it for good. Reverse any
+member change and any SCIM token it made as well. A cascade revoke of the key from your one-time link also revokes every key minted with it, a new admin key
+included, so ask the maintainer for a new key first (section 1).
 
 #### Per-key sandbox cap
 
@@ -2436,6 +2507,12 @@ sandfort sandbox isolation
 
 In REST the field is `isolation` on create and on every sandbox response.
 
+The tiers contain the code but do not hide the sandbox from it: a sandbox shows traces of its tier,
+such as the kernel version, and on `gvisor` a `/.dockerenv` file and a `/dev/fuse` node whose
+`mount` call is refused. The full list is in [Contained, not
+hidden](https://docs.sandfort.dev/isolation-tiers.html#contained-not-hidden) on the isolation tiers
+page.
+
 How the `gvisor` tier behaves differently from `container`:
 
 - `uname -r` inside the sandbox reports a gVisor kernel (`4.19.0-gvisor`), not the host's.
@@ -2797,6 +2874,15 @@ In the CLI, `VOLUME:PATH` mounts read-write and `VOLUME:PATH:ro` mounts read-onl
 accepted too). In REST the field is `"volumes": [{"volume_id": "...", "mount_path": "/data",
 "read_only": true}]`. An upload, a mkdir, a delete or a move on a read-only mount answers 409
 `READ_ONLY_PATH`.
+
+**One volume, several sandboxes.** Any number of sandboxes can mount the same volume at the same
+time, and each of those mounts can be read-write. Every mount points at the same Docker volume, so
+there is no copy per sandbox, no copy-on-write and no locking. A file written in one sandbox can be
+read in the others, and two sandboxes that write the same file race. A test checks this on the
+`container` tier, and how soon a write shows up under `gvisor` and `microvm` is not measured. A key
+without `sandbox_labels` can mount any volume of the organization read-write, into sandboxes of any
+label scope. Set `read_only: true` on every mount where code in one sandbox must not change files
+that another sandbox reads or runs.
 
 **Mount paths.** A mount path must be a visible, normalised, absolute path: it starts with `/`,
 has no trailing slash, no empty segment (`//`), no `.` or `..` segment, and no invisible
@@ -3815,8 +3901,12 @@ good. Previews of a public sandbox need no token, so for them only the sandbox s
     `group_by=label:<key>` splits the totals. A key with `sandbox_labels` sees only its own
     sandboxes and label groups. Metering records allocation; it does not imply billing. See "Usage
     report" under "First sandbox in five minutes".
-  - *Webhooks* (scope `webhooks:write`): events such as `sandbox.created`, `sandbox.stopped`,
-    `sandbox.error`, `snapshot.created` and `quota.exceeded`. A `sandbox.error` event is sent once
+  - *Webhooks* (scope `webhooks:write`, an org-wide key only: a key with `sandbox_labels` gets
+    403): the server emits five event types, all for
+    sandboxes: `sandbox.created`, `sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and
+    `sandbox.error`. Snapshot, volume and quota events and `sandbox.auto_stopped` are not emitted
+    yet, and a filter for one of them is accepted but matches nothing. An auto stop arrives as
+    `sandbox.stopped` with `stop_cause` `auto_stop`. A `sandbox.error` event is sent once
     when a sandbox enters the state `error`; its payload has `sandbox_id`, `state`, `reason` (the
     sandbox's `error_reason`) and `error_code` (see the `error_code` table above), so branch on
     the code. The key is `reason` in the event and `error_reason` on the sandbox object. The
@@ -3888,7 +3978,7 @@ good. Previews of a public sandbox need no token, so for them only the sandbox s
     Delivery is at least once and a redelivery repeats the event, so deduplicate on the
     `webhook-id` header.
 
-    **Webhooks from the CLI.** The `sandfort webhook` group needs the `webhooks:write` scope.
+    **Webhooks from the CLI.** The `sandfort webhook` group needs the `webhooks:write` scope and a key without sandbox labels.
     Add the global `--json` before the group name for machine-readable output.
 
     ```bash

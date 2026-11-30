@@ -212,7 +212,8 @@ def _event(frame: SseFrame, response: httpx.Response | None) -> OutputChunk | Ce
 
 def _read_error(exc: httpx.HTTPError, response: httpx.Response) -> TransportError:
     """The :class:`TransportError` of a broken read, with the ``x-request-id`` of ``response``."""
-    return TransportError(*stream_read_error(exc).args, request_id=_request_id(response))
+    read = stream_read_error(exc)
+    return TransportError(*read.args, request_id=_request_id(response), cause_type=read.cause_type)
 
 
 class CellStream:
@@ -260,7 +261,10 @@ class CellStream:
             for chunk in self._response.iter_bytes():
                 yield from decoder.feed(chunk)
         except httpx.HTTPError as exc:
-            raise _read_error(exc, self._response) from exc
+            failure = _read_error(exc, self._response)
+        else:
+            return
+        raise failure
 
     def _decode(self) -> Generator[OutputChunk | CellResult, None, None]:
         for frame in self._frames():
@@ -319,7 +323,10 @@ class AsyncCellStream:
                 for frame in decoder.feed(chunk):
                     yield frame
         except httpx.HTTPError as exc:
-            raise _read_error(exc, self._response) from exc
+            failure = _read_error(exc, self._response)
+        else:
+            return
+        raise failure
 
     async def _decode(self) -> AsyncGenerator[OutputChunk | CellResult, None]:
         async for frame in self._source:

@@ -35,7 +35,7 @@
 <div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide" aria-current="page">Connect guide</a><a href="/operations">Runbook</a><a href="/security">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a></nav></div>
 <main id="main">
 <div class="frame"><div class="doc has-toc">
-<details class="toc"><summary>On this page</summary><ul><li><a href="#1-what-you-receive-from-the-maintainer">1. What you receive from the maintainer</a><ul><li><a href="#scopes-and-what-they-allow">Scopes and what they allow</a></li><li><a href="#keys-limited-to-labelled-sandboxes">Keys limited to labelled sandboxes</a></li><li><a href="#managing-api-keys">Managing API keys</a></li></ul></li><li><a href="#2-install-the-sdks-mcp-server-and-cli">2. Install the SDKs, MCP server and CLI</a><ul><li><a href="#cli-in-five-commands">CLI in five commands</a></li><li><a href="#python-sdk">Python SDK</a></li><li><a href="#typescript-sdk-if-you-received-the-tarball">TypeScript SDK (if you received the tarball)</a></li><li><a href="#mcp-server">MCP server</a></li><li><a href="#command-line-if-you-received-the-cli-wheel">Command-line (if you received the CLI wheel)</a></li></ul></li><li><a href="#3-first-sandbox-in-five-minutes">3. First sandbox in five minutes</a><ul><li><a href="#what-the-default-image-contains">What the default image contains</a></li><li><a href="#retries-and-idempotent-create">Retries and idempotent create</a></li><li><a href="#running-code-output-limits-and-files">Running code, output limits and files</a></li><li><a href="#quotas">Quotas</a></li><li><a href="#usage-report">Usage report</a></li><li><a href="#what-stop-start-resize-reset-and-delete-keep">What stop, start, resize, reset and delete keep</a></li><li><a href="#resizing-a-stopped-sandbox">Resizing a stopped sandbox</a></li><li><a href="#resetting-a-sandbox">Resetting a sandbox</a></li><li><a href="#a-student-facing-run-code-button">A student-facing Run code button</a></li><li><a href="#course-and-grader-walkthrough">Course and grader walkthrough</a></li><li><a href="#network">Network</a></li><li><a href="#choosing-an-isolation-tier">Choosing an isolation tier</a></li><li><a href="#snapshots">Snapshots</a></li><li><a href="#volumes">Volumes</a></li><li><a href="#naming-rules">Naming rules</a></li><li><a href="#long-running-commands-and-the-exec-timeout">Long-running commands and the exec timeout</a></li><li><a href="#data-analysis">Data analysis</a></li><li><a href="#rest-api">REST API</a></li></ul></li><li><a href="#4-preview-urls">4. Preview URLs</a></li><li><a href="#5-beta-limits">5. Beta limits</a></li><li><a href="#6-support-and-what-we-ask">6. Support and what we ask</a><ul><li><a href="#status-and-incidents">Status and incidents</a></li><li><a href="#reporting-a-problem">Reporting a problem</a></li></ul></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#1-what-you-receive-from-the-maintainer">1. What you receive from the maintainer</a><ul><li><a href="#mint-a-working-key-first">Mint a working key first</a></li><li><a href="#scopes-and-what-they-allow">Scopes and what they allow</a></li><li><a href="#keys-limited-to-labelled-sandboxes">Keys limited to labelled sandboxes</a></li><li><a href="#managing-api-keys">Managing API keys</a></li></ul></li><li><a href="#2-install-the-sdks-mcp-server-and-cli">2. Install the SDKs, MCP server and CLI</a><ul><li><a href="#cli-in-five-commands">CLI in five commands</a></li><li><a href="#python-sdk">Python SDK</a></li><li><a href="#typescript-sdk-if-you-received-the-tarball">TypeScript SDK (if you received the tarball)</a></li><li><a href="#mcp-server">MCP server</a></li><li><a href="#command-line-if-you-received-the-cli-wheel">Command-line (if you received the CLI wheel)</a></li></ul></li><li><a href="#3-first-sandbox-in-five-minutes">3. First sandbox in five minutes</a><ul><li><a href="#what-the-default-image-contains">What the default image contains</a></li><li><a href="#retries-and-idempotent-create">Retries and idempotent create</a></li><li><a href="#running-code-output-limits-and-files">Running code, output limits and files</a></li><li><a href="#quotas">Quotas</a></li><li><a href="#usage-report">Usage report</a></li><li><a href="#what-stop-start-resize-reset-and-delete-keep">What stop, start, resize, reset and delete keep</a></li><li><a href="#resizing-a-stopped-sandbox">Resizing a stopped sandbox</a></li><li><a href="#resetting-a-sandbox">Resetting a sandbox</a></li><li><a href="#a-student-facing-run-code-button">A student-facing Run code button</a></li><li><a href="#course-and-grader-walkthrough">Course and grader walkthrough</a></li><li><a href="#network">Network</a></li><li><a href="#choosing-an-isolation-tier">Choosing an isolation tier</a></li><li><a href="#snapshots">Snapshots</a></li><li><a href="#volumes">Volumes</a></li><li><a href="#naming-rules">Naming rules</a></li><li><a href="#long-running-commands-and-the-exec-timeout">Long-running commands and the exec timeout</a></li><li><a href="#data-analysis">Data analysis</a></li><li><a href="#rest-api">REST API</a></li></ul></li><li><a href="#4-preview-urls">4. Preview URLs</a></li><li><a href="#5-beta-limits">5. Beta limits</a></li><li><a href="#6-support-and-what-we-ask">6. Support and what we ask</a><ul><li><a href="#status-and-incidents">Status and incidents</a></li><li><a href="#reporting-a-problem">Reporting a problem</a></li></ul></li></ul></details>
 <article class="prose">
 <h1 id="sandfort-hosted-beta-connect-guide">Sandfort hosted beta: connect guide<a class="anchor" href="#sandfort-hosted-beta-connect-guide" aria-label="Link to section: Sandfort hosted beta: connect guide">#</a></h1>
 <p>&gt; First time here? The <a href="https://docs.sandfort.dev/quickstart">quickstart</a> is one page:
@@ -64,7 +64,8 @@ you do not receive the source code at this stage.</p>
 exactly once and cannot be recovered later; the server stores only a salted hash. Save it in your
 secret manager when you open the link. If you lose it, write to <code>office@sandfort.dev</code> for a new one.
 The beta key is an organization admin key. For automation, create a narrower key and keep the
-admin key out of CI. A key holds some of these 12 scopes: <code>org:read</code>, <code>sandboxes:read</code>,
+admin key out of CI.
+See &quot;Mint a working key first&quot; below. A key holds some of these 12 scopes: <code>org:read</code>, <code>sandboxes:read</code>,
 <code>sandboxes:write</code>, <code>toolbox:use</code>, <code>snapshots:read</code>, <code>snapshots:write</code>, <code>volumes:read</code>,
 <code>volumes:write</code>, <code>api_keys:admin</code>, <code>webhooks:write</code>, <code>usage:read</code> and <code>audit:read</code>. A key can only
 grant scopes its creator holds. A scope covers an action, not a single sandbox. A <code>toolbox:use</code>
@@ -85,10 +86,28 @@ install, in the directory that holds them: first the signature, then the checksu
   -n sandfort-release -s SHA256SUMS.sig &lt; SHA256SUMS   # prints &quot;Good ...&quot; and exits 0
 shasum -a 256 -c SHA256SUMS</code></pre></div></li>
 </ul>
+<h3 id="mint-a-working-key-first">Mint a working key first<a class="anchor" href="#mint-a-working-key-first" aria-label="Link to section: Mint a working key first">#</a></h3>
+<p>The key from your one-time link is your organization&#x27;s admin key. It holds all 12 scopes,
+<code>api_keys:admin</code> and <code>audit:read</code> included. Keep it in your secret manager and use it to mint and
+revoke keys and to read audit events, not in an agent loop or in CI. Give your agent a working key
+with only the scopes it needs:</p>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 2" data-copy>Copy</button></div><pre class="code"><code>sandfort key create agent -s sandboxes:read -s sandboxes:write -s toolbox:use \
+  -s snapshots:read -s snapshots:write -s volumes:read -s volumes:write -s org:read -s usage:read</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 3" data-copy>Copy</button></div><pre class="code"><code>agent = client.create_api_key(
+    &quot;agent&quot;,
+    [&quot;sandboxes:read&quot;, &quot;sandboxes:write&quot;, &quot;toolbox:use&quot;, &quot;snapshots:read&quot;, &quot;snapshots:write&quot;,
+     &quot;volumes:read&quot;, &quot;volumes:write&quot;, &quot;org:read&quot;, &quot;usage:read&quot;],
+)
+print(agent.key)        # store it now, it is not shown again</code></pre></div>
+<p>The working key cannot mint keys, read audit events or manage webhooks. Add <code>webhooks:write</code> when
+the agent manages endpoints, or add <code>sandbox_labels</code> to limit it to some sandboxes (see &quot;Keys
+limited to labelled sandboxes&quot;). A key minted with the admin key names it in <code>created_by</code>. A plain
+revoke of the admin key leaves the working key valid, and a revoke with cascade revokes it too (see
+&quot;A leaked key&quot;).</p>
 <h3 id="scopes-and-what-they-allow">Scopes and what they allow<a class="anchor" href="#scopes-and-what-they-allow" aria-label="Link to section: Scopes and what they allow">#</a></h3>
 <p>Every authenticated route requires exactly one scope. A missing scope answers 403 and lists it
 (<code>details.missing_scopes</code>). There are 12 scopes; the table lists what each one guards.</p>
-<div class="tbl-wrap" role="region" aria-label="Table: Scopes and what they allow" tabindex="0"><table><thead><tr><th scope="col">Scope</th><th scope="col">What it allows</th></tr></thead><tbody><tr><td><code>org:read</code></td><td><code>GET /v1/org/quota</code>, <code>/v1/org/quota/recount</code>, <code>/v1/org/members</code>, <code>/v1/nodes</code></td></tr><tr><td><code>sandboxes:read</code></td><td>List and get sandboxes, sandbox logs, <code>GET /v1/isolation</code>, jobs</td></tr><tr><td><code>sandboxes:write</code></td><td>Create, patch, delete, start, stop, reset, resize, preview tokens</td></tr><tr><td><code>toolbox:use</code></td><td>Everything under <code>/v1/sandboxes/{id}/toolbox/</code>: exec, <code>code-run</code>, sessions, <code>code-contexts</code>, fs, git, PTY</td></tr><tr><td><code>snapshots:read</code></td><td>List, get and export snapshots, image build logs</td></tr><tr><td><code>snapshots:write</code></td><td>Register, create from a sandbox, delete snapshots, start image builds</td></tr><tr><td><code>volumes:read</code></td><td>List and get volumes</td></tr><tr><td><code>volumes:write</code></td><td>Create and delete volumes</td></tr><tr><td><code>api_keys:admin</code></td><td>Create, list and revoke API keys; add, change and remove organization members; <code>PUT /v1/org/quota</code> (that call also needs a platform-admin key, so it is not available to a partner key)</td></tr><tr><td><code>webhooks:write</code></td><td>All <code>/v1/webhooks</code> routes, including list, deliveries and redeliver</td></tr><tr><td><code>usage:read</code></td><td><code>GET /v1/org/usage</code> (a key with <code>sandbox_labels</code> sees only its own sandboxes)</td></tr><tr><td><code>audit:read</code></td><td><code>GET /v1/audit-events</code>, <code>/v1/audit-events/export</code>, <code>/v1/audit-events/verify</code>; an org-wide key only, a key with <code>sandbox_labels</code> gets 403</td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: Scopes and what they allow" tabindex="0"><table><thead><tr><th scope="col">Scope</th><th scope="col">What it allows</th></tr></thead><tbody><tr><td><code>org:read</code></td><td><code>GET /v1/org/quota</code>, <code>/v1/org/quota/recount</code>, <code>/v1/org/members</code>, <code>/v1/nodes</code></td></tr><tr><td><code>sandboxes:read</code></td><td>List and get sandboxes, sandbox logs, <code>GET /v1/isolation</code>, jobs</td></tr><tr><td><code>sandboxes:write</code></td><td>Create, patch, delete, start, stop, reset, resize, preview tokens</td></tr><tr><td><code>toolbox:use</code></td><td>Everything under <code>/v1/sandboxes/{id}/toolbox/</code>: exec, <code>code-run</code>, sessions, <code>code-contexts</code>, fs, git, PTY</td></tr><tr><td><code>snapshots:read</code></td><td>List, get and export snapshots, image build logs</td></tr><tr><td><code>snapshots:write</code></td><td>Register, create from a sandbox, delete snapshots, start image builds</td></tr><tr><td><code>volumes:read</code></td><td>List and get volumes</td></tr><tr><td><code>volumes:write</code></td><td>Create and delete volumes</td></tr><tr><td><code>api_keys:admin</code></td><td>Create, list and revoke API keys; add, change and remove organization members; <code>PUT /v1/org/quota</code> (that call also needs a platform-admin key, so it is not available to a partner key)</td></tr><tr><td><code>webhooks:write</code></td><td>All <code>/v1/webhooks</code> routes, including list, deliveries and redeliver. An org-wide key only, a key with <code>sandbox_labels</code> gets 403</td></tr><tr><td><code>usage:read</code></td><td><code>GET /v1/org/usage</code> (a key with <code>sandbox_labels</code> sees only its own sandboxes)</td></tr><tr><td><code>audit:read</code></td><td><code>GET /v1/audit-events</code>, <code>/v1/audit-events/export</code>, <code>/v1/audit-events/verify</code>; an org-wide key only, a key with <code>sandbox_labels</code> gets 403</td></tr></tbody></table></div>
 <p><code>GET /v1/nodes</code> (<code>org:read</code>) is for keys without sandbox labels: a key limited to labelled
 sandboxes gets 403 (&quot;node data is only for API keys without sandbox labels&quot;), because the node
 rows say where sandboxes run. <code>running_sandboxes</code> counts only the started sandboxes of your own
@@ -100,7 +119,7 @@ incidents&quot;). A key can only grant scopes its creator holds (403 <code>detai
 pairs). A key created with it only sees and acts on sandboxes whose labels contain all of
 those pairs. Create the key with the REST API, or with <code>client.create_api_key(...)</code> in the Python
 SDK (see &quot;Managing API keys&quot;):</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 2" data-copy>Copy</button></div><pre class="code"><code>curl -s &quot;$SANDFORT_BASE_URL/v1/api-keys&quot; \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 4" data-copy>Copy</button></div><pre class="code"><code>curl -s &quot;$SANDFORT_BASE_URL/v1/api-keys&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
   -d &#x27;{&quot;name&quot;:&quot;assistant-a&quot;,&quot;scopes&quot;:[&quot;sandboxes:read&quot;,&quot;sandboxes:write&quot;,&quot;toolbox:use&quot;],
        &quot;sandbox_labels&quot;:{&quot;team&quot;:&quot;a&quot;}}&#x27;</code></pre></div>
@@ -179,7 +198,7 @@ server on every answer: <code>revoked</code> once <code>revoked_at</code> is set
 at or before the time of the answer, otherwise <code>active</code>. <code>revoked</code> takes precedence over <code>expired</code>.
 <code>created_by</code> is the id of the key that created it. It is shown to org-wide keys only: a label-scoped
 key gets <code>created_by: null</code> on create, list and revoke.</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 3" data-copy>Copy</button></div><pre class="code"><code># Create: optional expires_at (ISO 8601 with a time zone), sandbox_labels and, with labels,
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 5" data-copy>Copy</button></div><pre class="code"><code># Create: optional expires_at (ISO 8601 with a time zone), sandbox_labels and, with labels,
 # max_sandboxes.
 curl -s &quot;$SANDFORT_BASE_URL/v1/api-keys&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
@@ -208,7 +227,7 @@ toolbox bodies for fs, git, process, PTY and sessions). A body that is not valid
 with the location <code>[&quot;body&quot;]</code> alone.</p>
 <p>The Python SDK does the same with <code>create_api_key</code> (it needs <code>api_keys:admin</code>; the plaintext key
 is on the returned object, field <code>key</code>, and nowhere else):</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 4" data-copy>Copy</button></div><pre class="code"><code>from datetime import datetime, timedelta, UTC
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 6" data-copy>Copy</button></div><pre class="code"><code>from datetime import datetime, timedelta, UTC
 
 created = client.create_api_key(
     &quot;student-7&quot;,
@@ -238,7 +257,7 @@ still loads. <code>revoked_at</code> and <code>expires_at</code> stay on the obj
 the field, <code>status</code> reads <code>&quot;active&quot;</code>, so use <code>revoked_at</code> and <code>expires_at</code> there. The CLI&#x27;s
 <code>key list</code> shows the same status in its STATUS column.</p>
 <p>The CLI (if you received the CLI wheel) has the same three operations under <code>sandfort key</code>:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 5" data-copy>Copy</button></div><pre class="code"><code># Create: the secret goes to stdout, a &quot;shown only once&quot; warning to stderr. --scope and --label
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 7" data-copy>Copy</button></div><pre class="code"><code># Create: the secret goes to stdout, a &quot;shown only once&quot; warning to stderr. --scope and --label
 # repeat; --max-sandboxes needs at least one --label (without one: usage error, exit 2);
 # --shared-volume-label KEY=VALUE (repeatable) shares volumes read-only and needs --label too;
 # --expires-at needs a time zone (a value that is not ISO 8601, or has no time zone, and a --label
@@ -263,6 +282,34 @@ scope.</p>
 <p><code>create_api_key(..., max_sandboxes=...)</code> without <code>sandbox_labels</code> raises <code>ValueError</code> (&quot;&#x27;max_sandboxes&#x27;
 needs a non-empty &#x27;sandbox_labels&#x27;&quot;) in the SDK before any request is sent; the REST API answers
 the same mistake with 422. An empty <code>name</code> or an empty <code>scopes</code> list also raises <code>ValueError</code>.</p>
+<h4 id="rotating-a-key">Rotating a key<a class="anchor" href="#rotating-a-key" aria-label="Link to section: Rotating a key">#</a></h4>
+<p>There is no rotate call. Mint the replacement with the same scopes and labels, move your code to
+it, then revoke the old key without <code>--cascade</code>:</p>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 8" data-copy>Copy</button></div><pre class="code"><code>sandfort key create ci-runner-2 -s sandboxes:read -s sandboxes:write -s toolbox:use
+sandfort key revoke key_...            # the old key, keys it minted stay valid</code></pre></div>
+<p>Mint the replacement with an admin key that is not the old key, such as the key from your one-time
+link. A key minted by a key that expires must expire no later than its creator, and the create
+answers 422 and names the bound otherwise. A revoke with cascade revokes every key that the revoked
+key minted, even when the revoked key was revoked earlier, so a replacement minted by the old key
+dies if anyone later runs <code>sandfort key revoke &lt;old id&gt; --cascade</code>.</p>
+<h4 id="a-leaked-key">A leaked key<a class="anchor" href="#a-leaked-key" aria-label="Link to section: A leaked key">#</a></h4>
+<p>Revoke a leaked key with cascade, so every key it minted is revoked in the same call:</p>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 9" data-copy>Copy</button></div><pre class="code"><code>sandfort key revoke key_... --cascade</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 10" data-copy>Copy</button></div><pre class="code"><code>revoked = client.revoke_api_key(&quot;key_...&quot;, cascade=True)
+print([k.id for k in revoked.dependants])    # the descendants revoked with it</code></pre></div>
+<p>In REST it is <code>DELETE /v1/api-keys/{id}?cascade=true</code>. Without cascade the keys it minted keep
+working, and the answer lists them under <code>dependants</code>. Then check what is left with an org-wide
+admin key: <code>sandfort --json key list --status active</code> shows <code>created_by</code> on each key, and no active
+key should name the leaked id. To see what the leaked key did, list its audit events with
+<code>sandfort audit list --actor key_...</code> (REST <code>GET /v1/audit-events?actor_id=key_...</code>). A cascade
+revokes API keys only, so go through the audit events of the leaked key and undo what they show.
+A webhook endpoint it created (<code>webhook.endpoint_created</code>) keeps receiving the events of every
+sandbox in the organization until you delete it. A preview token it minted
+(<code>sandbox.preview_token_created</code>) cannot be revoked and lasts up to 7 days, so stop the sandbox it
+names or delete the sandbox. The preview proxy refuses a sandbox that is not started, so a stop
+ends the use of the token until the sandbox starts again and a delete ends it for good. Reverse any
+member change and any SCIM token it made as well. A cascade revoke of the key from your one-time link also revokes every key minted with it, a new admin key
+included, so ask the maintainer for a new key first (section 1).</p>
 <h4 id="per-key-sandbox-cap">Per-key sandbox cap<a class="anchor" href="#per-key-sandbox-cap" aria-label="Link to section: Per-key sandbox cap">#</a></h4>
 <p><code>max_sandboxes</code> (an integer from 1 to 1000) caps the live sandboxes of a label-scoped key. It
 counts the sandboxes inside the key&#x27;s label scope, so it needs a non-empty <code>sandbox_labels</code>; without
@@ -303,7 +350,7 @@ You need only one of them.</p>
 <h3 id="cli-in-five-commands">CLI in five commands<a class="anchor" href="#cli-in-five-commands" aria-label="Link to section: CLI in five commands">#</a></h3>
 <p>Wheel names below use <code>bNN</code> for the beta number in the release note next to the wheels (for
 example <code>0.1.0b60</code>). Use the exact file names you were sent.</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 6" data-copy>Copy</button></div><pre class="code"><code>python3.12 -m venv .venv &amp;&amp; .venv/bin/pip install ./sandfort_sdk-0.1.0bNN-py3-none-any.whl \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 11" data-copy>Copy</button></div><pre class="code"><code>python3.12 -m venv .venv &amp;&amp; .venv/bin/pip install ./sandfort_sdk-0.1.0bNN-py3-none-any.whl \
   ./sandfort_cli-0.1.0bNN-py3-none-any.whl
 export PATH=&quot;$PWD/.venv/bin:$PATH&quot;
 printf &quot;API key from your secret link: &quot;; read -s -r SANDFORT_API_KEY; echo
@@ -323,7 +370,7 @@ sandfort sandbox rm cli-first</code></pre></div>
 echo, so it never appears on the command line or in your shell history.</p>
 <p>In a script there is no prompt. Either point <code>SANDFORT_API_KEY_FILE</code> at a key file (see below), or
 pipe the key to <code>login</code> on stdin with <code>--key-stdin</code>:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 7" data-copy>Copy</button></div><pre class="code"><code>printf &#x27;%s\n&#x27; &quot;$KEY&quot; | sandfort login --key-stdin --base-url https://api.sandfort.dev --verify-key</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 12" data-copy>Copy</button></div><pre class="code"><code>printf &#x27;%s\n&#x27; &quot;$KEY&quot; | sandfort login --key-stdin --base-url https://api.sandfort.dev --verify-key</code></pre></div>
 <p><code>--key-stdin</code> reads one line from stdin and ignores the other key sources. It cannot be combined
 with <code>--api-key</code> or <code>--key-file</code>. If stdin is empty, <code>login</code> stops with a usage error that names
 the key sources, and it does not wait. An error about the key says where the key came from, such
@@ -339,7 +386,7 @@ the owner. If <code>SANDFORT_API_KEY</code> is also set, the CLI uses it and doe
 <p>The SDK arrives as a wheel file. The package name is <code>sandfort-sdk</code>; the import name is <code>sandfort_sdk</code>.
 The file name has the form <code>sandfort_sdk-0.1.0bNN-py3-none-any.whl</code>, where <code>NN</code> is the beta number
 from the release note.</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 8" data-copy>Copy</button></div><pre class="code"><code>python3.12 -m venv .venv
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 13" data-copy>Copy</button></div><pre class="code"><code>python3.12 -m venv .venv
 .venv/bin/pip install ./sandfort_sdk-0.1.0bNN-py3-none-any.whl   # use the file you were sent</code></pre></div>
 <p>The Python SDK and the CLI require Python 3.12 or newer. A stock system <code>python3</code> (often 3.9 on
 macOS) fails the install with a version error from <code>pip</code>, so create the venv with a 3.12 interpreter
@@ -359,12 +406,12 @@ so <code>pip list</code> tells builds apart and installing the newer wheel upgra
 <p>The TypeScript SDK is a packed npm tarball named <code>@sandfort/sdk</code>. It ships compiled JavaScript with
 type declarations, so a plain <code>npm install</code> of the file you were sent works in Node (20 or newer)
 with no TypeScript toolchain. It is delivered as a file during the beta, not from a public registry.</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 9" data-copy>Copy</button></div><pre class="code"><code>npm install ./sandfort-sdk-0.1.1.tgz   # use the tarball you were sent</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 14" data-copy>Copy</button></div><pre class="code"><code>npm install ./sandfort-sdk-0.1.1.tgz   # use the tarball you were sent</code></pre></div>
 <h3 id="mcp-server">MCP server<a class="anchor" href="#mcp-server" aria-label="Link to section: MCP server">#</a></h3>
 <p>The MCP server is the PyPI package <code>sandfort-mcp</code> (Python 3.12 or newer), not a file in the
 delivery package. In an MCP client that takes a JSON config, run it with <code>uvx</code> and set
 <code>SANDFORT_BASE_URL</code> and <code>SANDFORT_API_KEY</code> in the environment:</p>
-<div class="slab"><div class="rail"><span class="tab static">json</span><button class="tool" type="button" aria-label="Copy code: json block 10" data-copy>Copy</button></div><pre class="code"><code>{
+<div class="slab"><div class="rail"><span class="tab static">json</span><button class="tool" type="button" aria-label="Copy code: json block 15" data-copy>Copy</button></div><pre class="code"><code>{
   &quot;mcpServers&quot;: {
     &quot;sandfort&quot;: {
       &quot;command&quot;: &quot;uvx&quot;,
@@ -864,7 +911,7 @@ that is not a number at all, and <code>--wait-timeout</code> without <code>--wai
 <code>must be a finite number greater than 0</code> when only the value is wrong. It is <code>requires --wait, and must be a finite number greater than 0</code> when both are. Without <code>--wait</code> the command returns right
 after the server answers, as before. On the hosted beta the start reply already says <code>started</code>, so
 plain <code>start</code> and <code>start --wait</code> look identical there; <code>--wait</code> is there for slower backends.</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 11" data-copy>Copy</button></div><pre class="code"><code>sandfort sandbox start cli-first --wait --wait-timeout 60   # returns once the sandbox is started
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 16" data-copy>Copy</button></div><pre class="code"><code>sandfort sandbox start cli-first --wait --wait-timeout 60   # returns once the sandbox is started
 echo hello | sandfort exec -i cli-first -- sh -c &#x27;tr a-z A-Z&#x27;   # HELLO
 sandfort cp -r ./project cli-first:/work     # the directory&#x27;s contents land in /work
 sandfort cp -r cli-first:/work ./out         # and back; the target is created if missing
@@ -902,7 +949,7 @@ answers with <code>NOT_FOUND</code>, or an already-destroyed sandbox is skipped 
 1 with <code>NOT_FOUND: no sandbox named &#x27;&lt;name&gt;&#x27;; ...</code> when the sandbox is already gone. <code>--if-exists</code>
 still fails (exit 1) on real errors: an ambiguous name, authentication, a network failure or a 5xx.
 As a last step, list the sandboxes by label to find a job that was killed before its trap ran:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 12" data-copy>Copy</button></div><pre class="code"><code>trap &#x27;sandfort sandbox rm --if-exists &quot;$NAME&quot;&#x27; EXIT
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 17" data-copy>Copy</button></div><pre class="code"><code>trap &#x27;sandfort sandbox rm --if-exists &quot;$NAME&quot;&#x27; EXIT
 # ... create the sandbox with --label job=&lt;id&gt; and do the work ...
 sandfort sandbox list --state started --label job=&lt;id&gt;   # remove any that remain</code></pre></div>
 <p>Use the label value exactly as you stored it. A label filter with the raw value still matches:
@@ -911,7 +958,7 @@ sandfort sandbox list --state started --label job=&lt;id&gt;   # remove any that
 that output is the one that may differ from the stored one.</p>
 <h4 id="machine-readable-output-and-exit-codes">Machine-readable output and exit codes<a class="anchor" href="#machine-readable-output-and-exit-codes" aria-label="Link to section: Machine-readable output and exit codes">#</a></h4>
 <p>With the global <code>--json</code> flag, errors are JSON too. They are printed to stdout as:</p>
-<div class="slab"><div class="rail"><span class="tab static">json</span><button class="tool" type="button" aria-label="Copy code: json block 13" data-copy>Copy</button></div><pre class="code"><code>{&quot;error&quot;: {&quot;code&quot;: &quot;...&quot;, &quot;message&quot;: &quot;...&quot;, &quot;details&quot;: {}, &quot;request_id&quot;: &quot;...&quot;}}</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">json</span><button class="tool" type="button" aria-label="Copy code: json block 18" data-copy>Copy</button></div><pre class="code"><code>{&quot;error&quot;: {&quot;code&quot;: &quot;...&quot;, &quot;message&quot;: &quot;...&quot;, &quot;details&quot;: {}, &quot;request_id&quot;: &quot;...&quot;}}</code></pre></div>
 <p>A sandbox that failed during <code>create --wait</code> adds <code>sandbox_id</code> and <code>state</code> to that object, with the
 code <code>SANDBOX_FAILED</code>.</p>
 <p>Scripts that read the result of <code>login --json</code> should read <code>key_status</code>; <code>key_verified</code> stays only
@@ -1027,7 +1074,7 @@ error carries the <code>x-request-id</code> of the create reply: the text line e
 <code>(request id &lt;id&gt;)</code> and the error object&#x27;s <code>request_id</code> holds it. Quote it, with the sandbox id,
 when you report such a failure.</li>
 </ul>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 14" data-copy>Copy</button></div><pre class="code"><code>sandfort sandbox create ci-run --wait --wait-timeout 120 --keep-on-failure</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 19" data-copy>Copy</button></div><pre class="code"><code>sandfort sandbox create ci-run --wait --wait-timeout 120 --keep-on-failure</code></pre></div>
 <p><code>snapshot create SANDBOX NAME --wait</code> blocks until the snapshot is ready.</p>
 <p><strong>Narrow terminals.</strong> A table keeps one line per row. When the terminal is too narrow, the CLI cuts
 free-text cells with an ellipsis and drops whole columns. In <code>audit list</code> it drops the actor and
@@ -1084,7 +1131,7 @@ object with the code <code>SANDBOX_FAILED</code>, which carries <code>sandbox_id
 need only one of them.</p>
 <p>Export the key from the secret link as <code>SANDFORT_API_KEY</code>, then run the snippets below in order in
 one Python session. The later ones reuse <code>client</code> and <code>sbx</code>.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 15" data-copy>Copy</button></div><pre class="code"><code>import os
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 20" data-copy>Copy</button></div><pre class="code"><code>import os
 from sandfort_sdk import Client
 
 client = Client(
@@ -1116,7 +1163,7 @@ print(sbx.fs.read_bytes(&quot;/tmp/hello.txt&quot;))                # b&#x27;hel
 <p><code>code_run</code> starts a fresh process every time, so variables do not survive from one call to the
 next. When state has to persist (a data frame, an import, a counter), open a persistent code
 context, a Python kernel inside the sandbox:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 16" data-copy>Copy</button></div><pre class="code"><code>ctx = sbx.code_contexts.create()
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 21" data-copy>Copy</button></div><pre class="code"><code>ctx = sbx.code_contexts.create()
 ctx.run(&quot;x = 21&quot;)
 print(ctx.run(&quot;x * 2&quot;).result)                            # 42</code></pre></div>
 <p>Only Python, and the state is lost when the sandbox stops, resets or is deleted. The full
@@ -1124,7 +1171,7 @@ behaviour is in &quot;Code contexts: state that survives between runs&quot; belo
 <p>For untrusted or student code, create sandboxes with <code>block_network=True</code>.</p>
 <p>When you are done, delete the sandbox. Put the work in a <code>try</code> block so that a failure still
 deletes it:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 17" data-copy>Copy</button></div><pre class="code"><code>try:
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 22" data-copy>Copy</button></div><pre class="code"><code>try:
     print(sbx.code_run(&quot;python&quot;, &quot;print(21 * 2)&quot;).stdout.strip())     # 42
 finally:
     sbx.delete()</code></pre></div>
@@ -1145,7 +1192,7 @@ Python, or <code>sandfort sandbox create -s python:3.12</code> on the command li
 full Debian-based image and includes git, curl and a C compiler toolchain. For Node use
 <code>node:22-bookworm</code>.</p>
 <p>Every git example in this guide assumes a sandbox like this one:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 18" data-copy>Copy</button></div><pre class="code"><code>sbx = client.create_sandbox(name=&quot;with-git&quot;, snapshot=&quot;python:3.12&quot;, wait=True)
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 23" data-copy>Copy</button></div><pre class="code"><code>sbx = client.create_sandbox(name=&quot;with-git&quot;, snapshot=&quot;python:3.12&quot;, wait=True)
 try:
     sbx.git.clone(&quot;https://github.com/octocat/Hello-World.git&quot;, &quot;/work/hello&quot;)
     print(sbx.git.status(&quot;/work/hello&quot;).branch)           # master
@@ -1271,7 +1318,7 @@ sessions, fs, git, PTY create and code contexts answer 409 <code>CONFLICT</code>
 sandbox is stopping or stopped and its stored cause is missing; the key is absent for a deleted
 sandbox. A concurrent-update 409 (<code>concurrent_update</code>) also carries <code>details.expected_version</code>,
 the version the caller&#x27;s write expected.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 19" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import SANDBOX_STOP_CAUSE_AUTO_STOP, SANDBOX_STOP_CAUSE_CONTAINER_EXITED
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 24" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import SANDBOX_STOP_CAUSE_AUTO_STOP, SANDBOX_STOP_CAUSE_CONTAINER_EXITED
 
 sbx.refresh()
 if sbx.state == &quot;stopped&quot; and sbx.stop_cause in (
@@ -1346,7 +1393,7 @@ key and you get the same sandbox, whatever happened to the first request. When t
 before the request left the client (<code>RequestTimedOut.request_sent</code> is <code>False</code>), the server never saw
 the request and nothing is deleted. To bound the whole call with your own deadline instead, wrap it
 in <code>asyncio.wait_for(...)</code> (the cleanup works with it):</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 20" data-copy>Copy</button></div><pre class="code"><code>import asyncio, os
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 25" data-copy>Copy</button></div><pre class="code"><code>import asyncio, os
 from sandfort_sdk import AsyncClient
 
 async def main() -&gt; None:
@@ -1415,7 +1462,7 @@ runs out of time or ends in <code>error</code>.</li>
 deletes its kernel. A sandbox or context that is already gone is ignored; another delete error
 is raised, unless an exception is already propagating out of the block (then it is logged, so it
 does not mask the original error).</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 21" data-copy>Copy</button></div><pre class="code"><code>with client.create_sandbox(name=&quot;job-42&quot;, idempotency_key=&quot;job-42-create&quot;) as sbx:
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 26" data-copy>Copy</button></div><pre class="code"><code>with client.create_sandbox(name=&quot;job-42&quot;, idempotency_key=&quot;job-42-create&quot;) as sbx:
     print(sbx.code_run(&quot;python&quot;, &quot;print(21 * 2)&quot;).stdout.strip())     # 42
 # the sandbox is deleted here</code></pre></div>
 <p><code>create_sandbox(..., idempotency_key=&quot;job-42-create&quot;)</code> sends the key as <code>Idempotency-Key</code>, which
@@ -1429,7 +1476,7 @@ sandbox&#x27;s current representation, not the stored body, and carries the <cod
 not as <code>started</code>; if its row no longer exists, the stored body is replayed unchanged. After 24
 hours the key is forgotten, and the same key sends a create that makes a new sandbox. Keys belong
 to the API key that sent them. Only a create that succeeded stores a response.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 22" data-copy>Copy</button></div><pre class="code"><code>client = Client(base_url=&quot;https://api.sandfort.dev&quot;,
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 27" data-copy>Copy</button></div><pre class="code"><code>client = Client(base_url=&quot;https://api.sandfort.dev&quot;,
                 api_key=os.environ[&quot;SANDFORT_API_KEY&quot;], max_retries=3)
 sbx = client.create_sandbox(name=&quot;job-42&quot;, idempotency_key=&quot;job-42-create&quot;)</code></pre></div>
 <p>Environment variables you pass at create are given to the sandbox, but API responses
@@ -1442,7 +1489,7 @@ sbx = client.create_sandbox(name=&quot;job-42&quot;, idempotency_key=&quot;job-4
 <code>POST /v1/sandboxes/{id}/toolbox/process/execute</code>, takes it too, so a client that lost the
 answer can send the same exec again without running the command a second time. The SDK takes
 <code>idempotency_key=</code> on exec and the CLI has <code>exec --idempotency-key</code>; in a REST call set the header:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 23" data-copy>Copy</button></div><pre class="code"><code>curl -s -X POST &quot;$SANDFORT_BASE_URL/v1/sandboxes/$SBX/toolbox/process/execute&quot; \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 28" data-copy>Copy</button></div><pre class="code"><code>curl -s -X POST &quot;$SANDFORT_BASE_URL/v1/sandboxes/$SBX/toolbox/process/execute&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
   -H &quot;Idempotency-Key: build-42-step-3&quot; \
   -d &#x27;{&quot;argv&quot;: [&quot;make&quot;, &quot;build&quot;], &quot;timeout_s&quot;: 300}&#x27;</code></pre></div>
@@ -1482,7 +1529,7 @@ use one fixed key such as <code>&quot;grade&quot;</code>. In a sandbox that you 
 key replays the first submission&#x27;s grade for every later one. A command that exits non-zero is
 still an answer, so a failed grade is kept and replayed with its exit code like a passing one. The
 repeat does not run the tests again.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 24" data-copy>Copy</button></div><pre class="code"><code>result = sbx.process_exec(
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 29" data-copy>Copy</button></div><pre class="code"><code>result = sbx.process_exec(
     argv=[&quot;python&quot;, &quot;/work/run_tests.py&quot;],
     timeout_s=60,
     idempotency_key=f&quot;grade-{submission_id}&quot;,
@@ -1587,7 +1634,7 @@ container the reset replaced. When a sandbox dies before or at the deadline, the
 command returns within about 0.2-1.5 s of <code>timeout_s</code>, and the kill takes longer on <code>gvisor</code>. The
 classic bash fork bomb <code>:(){ :|:&amp; };:</code> usually returns exit 0 within about 1 s on <code>gvisor</code> and
 <code>microvm</code>, and the NEXT exec reports <code>sandbox_stopped</code> (after up to about 5 s on <code>microvm</code>).</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 25" data-copy>Copy</button></div><pre class="code"><code>res = sbx.process_exec(argv=[&quot;python&quot;, &quot;-c&quot;, &quot;...&quot;])
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 30" data-copy>Copy</button></div><pre class="code"><code>res = sbx.process_exec(argv=[&quot;python&quot;, &quot;-c&quot;, &quot;...&quot;])
 if res.stop_reason == &quot;sandbox_stopped&quot;:     # not sandbox_deleted / sandbox_reset (see above)
     sbx.start(wait=True, wait_timeout_s=60)   # state is already stopped; files are kept
     print(sbx.process_exec(argv=[&quot;echo&quot;, &quot;alive&quot;]).exit_code)   # 0
@@ -1608,7 +1655,7 @@ which creates parent folders as well; otherwise the error says <code>no such dir
 is read, with a message such as <code>upload limit is 256 MiB (268435456 bytes); this upload is N bytes</code>
 and <code>details</code> holding <code>limit_bytes</code> and <code>size_bytes</code>. The Python SDK raises <code>PayloadTooLarge</code> before
 it sends anything. Split the file, or fetch it from inside the sandbox.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 26" data-copy>Copy</button></div><pre class="code"><code>sbx.fs.mkdir(&quot;/tmp/data/in&quot;)
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 31" data-copy>Copy</button></div><pre class="code"><code>sbx.fs.mkdir(&quot;/tmp/data/in&quot;)
 sbx.fs.upload_file(&quot;/tmp/data/in/a.txt&quot;, b&quot;a\n&quot;)</code></pre></div>
 <p>To reattach to an existing sandbox from another process, fetch it with <code>client.get(ref)</code> rather than
 keeping the object around. <code>ref</code> is an id (<code>sbx_...</code>) or the name of a live sandbox:
@@ -1641,11 +1688,11 @@ see &quot;Per-key sandbox cap&quot;). Read the
 limits and usage with <code>client.quota.get()</code> in the SDK, with <code>sandfort quota</code> in the CLI, or with a
 GET on the <code>quota</code> path under <code>/v1/org</code>. The key needs the <code>org:read</code> scope, also when it is
 limited to labelled sandboxes. The reply has <code>limits</code>, <code>reserved</code> and <code>scope</code>:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 27" data-copy>Copy</button></div><pre class="code"><code>quota = client.quota.get()
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 32" data-copy>Copy</button></div><pre class="code"><code>quota = client.quota.get()
 print(quota.limits.max_sandboxes, quota.reserved.sandboxes)
 if quota.scope:                       # only for a key with sandbox_labels
     print(quota.scope.sandboxes, quota.scope.max_sandboxes, quota.scope.remaining)</code></pre></div>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 28" data-copy>Copy</button></div><pre class="code"><code>sandfort quota            # add --json for {&quot;limits&quot;, &quot;reserved&quot;, &quot;scope&quot;}
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 33" data-copy>Copy</button></div><pre class="code"><code>sandfort quota            # add --json for {&quot;limits&quot;, &quot;reserved&quot;, &quot;scope&quot;}
 curl -s -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; https://api.sandfort.dev/v1/org/quota</code></pre></div>
 <p>An org-wide key gets the organization&#x27;s numbers, and <code>scope</code> is <code>null</code>. A key limited to labelled
 sandboxes gets the same <code>limits</code>. Its <code>reserved</code> counts only the sandboxes in its scope, and
@@ -1745,7 +1792,7 @@ date alone is midnight UTC. The period defaults to the current UTC month so far.
 <code>KEY</code>. <code>--limit</code> sets the groups per page (1 to 100, server default 50), and <code>--all</code> pages through
 every group. A cursor belongs to its period, so <code>--cursor</code> needs an explicit <code>--from</code> and <code>--to</code>.
 When a page has more groups, the command for the next page is printed on stderr.</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 29" data-copy>Copy</button></div><pre class="code"><code>sandfort usage
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 34" data-copy>Copy</button></div><pre class="code"><code>sandfort usage
 sandfort usage --from 2026-11-01 --to 2026-11-08 --group-by sandbox
 sandfort usage --group-by label:team --all</code></pre></div>
 <p>The Python SDK has <code>client.usage.get</code> and <code>client.usage.iter</code>. The async client has the same two
@@ -1757,7 +1804,7 @@ walks every page and yields the groups. Each group has <code>group_key</code>, <
 key and <code>group_value</code> is the label value, or <code>None</code> for sandboxes without that label. When no
 sandbox in the window carries the label key at all (a typo is the usual cause), the one <code>None</code>
 group holds the whole total and the answer&#x27;s <code>meta.note</code> says <code>label key &#x27;nope&#x27; was not found on any sandbox in this window; check the key</code>. The SDK shows it as <code>UsageReport.note</code>, and <code>sandfort usage --group-by label:&lt;key&gt;</code> prints it on stderr (with <code>--json</code> it is a <code>note</code> key, present only then).</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 30" data-copy>Copy</button></div><pre class="code"><code>from datetime import datetime, timezone
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 35" data-copy>Copy</button></div><pre class="code"><code>from datetime import datetime, timezone
 
 start = datetime(2026, 11, 1, tzinfo=timezone.utc)
 end = datetime(2026, 11, 8, tzinfo=timezone.utc)
@@ -1825,7 +1872,7 @@ you delete the sandbox and create a new one.</li>
 sandbox must be small and offline. The steps, each checked against the server and SDK code:</p>
 <ol>
 <li><p><strong>Create one sandbox per student session</strong> (not one shared by students):</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 31" data-copy>Copy</button></div><pre class="code"><code>sbx = client.create_sandbox(
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 36" data-copy>Copy</button></div><pre class="code"><code>sbx = client.create_sandbox(
     name=f&quot;student-{session_id}&quot;,
     snapshot=&quot;python:3.12-slim&quot;,        # node:22-bookworm for javascript / typescript
     resources=Resources(cpu_millicores=500, memory_mib=256, disk_gib=1),
@@ -1870,7 +1917,7 @@ class dataset read-only&quot; below; do it before step 2 so the student keys can
 limited to that student&#x27;s label and capped, and give them an <code>expires_at</code> (see &quot;Managing API
 keys&quot; and &quot;Per-key sandbox cap&quot;). The key holds <code>volumes:read</code> so that it can list and mount
 the class dataset; add <code>shared_volume_labels</code> for it (see the worked example):</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 32" data-copy>Copy</button></div><pre class="code"><code>key = client.create_api_key(
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 37" data-copy>Copy</button></div><pre class="code"><code>key = client.create_api_key(
     f&quot;student-{n}&quot;,
     [&quot;sandboxes:read&quot;, &quot;sandboxes:write&quot;, &quot;toolbox:use&quot;, &quot;volumes:read&quot;],
     sandbox_labels={&quot;student&quot;: str(n)}, max_sandboxes=3,
@@ -1908,11 +1955,11 @@ rules as <code>sandbox_labels</code>.</p>
 <ol>
 <li><p><strong>The instructor creates the dataset volume with course labels.</strong> Use the instructor (admin,
 org-wide) key:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 33" data-copy>Copy</button></div><pre class="code"><code>data = client.volumes.create(&quot;cs101-data&quot;, labels={&quot;course&quot;: &quot;cs101&quot;})</code></pre></div></li>
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 38" data-copy>Copy</button></div><pre class="code"><code>data = client.volumes.create(&quot;cs101-data&quot;, labels={&quot;course&quot;: &quot;cs101&quot;})</code></pre></div></li>
 <li><p><strong>Seed it once from a seed sandbox, then delete that sandbox.</strong> Mount the volume read-write,
 write the files into it, and delete the sandbox. The volume stays. The label <code>{&quot;role&quot;: &quot;seed&quot;}</code>
 keeps the sandbox away from every student key:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 34" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import VolumeMount
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 39" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import VolumeMount
 
 with client.create_sandbox(
     name=&quot;cs101-seed&quot;, labels={&quot;role&quot;: &quot;seed&quot;},
@@ -1923,11 +1970,11 @@ with client.create_sandbox(
 sandbox before you hand out the keys and before any later cleanup.</p></li>
 <li><p><strong>Create the student keys with <code>shared_volume_labels</code> and <code>volumes:read</code></strong> (the key from step 2
 of the walkthrough above). With the CLI:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 35" data-copy>Copy</button></div><pre class="code"><code>sandfort key create student-3 -s sandboxes:read -s sandboxes:write -s toolbox:use \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 40" data-copy>Copy</button></div><pre class="code"><code>sandfort key create student-3 -s sandboxes:read -s sandboxes:write -s toolbox:use \
   -s volumes:read -l student=3 --shared-volume-label course=cs101 --max-sandboxes 3</code></pre></div></li>
 <li><p><strong>A student mounts it read-only.</strong> The student key lists the volume (<code>client.volumes.list()</code>)
 and mounts it with <code>read_only=True</code>; a mount without it answers 403:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 36" data-copy>Copy</button></div><pre class="code"><code>sbx = student_client.create_sandbox(
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 41" data-copy>Copy</button></div><pre class="code"><code>sbx = student_client.create_sandbox(
     name=&quot;cs101-lab&quot;,
     mounts=[VolumeMount(data.id, &quot;/data&quot;, read_only=True)],   # CLI: --mount VOLUME:/data:ro
     wait=True,
@@ -2024,12 +2071,17 @@ user namespace because Kata cannot run remapped. These are host-side hardening s
 nothing in the tier descriptions above: <code>container</code> still shares the host kernel, <code>gvisor</code> is
 still not a hardware boundary, and we do not claim microVM-grade isolation for the <code>container</code> or
 <code>gvisor</code> tiers.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 37" data-copy>Copy</button></div><pre class="code"><code>sbx = client.create_sandbox(name=&quot;isolated&quot;, isolation=&quot;gvisor&quot;, wait=True)
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 42" data-copy>Copy</button></div><pre class="code"><code>sbx = client.create_sandbox(name=&quot;isolated&quot;, isolation=&quot;gvisor&quot;, wait=True)
 print(sbx.isolation)                      # gvisor
 print(client.isolation())                 # the default tier and the available tiers</code></pre></div>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 38" data-copy>Copy</button></div><pre class="code"><code>sandfort sandbox create isolated --isolation gvisor
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 43" data-copy>Copy</button></div><pre class="code"><code>sandfort sandbox create isolated --isolation gvisor
 sandfort sandbox isolation</code></pre></div>
 <p>In REST the field is <code>isolation</code> on create and on every sandbox response.</p>
+<p>The tiers contain the code but do not hide the sandbox from it: a sandbox shows traces of its tier,
+such as the kernel version, and on <code>gvisor</code> a <code>/.dockerenv</code> file and a <code>/dev/fuse</code> node whose
+<code>mount</code> call is refused. The full list is in <a href="https://docs.sandfort.dev/isolation-tiers#contained-not-hidden">Contained, not
+hidden</a> on the isolation tiers
+page.</p>
 <p>How the <code>gvisor</code> tier behaves differently from <code>container</code>:</p>
 <ul>
 <li><code>uname -r</code> inside the sandbox reports a gVisor kernel (<code>4.19.0-gvisor</code>), not the host&#x27;s.</li>
@@ -2170,7 +2222,7 @@ submissions.</p>
 tests either, because exec runs as root unless you say otherwise. Put the tests in a directory
 that only root can enter (mode <code>0700</code>, files <code>0600</code>) and run the candidate as an unprivileged
 user. <code>setpriv</code> is present on <code>python:3.12-slim</code>; <code>65534</code> is the <code>nobody</code> user and group:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 39" data-copy>Copy</button></div><pre class="code"><code>sbx.fs.mkdir(&quot;/grader&quot;, mode=&quot;700&quot;)                  # directory 0700
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 44" data-copy>Copy</button></div><pre class="code"><code>sbx.fs.mkdir(&quot;/grader&quot;, mode=&quot;700&quot;)                  # directory 0700
 sbx.fs.upload_file(&quot;/grader/test_hidden.py&quot;, hidden_tests, mode=&quot;600&quot;)   # file 0600
 sbx.fs.mkdir(&quot;/work&quot;, mode=&quot;755&quot;)                    # the candidate can read this one
 sbx.fs.upload_file(&quot;/work/submission.py&quot;, candidate_code, mode=&quot;644&quot;)
@@ -2218,15 +2270,15 @@ client retry is needed.</li>
 <p>Commit a running sandbox into a snapshot with <code>client.snapshots.create_from_sandbox</code>, which takes the
 sandbox id and a name. With <code>wait=True</code> it returns once the snapshot is ready; without it the call
 returns a <code>pending</code> snapshot. Start a new sandbox from the snapshot id (it has the <code>snap_</code> prefix):</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 40" data-copy>Copy</button></div><pre class="code"><code>snap = client.snapshots.create_from_sandbox(sbx.id, &quot;after-setup&quot;, wait=True)
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 45" data-copy>Copy</button></div><pre class="code"><code>snap = client.snapshots.create_from_sandbox(sbx.id, &quot;after-setup&quot;, wait=True)
 print(snap.id, snap.state)                                # snap_... ready
 again = client.create_sandbox(name=&quot;second&quot;, snapshot=snap.id, wait=True)</code></pre></div>
 <p>Do not delete the source sandbox before the snapshot finishes.</p>
 <p>A snapshot can carry labels, like a sandbox or a volume. Set them when you create or register it, and
 filter the list by them:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 41" data-copy>Copy</button></div><pre class="code"><code>snap = client.snapshots.create_from_sandbox(sbx.id, &quot;after-setup&quot;, labels={&quot;course&quot;: &quot;cs101&quot;}, wait=True)
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 46" data-copy>Copy</button></div><pre class="code"><code>snap = client.snapshots.create_from_sandbox(sbx.id, &quot;after-setup&quot;, labels={&quot;course&quot;: &quot;cs101&quot;}, wait=True)
 mine = list(client.snapshots.iter(labels={&quot;course&quot;: &quot;cs101&quot;}))   # every pair must match</code></pre></div>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 42" data-copy>Copy</button></div><pre class="code"><code>sandfort snapshot create cli-first after-setup -l course=cs101 --wait
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 47" data-copy>Copy</button></div><pre class="code"><code>sandfort snapshot create cli-first after-setup -l course=cs101 --wait
 sandfort snapshot list -l course=cs101                     # -l repeats; every pair must match
 curl -s &quot;$SANDFORT_BASE_URL/v1/snapshots?label=course=cs101&quot; -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot;</code></pre></div>
 <p>In the REST API the create and register bodies take a <code>labels</code> object, and <code>GET /v1/snapshots</code> takes
@@ -2267,8 +2319,8 @@ a Python session or an in-memory cache has to be started again.</p>
 <h4 id="exporting-a-snapshot">Exporting a snapshot<a class="anchor" href="#exporting-a-snapshot" aria-label="Link to section: Exporting a snapshot">#</a></h4>
 <p>A <code>ready</code> snapshot can be downloaded as an image tar, the archive <code>docker save</code> produces. It
 needs the <code>snapshots:read</code> scope; the call is audited as <code>snapshot.exported</code>.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 43" data-copy>Copy</button></div><pre class="code"><code>size = client.export_snapshot(snap.id, &quot;after-setup.tar&quot;)   # bytes written; streamed, not buffered</code></pre></div>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 44" data-copy>Copy</button></div><pre class="code"><code>sandfort snapshot export snap_... -o after-setup.tar         # REST: GET /v1/snapshots/{id}/export
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 48" data-copy>Copy</button></div><pre class="code"><code>size = client.export_snapshot(snap.id, &quot;after-setup.tar&quot;)   # bytes written; streamed, not buffered</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 49" data-copy>Copy</button></div><pre class="code"><code>sandfort snapshot export snap_... -o after-setup.tar         # REST: GET /v1/snapshots/{id}/export
 docker load -i after-setup.tar                                # on any Docker host</code></pre></div>
 <ul>
 <li><p>A snapshot that is not <code>ready</code> answers 409 <code>INVALID_STATE</code> (<code>details.state</code> names the state).
@@ -2285,7 +2337,7 @@ that exists only in the target&#x27;s local Docker store cannot be registered. T
 repository is also reserved, and a register or create that names it answers 422. So retag the
 loaded image, push it to a registry that the target server can pull from, and register that
 reference:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 45" data-copy>Copy</button></div><pre class="code"><code>docker tag &lt;image id&gt; registry.example.org/team/after-setup:v1
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 50" data-copy>Copy</button></div><pre class="code"><code>docker tag &lt;image id&gt; registry.example.org/team/after-setup:v1
 docker push registry.example.org/team/after-setup:v1
 sandfort snapshot register registry.example.org/team/after-setup:v1 --name after-setup</code></pre></div>
 <p>(<code>client.snapshots.register(image, name=...)</code> in the SDK.) The target server needs pull access
@@ -2303,13 +2355,13 @@ and mounting read-only need <code>volumes:read</code>; creating, deleting and mo
 <p><strong>Create one, with labels.</strong> The name is 1 to 63 characters (letters, digits, <code>_</code>, <code>.</code> and <code>-</code>,
 starting with a letter or digit). A volume takes at most 32 labels, under the label rules in
 <a href="#naming-rules">Naming rules</a>:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 46" data-copy>Copy</button></div><pre class="code"><code>curl -s &quot;$SANDFORT_BASE_URL/v1/volumes&quot; \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 51" data-copy>Copy</button></div><pre class="code"><code>curl -s &quot;$SANDFORT_BASE_URL/v1/volumes&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
   -d &#x27;{&quot;name&quot;:&quot;dataset&quot;,&quot;labels&quot;:{&quot;team&quot;:&quot;data&quot;}}&#x27;
 sandfort volume create dataset --label team=data      # --label repeats
 sandfort volume get dataset                           # get and rm take an id or a name
 sandfort volume rm dataset                            # refused while a sandbox mounts it</code></pre></div>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 47" data-copy>Copy</button></div><pre class="code"><code>vol = client.volumes.create(&quot;dataset&quot;, labels={&quot;team&quot;: &quot;data&quot;})   # vol.id, vol.labels</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 52" data-copy>Copy</button></div><pre class="code"><code>vol = client.volumes.create(&quot;dataset&quot;, labels={&quot;team&quot;: &quot;data&quot;})   # vol.id, vol.labels</code></pre></div>
 <p>A label-scoped key sees only the volumes whose labels contain all of its scope labels, and a
 volume it creates gets the scope labels merged into its own. It does not see the rest of the
 organization&#x27;s volumes, except those that a key created with <code>shared_volume_labels</code> is meant to
@@ -2321,8 +2373,8 @@ read-only&quot; under &quot;Course and grader walkthrough&quot;.</p>
 <p><strong>Mount it read-write or read-only.</strong> A sandbox takes up to 16 mounts at create time. Each is a
 <code>volume_id</code>, a <code>mount_path</code> and an optional <code>read_only</code> flag (default <code>false</code>). The sandbox view
 lists them under <code>volumes</code>, with <code>read_only</code> on each:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 48" data-copy>Copy</button></div><pre class="code"><code>sandfort sandbox create analysis --wait --mount &lt;volume-id&gt;:/data:ro --mount &lt;out-id&gt;:/out</code></pre></div>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 49" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import VolumeMount
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 53" data-copy>Copy</button></div><pre class="code"><code>sandfort sandbox create analysis --wait --mount &lt;volume-id&gt;:/data:ro --mount &lt;out-id&gt;:/out</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 54" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import VolumeMount
 
 sbx = client.create_sandbox(
     name=&quot;analysis&quot;,
@@ -2332,6 +2384,14 @@ sbx = client.create_sandbox(
 <p>In the CLI, <code>VOLUME:PATH</code> mounts read-write and <code>VOLUME:PATH:ro</code> mounts read-only (<code>:rw</code> is
 accepted too). In REST the field is <code>&quot;volumes&quot;: [{&quot;volume_id&quot;: &quot;...&quot;, &quot;mount_path&quot;: &quot;/data&quot;, &quot;read_only&quot;: true}]</code>. An upload, a mkdir, a delete or a move on a read-only mount answers 409
 <code>READ_ONLY_PATH</code>.</p>
+<p><strong>One volume, several sandboxes.</strong> Any number of sandboxes can mount the same volume at the same
+time, and each of those mounts can be read-write. Every mount points at the same Docker volume, so
+there is no copy per sandbox, no copy-on-write and no locking. A file written in one sandbox can be
+read in the others, and two sandboxes that write the same file race. A test checks this on the
+<code>container</code> tier, and how soon a write shows up under <code>gvisor</code> and <code>microvm</code> is not measured. A key
+without <code>sandbox_labels</code> can mount any volume of the organization read-write, into sandboxes of any
+label scope. Set <code>read_only: true</code> on every mount where code in one sandbox must not change files
+that another sandbox reads or runs.</p>
 <p><strong>Mount paths.</strong> A mount path must be a visible, normalised, absolute path: it starts with <code>/</code>,
 has no trailing slash, no empty segment (<code>//</code>), no <code>.</code> or <code>..</code> segment, and no invisible
 characters. It cannot be <code>/</code>. It cannot be one of these system directories itself: <code>/bin</code>,
@@ -2368,13 +2428,13 @@ the sandbox.</p>
 <h4 id="exporting-and-restoring-a-volume">Exporting and restoring a volume<a class="anchor" href="#exporting-and-restoring-a-volume" aria-label="Link to section: Exporting and restoring a volume">#</a></h4>
 <p>You can download the files of a volume as a gzipped tar and put them back later, into the same volume or into another
 one. Export needs <code>volumes:read</code>, restore needs <code>volumes:write</code>; both are audited (<code>volume.export</code>, <code>volume.restore</code>).</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 50" data-copy>Copy</button></div><pre class="code"><code>sandfort volume export dataset -o dataset.tar.gz       # REST: GET  /v1/volumes/{id}/export
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 55" data-copy>Copy</button></div><pre class="code"><code>sandfort volume export dataset -o dataset.tar.gz       # REST: GET  /v1/volumes/{id}/export
 sandfort volume restore dataset dataset.tar.gz         # REST: POST /v1/volumes/{id}/restore, raw gzip body</code></pre></div>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 51" data-copy>Copy</button></div><pre class="code"><code>written = client.volumes.export(vol.id, &quot;dataset.tar.gz&quot;)      # bytes written; streamed, not buffered
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 56" data-copy>Copy</button></div><pre class="code"><code>written = client.volumes.export(vol.id, &quot;dataset.tar.gz&quot;)      # bytes written; streamed, not buffered
 result = client.volumes.restore(vol.id, &quot;dataset.tar.gz&quot;)      # a path, bytes or a binary file object
 print(result.restored_bytes)                                   # decompressed tar bytes, headers included
 # async: await client.volumes.export(...), await client.volumes.restore(...)</code></pre></div>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 52" data-copy>Copy</button></div><pre class="code"><code>curl -fsS -o dataset.tar.gz -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; &quot;$SANDFORT_BASE_URL/v1/volumes/$VOLUME_ID/export&quot;
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 57" data-copy>Copy</button></div><pre class="code"><code>curl -fsS -o dataset.tar.gz -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; &quot;$SANDFORT_BASE_URL/v1/volumes/$VOLUME_ID/export&quot;
 curl -fsS -X POST -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; -H &quot;Content-Type: application/gzip&quot; \
   --data-binary @dataset.tar.gz &quot;$SANDFORT_BASE_URL/v1/volumes/$VOLUME_ID/restore&quot;</code></pre></div>
 <p><strong>A restore replaces everything, and it is not atomic.</strong> The volume must already exist. Restore empties it first (it
@@ -2481,7 +2541,7 @@ command asynchronously and returns a handle with <code>info()</code>, <code>logs
 exit if it is still running. This replaces <code>create_session</code> +
 <code>execute_session_command(run_async=True)</code> + <code>kill_command</code>; those calls still work. Without
 <code>timeout_s</code> the command gets the 60 s default budget, so pass a larger one for a dev server:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 53" data-copy>Copy</button></div><pre class="code"><code># A dev server for a preview URL; it is killed when the with block ends.
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 58" data-copy>Copy</button></div><pre class="code"><code># A dev server for a preview URL; it is killed when the with block ends.
 with sbx.process.start(&quot;python -m http.server 8000&quot;, cwd=&quot;/tmp&quot;, timeout_s=1800) as server:
     print(sbx.preview(8000).url)
     input(&quot;open the URL, then press Enter to stop the server&quot;)
@@ -2514,7 +2574,7 @@ command, so put what you need there or set it in each command. When commands of 
 run at the same time, the one that finishes last decides the directory.</p>
 <p>Clean up in this order: a sandbox started from a snapshot must be deleted before the snapshot itself.
 Deleting a snapshot that a sandbox still uses returns a 409 conflict.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 54" data-copy>Copy</button></div><pre class="code"><code>for box in (sbx, again):
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 59" data-copy>Copy</button></div><pre class="code"><code>for box in (sbx, again):
     box.delete()                    # a running sandbox can be deleted; no stop needed
 client.snapshots.delete(snap.id)    # last, after every sandbox started from it is gone
 client.close()</code></pre></div>
@@ -2530,7 +2590,7 @@ identical spec was built before); poll <code>client.snapshots.get(snap.id)</code
 <li><strong>Snapshot after setup:</strong> install into one sandbox, then
 <code>client.snapshots.create_from_sandbox(sbx.id, &quot;pandas&quot;, wait=True)</code> (see Snapshots above).</li>
 </ul>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 55" data-copy>Copy</button></div><pre class="code"><code>import time
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 60" data-copy>Copy</button></div><pre class="code"><code>import time
 from sandfort_sdk.image import Image
 
 spec = Image.debian_slim().pip_install(&quot;pandas&quot;, &quot;numpy&quot;, &quot;matplotlib&quot;).workdir(&quot;/work&quot;)
@@ -2570,7 +2630,7 @@ loaded data of the earlier steps, as in a notebook, use a code context instead.<
 <h4 id="code-contexts-state-that-survives-between-runs">Code contexts: state that survives between runs<a class="anchor" href="#code-contexts-state-that-survives-between-runs" aria-label="Link to section: Code contexts: state that survives between runs">#</a></h4>
 <p><code>sbx.code_contexts.create()</code> starts a Python kernel inside a started sandbox. <code>ctx.run(code)</code>
 executes a cell in it, and what earlier cells defined is still there:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 56" data-copy>Copy</button></div><pre class="code"><code>box.fs.upload_file(&quot;/work/sales.csv&quot;, open(&quot;sales.csv&quot;, &quot;rb&quot;).read())
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 61" data-copy>Copy</button></div><pre class="code"><code>box.fs.upload_file(&quot;/work/sales.csv&quot;, open(&quot;sales.csv&quot;, &quot;rb&quot;).read())
 ctx = box.code_contexts.create(cwd=&quot;/work&quot;)          # cwd is optional
 
 ctx.run(&quot;import pandas as pd\ndf = pd.read_csv(&#x27;sales.csv&#x27;)&quot;)           # loaded once
@@ -2707,7 +2767,7 @@ kernel host, so use a pool of sandboxes for parallel work. A run can wait longer
 executing. The run never started. The context and its state are kept, so send that cell again.</p></li>
 <li><p><strong>Plots.</strong> There are no inline images. Write the figure to a file with <code>plt.savefig(...)</code> and
 download it:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 57" data-copy>Copy</button></div><pre class="code"><code>ctx.run(&quot;import matplotlib\nmatplotlib.use(&#x27;Agg&#x27;)\nimport matplotlib.pyplot as plt\n&quot;
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 62" data-copy>Copy</button></div><pre class="code"><code>ctx.run(&quot;import matplotlib\nmatplotlib.use(&#x27;Agg&#x27;)\nimport matplotlib.pyplot as plt\n&quot;
         &quot;plt.plot([1, 2, 3])\nplt.savefig(&#x27;/work/plot.png&#x27;)&quot;)
 png = box.fs.read_bytes(&quot;/work/plot.png&quot;)           # the PNG as bytes</code></pre></div></li>
 <li><p><strong>Cells that print a lot.</strong> Output is buffered: the kernel collects the writes of each stream and
@@ -2725,7 +2785,7 @@ such children are alive, <code>error.message</code> ends with a hint line. The s
 <code>stderr</code>. The hint is &quot;hint: functions defined in cells are not importable by spawn/forkserver
 children; use multiprocessing.get_context(&quot;fork&quot;) or put the function in a module file&quot;. The hint
 explains the hang; it does not prevent it. Ask for the fork context explicitly:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 58" data-copy>Copy</button></div><pre class="code"><code>ctx.run(&quot;&quot;&quot;
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 63" data-copy>Copy</button></div><pre class="code"><code>ctx.run(&quot;&quot;&quot;
 import multiprocessing
 
 def square(x):
@@ -2744,7 +2804,7 @@ ends; a context that is gone already is ignored.</p></li>
 <p>A context can carry a name, unique among the live contexts of its sandbox. The name follows the
 character rules of sandbox names (letters, digits, <code>_</code>, <code>.</code>, <code>-</code>, starting with a letter or digit,
 at most 63 characters). <code>ensure</code> returns the live context of that name, or starts one:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 59" data-copy>Copy</button></div><pre class="code"><code>ctx = sbx.code_contexts.ensure(&quot;analysis&quot;, cwd=&quot;/work&quot;)   # async: await ...ensure(...)
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 64" data-copy>Copy</button></div><pre class="code"><code>ctx = sbx.code_contexts.ensure(&quot;analysis&quot;, cwd=&quot;/work&quot;)   # async: await ...ensure(...)
 ctx.run(&quot;import pandas as pd\ndf = pd.read_csv(&#x27;sales.csv&#x27;)&quot;)
 print(ctx.name)                                           # analysis</code></pre></div>
 <ul>
@@ -2759,7 +2819,7 @@ call.</p></li>
 <li><p>A call on a context whose kernel is gone raises <code>NoContainer</code> (the sandbox is stopped) or
 <code>NotFound</code> (the context or the sandbox was deleted). <code>CONTEXT_GONE_ERRORS</code>, exported from the
 package root, is that pair <code>(NoContainer, NotFound)</code>, so one <code>except</code> covers both:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 60" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import CONTEXT_GONE_ERRORS
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 65" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import CONTEXT_GONE_ERRORS
 
 ctx = sbx.code_contexts.ensure(&quot;analysis&quot;, cwd=&quot;/work&quot;)
 if ctx.created:                      # a new, empty kernel: run the setup
@@ -2800,7 +2860,7 @@ may both succeed. Not tested: this race with more than one server process.</p></
 <p><code>ctx.run_stream(code, timeout_s=60)</code> runs a cell like <code>run</code>, but yields the output as it is
 written: an <code>OutputChunk</code> (<code>stream</code> is <code>&quot;stdout&quot;</code> or <code>&quot;stderr&quot;</code>, <code>data</code> is the text) for each
 output event, then the same <code>CellResult</code> that <code>run</code> returns as the last item.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 61" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import CellResult
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 66" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import CellResult
 
 for event in ctx.run_stream(&quot;for i in range(3): print(i)\n42&quot;):
     if isinstance(event, CellResult):
@@ -2851,7 +2911,7 @@ both shows it twice; print one of them.</li>
 </ul>
 <p>A blocking <code>code_run</code> or <code>process_exec</code> has a default timeout of 60 s; <code>timeout_s</code> goes up to
 3600. For long jobs, start the command in the background and stream its output:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 62" data-copy>Copy</button></div><pre class="code"><code>job = box.process.start(&quot;python analyze.py&quot;, cwd=&quot;/work&quot;, timeout_s=3600)
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 67" data-copy>Copy</button></div><pre class="code"><code>job = box.process.start(&quot;python analyze.py&quot;, cwd=&quot;/work&quot;, timeout_s=3600)
 with job.follow() as stream:
     for event in stream:
         print(event.line, end=&quot;&quot;)
@@ -2969,7 +3029,7 @@ when the command exits non-zero; look at <code>exit_code</code>, <code>timed_out
 <li><p><strong>Followed logs (SSE).</strong> <code>GET .../process/sessions/{session}/commands/{command}/logs/follow</code>
 answers <code>text/event-stream</code>. Each frame is an <code>event:</code> line, an <code>id:</code> line, a <code>data:</code> line with
 compact JSON, and a blank line:</p>
-<div class="slab"><div class="rail"><button class="tool" type="button" aria-label="Copy code: text block 63" data-copy>Copy</button></div><pre class="code"><code>event: stdout
+<div class="slab"><div class="rail"><button class="tool" type="button" aria-label="Copy code: text block 68" data-copy>Copy</button></div><pre class="code"><code>event: stdout
 id: 12
 data: {&quot;stream&quot;:&quot;stdout&quot;,&quot;offset&quot;:6,&quot;line&quot;:&quot;hello\n&quot;}
 
@@ -3266,8 +3326,12 @@ runbook). <code>vcpu</code> and <code>memory_mib</code> are exact. <code>group_b
 <code>group_by=label:&lt;key&gt;</code> splits the totals. A key with <code>sandbox_labels</code> sees only its own
 sandboxes and label groups. Metering records allocation; it does not imply billing. See &quot;Usage
 report&quot; under &quot;First sandbox in five minutes&quot;.</p></li>
-<li><p><em>Webhooks</em> (scope <code>webhooks:write</code>): events such as <code>sandbox.created</code>, <code>sandbox.stopped</code>,
-<code>sandbox.error</code>, <code>snapshot.created</code> and <code>quota.exceeded</code>. A <code>sandbox.error</code> event is sent once
+<li><p><em>Webhooks</em> (scope <code>webhooks:write</code>, an org-wide key only: a key with <code>sandbox_labels</code> gets
+403): the server emits five event types, all for
+sandboxes: <code>sandbox.created</code>, <code>sandbox.started</code>, <code>sandbox.stopped</code>, <code>sandbox.deleted</code> and
+<code>sandbox.error</code>. Snapshot, volume and quota events and <code>sandbox.auto_stopped</code> are not emitted
+yet, and a filter for one of them is accepted but matches nothing. An auto stop arrives as
+<code>sandbox.stopped</code> with <code>stop_cause</code> <code>auto_stop</code>. A <code>sandbox.error</code> event is sent once
 when a sandbox enters the state <code>error</code>; its payload has <code>sandbox_id</code>, <code>state</code>, <code>reason</code> (the
 sandbox&#x27;s <code>error_reason</code>) and <code>error_code</code> (see the <code>error_code</code> table above), so branch on
 the code. The key is <code>reason</code> in the event and <code>error_reason</code> on the sandbox object. The
@@ -3282,7 +3346,7 @@ does not exist answers 422. If the server&#x27;s DNS lookup of your host only fa
 create answers 503 <code>DNS_UNAVAILABLE</code> with <code>Retry-After</code> and creates nothing: send it again.
 Create an
 endpoint with <code>url</code> and <code>event_types</code>; the secret is in the create answer only:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 64" data-copy>Copy</button></div><pre class="code"><code>curl -s &quot;$SANDFORT_BASE_URL/v1/webhooks&quot; \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 69" data-copy>Copy</button></div><pre class="code"><code>curl -s &quot;$SANDFORT_BASE_URL/v1/webhooks&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
   -d &#x27;{&quot;url&quot;:&quot;https://hooks.example.com/sandfort&quot;,
        &quot;event_types&quot;:[&quot;sandbox.error&quot;,&quot;sandbox.stopped&quot;]}&#x27;</code></pre></div>
@@ -3333,9 +3397,9 @@ note is not printed with <code>--json</code>.</li>
 </ol>
 <p>Delivery is at least once and a redelivery repeats the event, so deduplicate on the
 <code>webhook-id</code> header.</p>
-<p><strong>Webhooks from the CLI.</strong> The <code>sandfort webhook</code> group needs the <code>webhooks:write</code> scope.
+<p><strong>Webhooks from the CLI.</strong> The <code>sandfort webhook</code> group needs the <code>webhooks:write</code> scope and a key without sandbox labels.
 Add the global <code>--json</code> before the group name for machine-readable output.</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 65" data-copy>Copy</button></div><pre class="code"><code># Create: --event repeats (&#x27;*&#x27;, &#x27;group.*&#x27; or &#x27;group.name&#x27;). The server generates the secret
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 70" data-copy>Copy</button></div><pre class="code"><code># Create: --event repeats (&#x27;*&#x27;, &#x27;group.*&#x27; or &#x27;group.name&#x27;). The server generates the secret
 # and returns it once; it prints only with the global --json and --show-secret.
 sandfort --json webhook create https://hooks.example.com/sandfort \
   --event sandbox.error --event sandbox.stopped --show-secret
@@ -3450,7 +3514,7 @@ carries a signed <code>unfiltered: true</code> instead, and <code>--require-comp
 for an empty export or a server without a chain key. It names no row and is not signed.</li>
 </ul>
 <p>A consumer that parses each line as a row must skip the last line:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 66" data-copy>Copy</button></div><pre class="code"><code>lines = [json.loads(x) for x in body.splitlines() if x.strip()]
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 71" data-copy>Copy</button></div><pre class="code"><code>lines = [json.loads(x) for x in body.splitlines() if x.strip()]
 rows, trailer = lines[:-1], lines[-1]   # trailer[&quot;type&quot;] is audit_head or export_summary</code></pre></div>
 <p><strong>Rows per call.</strong> A call can write more than one row, and the rows share its request id.
 <code>POST /v1/org/members</code> with an email that has no user yet writes <code>user.created</code> and then
@@ -3506,7 +3570,7 @@ head when the operator set <code>SANDFORT_AUDIT_SIGNING_KEY</code>. <code>GET /v
 returns the matching <code>audit_public_key</code>, an Ed25519 public key as urlsafe base64, or <code>null</code>
 when there is no signing key, and <code>audit_key_fingerprint</code>. Check the head with the public key
 alone:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 67" data-copy>Copy</button></div><pre class="code"><code>sandfort audit export --output audit.ndjson
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 72" data-copy>Copy</button></div><pre class="code"><code>sandfort audit export --output audit.ndjson
 # stderr: audit head signed with Ed25519 key fingerprint &lt;16 hex characters&gt; ...
 sandfort audit verify-head audit.ndjson                      # key from GET /v1/status
 sandfort audit verify-head audit.ndjson --public-key &lt;key&gt;   # a key you pinned earlier
@@ -3590,8 +3654,8 @@ error answer (see &quot;Reporting a problem&quot;). The full terms are in the
 <a href="https://docs.sandfort.dev/beta-terms">beta terms</a>.</p>
 <h3 id="status-and-incidents">Status and incidents<a class="anchor" href="#status-and-incidents" aria-label="Link to section: Status and incidents">#</a></h3>
 <p><code>GET /v1/status</code> needs no API key. Check it before you debug your own code:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 68" data-copy>Copy</button></div><pre class="code"><code>curl -s https://api.sandfort.dev/v1/status</code></pre></div>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 69" data-copy>Copy</button></div><pre class="code"><code>info = client.status()          # also on AsyncClient; works without a valid key
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 73" data-copy>Copy</button></div><pre class="code"><code>curl -s https://api.sandfort.dev/v1/status</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 74" data-copy>Copy</button></div><pre class="code"><code>info = client.status()          # also on AsyncClient; works without a valid key
 print(info.status, info.version, info.build_sha, info.started_at)
 if info.notice:
     print(info.notice.message, info.notice.updated_at)</code></pre></div>

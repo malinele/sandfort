@@ -17,7 +17,7 @@ dependencies = [
     "alembic",
     "docker",
     "typer<0.28",
-    "httpx",
+    "httpx>=0.27,<1",
     "pyjwt[crypto]>=2",
     "prometheus-client",
     "opentelemetry-api",
@@ -87,8 +87,10 @@ packages = ["sandfort"]
 pythonpath = ["src"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+addopts = '-m "not load"'
 markers = [
     "docker: requires a Docker daemon",
+    "load: timing-based load profile, deselected by default, run alone with -m load",
 ]
 
 [tool.coverage.run]

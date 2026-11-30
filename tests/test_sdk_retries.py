@@ -233,7 +233,8 @@ def test_connection_error_on_get_is_retried_then_raised_after_the_limit() -> Non
         client.get(SID)
 
     assert "ConnectError" in str(caught.value)
-    assert isinstance(caught.value.__cause__, httpx.ConnectError)
+    assert caught.value.__cause__ is None
+    assert caught.value.cause_type == "ConnectError"
     assert len(script.requests) == 3
     assert sleeps == [0.5, 1.0]
 

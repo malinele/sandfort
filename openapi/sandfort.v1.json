@@ -5384,7 +5384,7 @@
                 "type": "null"
               }
             ],
-            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme and host (422 otherwise), and git is run against this url instead of the remote name, so sandbox config cannot redirect the credential.",
+            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme, host and path (422 otherwise), and git is run against this url instead of the remote name. A credentialed call is also refused with 422 when the repository's own git config sets url, http, protocol, credential, include or gpg keys, other keys that run a program during the call (`filter.*` excepted, see below), or names a remote like a url, and it does not recurse into submodules. Config written in the sandbox before the call therefore cannot point git itself at another host or proxy. The credential can still leave the bound url: `filter.*` drivers are not refused, because Git LFS sets them, so a filter command in the repository config runs during a pull with the credential in reach and can send it to any host the sandbox reaches; a partial clone's promisor remote at another path on the same host can receive it; and code running in the sandbox during the call can read it.",
             "title": "Remote Url"
           }
         },
@@ -5437,7 +5437,7 @@
                 "type": "null"
               }
             ],
-            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme and host (422 otherwise), and git is run against this url instead of the remote name, so sandbox config cannot redirect the credential.",
+            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme, host and path (422 otherwise), and git is run against this url instead of the remote name. A credentialed call is also refused with 422 when the repository's own git config sets url, http, protocol, credential, include or gpg keys, other keys that run a program during the call (`filter.*` excepted, see below), or names a remote like a url, and it does not recurse into submodules. Config written in the sandbox before the call therefore cannot point git itself at another host or proxy. The credential can still leave the bound url: `filter.*` drivers are not refused, because Git LFS sets them, so a filter command in the repository config runs during a pull with the credential in reach and can send it to any host the sandbox reaches; a partial clone's promisor remote at another path on the same host can receive it; and code running in the sandbox during the call can read it.",
             "title": "Remote Url"
           }
         },
@@ -7453,7 +7453,7 @@
       },
       "VolumeMountSpec": {
         "additionalProperties": false,
-        "description": "Mount the org's volume ``volume_id`` at the absolute ``mount_path``.",
+        "description": "Mount the org's volume ``volume_id`` at the absolute ``mount_path``.\n\nSeveral sandboxes may mount the same volume at once, read-write in each. Every mount points\nat the same Docker volume, with no copy per sandbox and no locking, so a write in one\nsandbox is readable in the others and concurrent writers race. Set ``read_only`` where one\nsandbox must not change files another sandbox reads or runs.",
         "properties": {
           "mount_path": {
             "maxLength": 255,
@@ -7463,7 +7463,7 @@
           },
           "read_only": {
             "default": false,
-            "description": "Mount the volume read-only. A read-only mount needs `volumes:read`, a read-write mount needs `volumes:write`.",
+            "description": "Mount the volume read-only. A read-only mount needs `volumes:read`, a read-write mount needs `volumes:write`. Other sandboxes can mount the same volume at the same time, and a read-write mount changes the files they see, with no locking.",
             "title": "Read Only",
             "type": "boolean"
           },
@@ -12134,7 +12134,7 @@
     },
     "/v1/sandboxes/{sandbox_id}/toolbox/git/pull": {
       "post": {
-        "description": "Pulls from a remote into the repository at `path`. With a `credential` the `remote_url` is required and must match the repository's remote scheme and host (422 otherwise); a git failure answers 409 `CONFLICT` with reason `operation_failed`. The sandbox must be started, else 409 `CONFLICT` with reason `no_container`.",
+        "description": "Pulls from a remote into the repository at `path`. With a `credential` the `remote_url` is required. It must match the repository's remote scheme, host and path, and the repository's git config must not set url, http, protocol, credential, include or gpg keys, or other keys that redirect the call or run a program during it (422 otherwise). `filter.*` drivers are the exception: they are not refused, because Git LFS sets them, so a filter command in the repository config runs during a credentialed pull with the credential in reach. A credentialed pull does not fetch or update submodules. A git failure answers 409 `CONFLICT` with reason `operation_failed`. The sandbox must be started, else 409 `CONFLICT` with reason `no_container`.",
         "operationId": "pull_changes",
         "parameters": [
           {
@@ -12215,7 +12215,7 @@
     },
     "/v1/sandboxes/{sandbox_id}/toolbox/git/push": {
       "post": {
-        "description": "Pushes the repository at `path` to a remote. With a `credential` the `remote_url` is required and must match the repository's remote scheme and host (422 otherwise); a rejected push answers 409 `CONFLICT` with reason `operation_failed`. The sandbox must be started, else 409 `CONFLICT` with reason `no_container`.",
+        "description": "Pushes the repository at `path` to a remote. With a `credential` the `remote_url` is required. It must match the repository's remote scheme, host and path, and the repository's git config must not set url, http, protocol, credential, include or gpg keys, or other keys that redirect the call or run a program during it (422 otherwise). `filter.*` keys are not refused (Git LFS sets them). A credentialed push does not push submodules. A rejected push answers 409 `CONFLICT` with reason `operation_failed`. The sandbox must be started, else 409 `CONFLICT` with reason `no_container`.",
         "operationId": "push_changes",
         "parameters": [
           {
@@ -14922,7 +14922,7 @@
     },
     "/v1/webhooks": {
       "get": {
-        "description": "Lists the org's webhook endpoints; the signing secret is never included. The list is not paginated.",
+        "description": "Lists the org's webhook endpoints; the signing secret is never included. The list is not paginated. A key with sandbox labels answers 403 `FORBIDDEN`, because webhook endpoints are org-wide.",
         "operationId": "list_endpoints",
         "responses": {
           "200": {
@@ -14971,7 +14971,7 @@
         ]
       },
       "post": {
-        "description": "Creates a webhook endpoint and returns its signing secret once; it is not shown again. A URL the SSRF guard refuses (for example a private address, or a host the resolver reports as not existing) answers 422 `UNPROCESSABLE`; a host that does not resolve carries `error.details.reason` `not_resolved`. A resolver that times out or fails is not a verdict on the URL: the lookup is retried once, then the call answers 503 `DNS_UNAVAILABLE` (`error.details.reason` `dns_unavailable`, with `Retry-After`) and creates nothing; retry it. A lookup is cut off after 2.5 s per attempt.",
+        "description": "Creates a webhook endpoint and returns its signing secret once; it is not shown again. A URL the SSRF guard refuses (for example a private address, or a host the resolver reports as not existing) answers 422 `UNPROCESSABLE`; a host that does not resolve carries `error.details.reason` `not_resolved`. A resolver that times out or fails is not a verdict on the URL: the lookup is retried once, then the call answers 503 `DNS_UNAVAILABLE` (`error.details.reason` `dns_unavailable`, with `Retry-After`) and creates nothing; retry it. A lookup is cut off after 2.5 s per attempt. A key with sandbox labels answers 403 `FORBIDDEN`, because webhook endpoints are org-wide.",
         "operationId": "create_endpoint",
         "requestBody": {
           "content": {
@@ -15041,7 +15041,7 @@
     },
     "/v1/webhooks/{endpoint_id}": {
       "delete": {
-        "description": "Deletes a webhook endpoint and returns it. An unknown endpoint, or one of another org, answers 404.",
+        "description": "Deletes a webhook endpoint and returns it. An unknown endpoint, or one of another org, answers 404. A key with sandbox labels answers 403 `FORBIDDEN`, because webhook endpoints are org-wide.",
         "operationId": "delete_endpoint",
         "parameters": [
           {
@@ -15104,7 +15104,7 @@
         ]
       },
       "get": {
-        "description": "Returns one webhook endpoint without its secret. An unknown endpoint, or one of another org, answers 404.",
+        "description": "Returns one webhook endpoint without its secret. An unknown endpoint, or one of another org, answers 404. A key with sandbox labels answers 403 `FORBIDDEN`, because webhook endpoints are org-wide.",
         "operationId": "get_endpoint",
         "parameters": [
           {
@@ -15167,7 +15167,7 @@
         ]
       },
       "patch": {
-        "description": "Changes the URL, event filter or enabled flag of an endpoint; omitted fields keep their value. A new URL is vetted by the SSRF guard (422, or 503 `DNS_UNAVAILABLE` when the DNS lookup failed; see the create call), and enabling a disabled endpoint resets its failure count.",
+        "description": "Changes the URL, event filter or enabled flag of an endpoint; omitted fields keep their value. A new URL is vetted by the SSRF guard (422, or 503 `DNS_UNAVAILABLE` when the DNS lookup failed; see the create call), and enabling a disabled endpoint resets its failure count. The new URL is checked before the endpoint is looked up, so a refused URL answers 422 even for an unknown id. A key with sandbox labels answers 403 `FORBIDDEN`, because webhook endpoints are org-wide.",
         "operationId": "update_endpoint",
         "parameters": [
           {
@@ -15248,7 +15248,7 @@
     },
     "/v1/webhooks/{endpoint_id}/deliveries": {
       "get": {
-        "description": "List the deliveries of an endpoint in id order, optionally by event type and state.\n\nA cursor is bound to this endpoint and to the ``event_type`` and ``state`` filters; one\npresented with another endpoint or other filters answers 422 naming the differing field.\nRows written before the delivery detail migration carry no ``event_type`` and so never\nmatch that filter. The dispatcher fills it in when it loads such a delivery (a pending one\nthat is due, whether it is then sent or parked); a pre-migration row that is already\ndelivered, failed or parked stays without one until a redelivery makes it due again.\nThe server scans at most ``10 x`` the max page size (``SCAN_CAP`` = 1000) rows per request;\nwhen a filter skips so many rows that the bound is reached first, the page may be short\nor empty and ``meta.next_cursor`` points at the last scanned row, so the client continues\nfrom the cursor until it is ``null``.",
+        "description": "List the deliveries of an endpoint in id order, optionally by event type and state.\n\nA cursor is bound to this endpoint and to the ``event_type`` and ``state`` filters; one\npresented with another endpoint or other filters answers 422 naming the differing field.\nRows written before the delivery detail migration carry no ``event_type`` and so never\nmatch that filter. The dispatcher fills it in when it loads such a delivery (a pending one\nthat is due, whether it is then sent or parked); a pre-migration row that is already\ndelivered, failed or parked stays without one until a redelivery makes it due again.\nThe server scans at most ``10 x`` the max page size (``SCAN_CAP`` = 1000) rows per request;\nwhen a filter skips so many rows that the bound is reached first, the page may be short\nor empty and ``meta.next_cursor`` points at the last scanned row, so the client continues\nfrom the cursor until it is ``null``. A key with sandbox labels answers 403 ``FORBIDDEN``,\nbecause webhook endpoints are org-wide.",
         "operationId": "list_deliveries",
         "parameters": [
           {
@@ -15379,7 +15379,7 @@
     },
     "/v1/webhooks/{endpoint_id}/deliveries/{delivery_id}": {
       "get": {
-        "description": "One delivery of an endpoint with its outcome and attempt history.",
+        "description": "One delivery of an endpoint with its outcome and attempt history. A key with sandbox\nlabels answers 403 ``FORBIDDEN``, because webhook endpoints are org-wide.",
         "operationId": "get_delivery",
         "parameters": [
           {
@@ -15453,7 +15453,7 @@
     },
     "/v1/webhooks/{endpoint_id}/deliveries/{delivery_id}/redeliver": {
       "post": {
-        "description": "Requeue a dead (``failed``) or parked (``disabled``) delivery; a delivered one is final.\n\nA new cycle starts: attempts go back to 0 and the delivery is ``pending`` and due at once.\n``next_attempt_at`` stays null: the API process clock never schedules a send (a worker\nwhose clock is behind would delay it); the dispatcher stamps the time on its next attempt.\nThe attempt history is kept and a ``redelivered`` entry naming the calling key is\nappended; the last status and the last error are cleared together.",
+        "description": "Requeue a dead (``failed``) or parked (``disabled``) delivery; a delivered one is final.\n\nA new cycle starts: attempts go back to 0 and the delivery is ``pending`` and due at once.\n``next_attempt_at`` stays null: the API process clock never schedules a send (a worker\nwhose clock is behind would delay it); the dispatcher stamps the time on its next attempt.\nThe attempt history is kept and a ``redelivered`` entry naming the calling key is\nappended; the last status and the last error are cleared together. A key with sandbox\nlabels answers 403 ``FORBIDDEN``, because webhook endpoints are org-wide.",
         "operationId": "redeliver",
         "parameters": [
           {

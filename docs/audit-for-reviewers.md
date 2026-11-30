@@ -412,7 +412,7 @@ Check this list against your control objectives before you rely on the log.
   created before this change have no such rows: their chain starts at the first API call.
 - **Host-level access.** Operator commands such as `migrate`, `audit-verify`, `audit-export`,
   `repair-labels` and `doctor`, and any direct access to the database or the Docker socket, leave
-  no row. The exceptions are `create-org`, `bootstrap`, `create-key`, `revoke-key` and
+  no row. The exceptions are `create-org`, `bootstrap`, `create-key`, `revoke-key`, `set-quota` and
   `audit-reanchor`.
 - **Command text, stdin and output.** A `toolbox.process.execute` row holds a digest and byte length
   of the command, the arguments and stdin, the names of the environment variables and no values, and
@@ -433,10 +433,10 @@ Check this list against your control objectives before you rely on the log.
 
 ## Getting events out continuously
 
-There is no audit webhook. The 13 webhook event types are lifecycle only: `sandbox.created`,
-`sandbox.started`, `sandbox.stopped`, `sandbox.deleted`, `sandbox.error`, `sandbox.auto_stopped`,
-`snapshot.created`, `snapshot.active`, `snapshot.error`, `snapshot.deleted`, `volume.created`,
-`volume.deleted` and `quota.exceeded`. None of them is an audit row.
+There is no audit webhook. Webhook events are lifecycle only, and the server emits five types,
+all for sandboxes: `sandbox.created`, `sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and
+`sandbox.error`. The other eight types in the catalog are not emitted yet. None of them is an
+audit row.
 
 Your own reads are recorded (see "What is not recorded"). Each export adds an `audit.exported` row
 before it starts, and the export contains that row when its filters admit it, so two exports run

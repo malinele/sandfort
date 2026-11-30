@@ -761,6 +761,7 @@ async def test_pty_connect_failure_never_leaks_the_token(api, sandbox, monkeypat
     assert PTY_TOKEN not in message
     assert quote_plus(PTY_TOKEN) not in message
     assert info.value.__cause__ is None
+    assert info.value.__context__ is None
 
 
 def dial(server_url: str, base_url: str = BASE, token: str = "tok-1") -> str:

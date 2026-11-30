@@ -47,12 +47,18 @@ class TransportError(SandfortSDKError):
     """The request never produced a response (connect failure, timeout, ...).
 
     ``request_id`` is the ``x-request-id`` of a stream response that broke off after it began
-    (``None`` when no response, or no such header, was seen).
+    (``None`` when no response, or no such header, was seen). ``cause_type`` is the class name
+    of the underlying httpx or websockets error, or ``None``. The SDK does not chain that
+    error, because it holds the request with the API key header and the body. Frame locals of
+    the traceback still hold them.
     """
 
-    def __init__(self, *args: object, request_id: str | None = None) -> None:
+    def __init__(
+        self, *args: object, request_id: str | None = None, cause_type: str | None = None
+    ) -> None:
         super().__init__(*args)
         self.request_id = request_id
+        self.cause_type = cause_type
 
 
 class RequestTimedOut(TransportError):
@@ -62,8 +68,10 @@ class RequestTimedOut(TransportError):
     (connecting, or waiting for a pooled connection): the server cannot have seen it.
     """
 
-    def __init__(self, *args: object, request_sent: bool = True) -> None:
-        super().__init__(*args)
+    def __init__(
+        self, *args: object, request_sent: bool = True, cause_type: str | None = None
+    ) -> None:
+        super().__init__(*args, cause_type=cause_type)
         self.request_sent = request_sent
 
 
