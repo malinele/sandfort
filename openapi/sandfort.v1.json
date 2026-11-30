@@ -5353,6 +5353,7 @@
                 "type": "null"
               }
             ],
+            "description": "Branch to push or pull. Required with `remote_url` (422 with field `branch` when it is missing), and then it must be a plain branch name: a refspec, a full ref or `HEAD` answers 422, and a name that is no branch under `refs/heads/` (a tag, for one) fails in git with 409. A push sends `refs/heads/<branch>:refs/heads/<branch>` and then moves `refs/remotes/<remote>/<branch>` to the pushed commit. A pull fetches `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current branch, or rebases onto it when the repository sets `pull.rebase`. A remote given as a url has no tracking ref. Without `remote_url` the remote name and the branch are handed to git as given and `branch` may be omitted.",
             "title": "Branch"
           },
           "credential": {
@@ -5384,7 +5385,7 @@
                 "type": "null"
               }
             ],
-            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme, host and path (422 otherwise), and git is run against this url instead of the remote name. A credentialed call is also refused with 422 when the repository's own git config sets url, http, protocol, credential, include or gpg keys, other keys that run a program during the call (`filter.*` excepted, see below), or names a remote like a url, and it does not recurse into submodules. Config written in the sandbox before the call therefore cannot point git itself at another host or proxy. The credential can still leave the bound url: `filter.*` drivers are not refused, because Git LFS sets them, so a filter command in the repository config runs during a pull with the credential in reach and can send it to any host the sandbox reaches; a partial clone's promisor remote at another path on the same host can receive it; and code running in the sandbox during the call can read it.",
+            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme, host and path (422 otherwise), and git is run against this url instead of the remote name. A credentialed call is also refused with 422 when the repository's own git config sets url, http, protocol, credential, include or gpg keys, other keys that run a program during the call (`filter.*` excepted, see below), or names a remote like a url, and it does not recurse into submodules. Config written in the sandbox before the call therefore cannot point git itself at another host or proxy. The credential can still leave the bound url: `filter.*` drivers are not refused, because Git LFS sets them, so a filter command in the repository config runs during a pull with the credential in reach and can send it to any host the sandbox reaches; a partial clone's promisor remote at another path on the same host can receive it; and code running in the sandbox during the call can read it. A call with `remote_url` must also name `branch` (422 otherwise).",
             "title": "Remote Url"
           }
         },
@@ -5406,6 +5407,7 @@
                 "type": "null"
               }
             ],
+            "description": "Branch to push or pull. Required with `remote_url` (422 with field `branch` when it is missing), and then it must be a plain branch name: a refspec, a full ref or `HEAD` answers 422, and a name that is no branch under `refs/heads/` (a tag, for one) fails in git with 409. A push sends `refs/heads/<branch>:refs/heads/<branch>` and then moves `refs/remotes/<remote>/<branch>` to the pushed commit. A pull fetches `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current branch, or rebases onto it when the repository sets `pull.rebase`. A remote given as a url has no tracking ref. Without `remote_url` the remote name and the branch are handed to git as given and `branch` may be omitted.",
             "title": "Branch"
           },
           "credential": {
@@ -5437,7 +5439,7 @@
                 "type": "null"
               }
             ],
-            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme, host and path (422 otherwise), and git is run against this url instead of the remote name. A credentialed call is also refused with 422 when the repository's own git config sets url, http, protocol, credential, include or gpg keys, other keys that run a program during the call (`filter.*` excepted, see below), or names a remote like a url, and it does not recurse into submodules. Config written in the sandbox before the call therefore cannot point git itself at another host or proxy. The credential can still leave the bound url: `filter.*` drivers are not refused, because Git LFS sets them, so a filter command in the repository config runs during a pull with the credential in reach and can send it to any host the sandbox reaches; a partial clone's promisor remote at another path on the same host can receive it; and code running in the sandbox during the call can read it.",
+            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme, host and path (422 otherwise), and git is run against this url instead of the remote name. A credentialed call is also refused with 422 when the repository's own git config sets url, http, protocol, credential, include or gpg keys, other keys that run a program during the call (`filter.*` excepted, see below), or names a remote like a url, and it does not recurse into submodules. Config written in the sandbox before the call therefore cannot point git itself at another host or proxy. The credential can still leave the bound url: `filter.*` drivers are not refused, because Git LFS sets them, so a filter command in the repository config runs during a pull with the credential in reach and can send it to any host the sandbox reaches; a partial clone's promisor remote at another path on the same host can receive it; and code running in the sandbox during the call can read it. A call with `remote_url` must also name `branch` (422 otherwise).",
             "title": "Remote Url"
           }
         },
@@ -12134,7 +12136,7 @@
     },
     "/v1/sandboxes/{sandbox_id}/toolbox/git/pull": {
       "post": {
-        "description": "Pulls from a remote into the repository at `path`. With a `credential` the `remote_url` is required. It must match the repository's remote scheme, host and path, and the repository's git config must not set url, http, protocol, credential, include or gpg keys, or other keys that redirect the call or run a program during it (422 otherwise). `filter.*` drivers are the exception: they are not refused, because Git LFS sets them, so a filter command in the repository config runs during a credentialed pull with the credential in reach. A credentialed pull does not fetch or update submodules. A git failure answers 409 `CONFLICT` with reason `operation_failed`. The sandbox must be started, else 409 `CONFLICT` with reason `no_container`.",
+        "description": "Pulls from a remote into the repository at `path`. With a `credential` the `remote_url` is required, and a call with `remote_url` must also name `branch`, a plain branch name (422 with field `branch` otherwise). It fetches `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current branch, or rebases onto it when the repository sets `pull.rebase`. The `remote_url` must match the repository's remote scheme, host and path, and the repository's git config must not set url, http, protocol, credential, include or gpg keys, or other keys that redirect the call or run a program during it (422 otherwise). `filter.*` drivers are the exception: they are not refused, because Git LFS sets them, so a filter command in the repository config runs during a credentialed pull with the credential in reach. A credentialed pull does not fetch or update submodules. A git failure answers 409 `CONFLICT` with reason `operation_failed`. The sandbox must be started, else 409 `CONFLICT` with reason `no_container`.",
         "operationId": "pull_changes",
         "parameters": [
           {
@@ -12215,7 +12217,7 @@
     },
     "/v1/sandboxes/{sandbox_id}/toolbox/git/push": {
       "post": {
-        "description": "Pushes the repository at `path` to a remote. With a `credential` the `remote_url` is required. It must match the repository's remote scheme, host and path, and the repository's git config must not set url, http, protocol, credential, include or gpg keys, or other keys that redirect the call or run a program during it (422 otherwise). `filter.*` keys are not refused (Git LFS sets them). A credentialed push does not push submodules. A rejected push answers 409 `CONFLICT` with reason `operation_failed`. The sandbox must be started, else 409 `CONFLICT` with reason `no_container`.",
+        "description": "Pushes the repository at `path` to a remote. With a `credential` the `remote_url` is required, and a call with `remote_url` must also name `branch`, a plain branch name (422 with field `branch` otherwise). It sends `refs/heads/<branch>:refs/heads/<branch>` and then moves `refs/remotes/<remote>/<branch>` to the pushed commit, and a failed move answers 409. The `remote_url` must match the repository's remote scheme, host and path, and the repository's git config must not set url, http, protocol, credential, include or gpg keys, or other keys that redirect the call or run a program during it (422 otherwise). `filter.*` keys are not refused (Git LFS sets them). A credentialed push does not push submodules. A rejected push answers 409 `CONFLICT` with reason `operation_failed`. The sandbox must be started, else 409 `CONFLICT` with reason `no_container`.",
         "operationId": "push_changes",
         "parameters": [
           {

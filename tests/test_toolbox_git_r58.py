@@ -30,6 +30,7 @@ from sandfort.drivers.fake import FakeDriver  # noqa: E402
 from sandfort.errors import Unprocessable  # noqa: E402
 from sandfort.toolbox.git_credentials import render_askpass, require_same_target  # noqa: E402
 from test_toolbox_git import (  # noqa: E402
+    BOUND_REFSPECS,
     CREDENTIAL,
     FULL_ACCESS,
     HARDENING,
@@ -37,6 +38,7 @@ from test_toolbox_git import (  # noqa: E402
     NO_PROMPT,
     NULL_CONFIG,
     PEPPER,
+    PINNED_EXEC,
     REPO,
     TARGET_PINS,
     TOKEN,
@@ -97,7 +99,7 @@ async def key(app: FastAPI, org_id: str) -> str:
 
 
 def bound(**extra: Any) -> dict[str, Any]:
-    return {"path": REPO, "credential": CREDENTIAL, "remote_url": URL, **extra}
+    return {"path": REPO, "credential": CREDENTIAL, "remote_url": URL, "branch": "main", **extra}
 
 
 async def git_events(app: FastAPI, org_id: str, action: str) -> list[Any]:
@@ -197,19 +199,23 @@ async def test_matching_remote_runs_git_against_the_callers_url(
 
     await post_git(client, key, sandbox_id, action, bound(branch="main"))
 
-    lookup, check, mkdir, write, run, remove = handler.seen
+    lookup, check, mkdir, write, run, remove, *after = handler.seen
     push_flag = ["--push"] if action == "push" else []
     get_url = ["remote", "get-url", *push_flag, "origin"]
     assert list(lookup.argv) == [*ISOLATE, "git", "-C", REPO, *HARDENING, *get_url]
-    assert lookup.env == {**NO_PROMPT, **NULL_CONFIG}
+    assert lookup.env == {**NO_PROMPT, **NULL_CONFIG, **PINNED_EXEC}
     listing = ["git", "-C", REPO, "config", "--list", "--no-includes", "-z"]
     assert list(check.argv) == [*ISOLATE, *listing]
     assert mkdir.argv[0] == "mkdir"
     assert remove.argv[0] == "rm"
     assert write.stdin == render_askpass(GitCredential(username=USERNAME, token=TOKEN), URL)
     flags = ["--no-recurse-submodules"]  # submodule config is never listed
-    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, action, *flags, URL, "main"]
+    refspec = BOUND_REFSPECS[action]
+    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, action, *flags, URL, refspec]
     assert list(run.argv) == expected
+    assert [subcommand(request.argv) for request in after] == (
+        ["update-ref"] if action == "push" else []
+    )
     assert run.env["GIT_ASKPASS"] == remove.argv[-1]
     assert_token_absent(handler.seen)
 
@@ -225,7 +231,8 @@ async def test_userinfo_in_remote_url_never_reaches_the_argv_or_audit(
 
     pushed = [argv for argv in handler.argvs() if subcommand(argv) == "push"]
     flags = ["--no-recurse-submodules"]
-    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, "push", *flags, URL]
+    refspec = BOUND_REFSPECS["push"]
+    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, "push", *flags, URL, refspec]
     assert pushed == [expected]
     assert_token_absent(handler.seen)
     events = await git_events(app, org_id, "push")

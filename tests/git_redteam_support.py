@@ -39,6 +39,8 @@ TOKEN = "ghp_SandfortRedTeamToken0123456789"
 CRED = {"username": USERNAME, "token": TOKEN}
 REPO = "/work/app"
 GIT_BIN = shutil.which("git")
+# What the service pins on credentialed execs (``PINNED_EXEC_ENV``, B117).
+DOCKER_DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 needs_git = pytest.mark.skipif(GIT_BIN is None, reason="git is not installed")
 
 
@@ -183,6 +185,11 @@ class LocalExec:
             **self.container_env,
             **{name: self.map(value) for name, value in request.env.items()},
         }
+        if request.env.get("PATH") == DOCKER_DEFAULT_PATH:
+            # The service pins PATH to the image's system dirs (B117). Here that is the host
+            # PATH, without the planted dir a ``container_env`` puts first. Any other value
+            # is passed through, so a wrong pin still reaches a planted program.
+            run_env["PATH"] = os.environ["PATH"]
         done = subprocess.run(
             [self.map(arg) for arg in request.argv],
             input=request.stdin,

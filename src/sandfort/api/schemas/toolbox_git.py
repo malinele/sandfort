@@ -66,14 +66,26 @@ REMOTE_URL_DESCRIPTION = (
     "the repository config runs during a pull with the credential in reach and can send it "
     "to any host the sandbox reaches; a partial clone's promisor remote at another path on "
     "the same host can receive it; and code running in the sandbox during the call can read "
-    "it."
+    "it. A call with `remote_url` must also name `branch` (422 otherwise)."
+)
+
+BRANCH_DESCRIPTION = (
+    "Branch to push or pull. Required with `remote_url` (422 with field `branch` when it is "
+    "missing), and then it must be a plain branch name: a refspec, a full ref or `HEAD` "
+    "answers 422, and a name that is no branch under `refs/heads/` (a tag, for one) fails in "
+    "git with 409. A push sends `refs/heads/<branch>:refs/heads/<branch>` and then moves "
+    "`refs/remotes/<remote>/<branch>` to the pushed commit. A pull fetches "
+    "`+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current "
+    "branch, or rebases onto it when the repository sets `pull.rebase`. A remote given as a "
+    "url has no tracking ref. Without `remote_url` the remote name and the branch are handed "
+    "to git as given and `branch` may be omitted."
 )
 
 
 class _GitSyncRequest(RequestModel):
     path: str
     remote: str = "origin"
-    branch: str | None = None
+    branch: str | None = Field(default=None, description=BRANCH_DESCRIPTION)
     credential: GitCredential | None = None
     remote_url: str | None = Field(default=None, min_length=1, description=REMOTE_URL_DESCRIPTION)
 

@@ -113,6 +113,7 @@ class QuotaService:
 
     async def set_limits(self, org_id: str, actor_id: str | None, quota: OrgQuota) -> QuotaUsage:
         async with self._uow_factory() as uow:
+            await lock_quota(uow, org_id)  # org row, then quota row (db/locking.py lock order)
             saved = await uow.quotas.upsert_limits(org_id, quota, self._clock.now())
             await self._audit.record(
                 uow,

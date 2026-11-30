@@ -12,12 +12,15 @@ Credentialed execs are also hardened against sandbox-written config and env
 add, hide or override config, with command-line pins for hooks, fsmonitor, proxy, TLS,
 alternate refs, signing, gpg programs, automatic maintenance and transports, a no-op
 editor, and a null global and system config. A credentialed clone also skips templates.
+Every exec of a credentialed call sets ``PINNED_EXEC_ENV`` (Docker's default ``PATH``, empty
+``LD_*`` names) so the image cannot pick its programs, but not the driver's timeout kill exec.
 Command-line settings do not beat url-scoped repository keys, so a credentialed push or
 pull first lists the repository config and refuses (422) keys that can redirect the
 credential or run a program (``toolbox.git_config_guard``). A credentialed push or pull is
 bound to the caller's ``remote_url``: the repository's remote must name the same scheme,
 host and path, and git receives that url, not the remote name, and never recurses into
-submodules.
+submodules. With ``remote_url`` the branch is required and the refspecs are explicit, and a
+push then moves ``refs/remotes/<remote>/<branch>`` itself (``toolbox.git_refs``, B109).
 """
 
 import re
@@ -35,6 +38,7 @@ from sandfort.errors import OPERATION_FAILED, Conflict, Unprocessable, no_contai
 from sandfort.toolbox.fs import Actor, AuditSink
 from sandfort.toolbox.git_config_guard import config_list_argv, refuse_unsafe_config
 from sandfort.toolbox.git_credentials import (
+    PINNED_EXEC_ENV,
     Credential,
     ephemeral_askpass,
     redact,
@@ -48,8 +52,11 @@ from sandfort.toolbox.git_hardening import (
     HARDENING_OVERRIDES,
     ISOLATED_CONFIG_ENV,
     credential_overrides,
+    egress_proxy_env,
+    egress_proxy_secrets,
     isolated,
 )
+from sandfort.toolbox.git_refs import SyncTarget, check_arg
 from sandfort.toolbox.guards import load_started_sandbox
 from sandfort.toolbox.paths import normalize_path
 
@@ -61,7 +68,8 @@ ERROR_EXCERPT_CHARS = 500
 __all__ = ["HARDENING_OVERRIDES", "ISOLATED_CONFIG_ENV", "GitToolbox", "credential_overrides"]
 # Remote operations never wait on a terminal prompt: without a credential they fail fast.
 REMOTE_ENV: Mapping[str, str] = {"GIT_TERMINAL_PROMPT": "0"}
-_LISTING_ENV: Mapping[str, str] = {**REMOTE_ENV, **ISOLATED_CONFIG_ENV}
+_LISTING_ENV: Mapping[str, str] = {**REMOTE_ENV, **ISOLATED_CONFIG_ENV, **PINNED_EXEC_ENV}
+_CREDENTIALED_ENV: Mapping[str, str] = {**_LISTING_ENV, **EDITOR_ENV}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # Commit runs with untranslated messages so the English markers below always match.
 COMMIT_LOCALE_ENV: Mapping[str, str] = {"LC_ALL": "C", "LANGUAGE": "C"}
@@ -118,18 +126,6 @@ class GitOutput:
 
 
 # -- validation ----------------------------------------------------------------------
-
-
-def _check_arg(value: str | None, field: str) -> None:
-    """A value git could parse as an option: non-empty, no leading ``-``, no control chars."""
-    if value is None:
-        return
-    if not value or value.startswith("-") or _CONTROL.search(value):
-        raise Unprocessable(
-            f"{field} must be non-empty, must not start with '-' and must not contain "
-            "control characters",
-            details={"field": field},
-        )
 
 
 def _check_text(value: str | None, field: str) -> None:
@@ -341,15 +337,16 @@ class GitToolbox:
                 sandbox, argv_for(()), action=action, timeout_s=REMOTE_TIMEOUT_S, env=REMOTE_ENV
             )
             return _text(result)
-        overrides = credential_overrides(url, credential.username)
+        proxy_env = egress_proxy_env(sandbox)
+        overrides = credential_overrides(url, credential.username, via_egress_proxy=bool(proxy_env))
         async with ephemeral_askpass(self._driver, self._ref(sandbox), credential, url) as askpass:
-            hidden = (credential.token, askpass.path)
+            hidden = (credential.token, askpass.path, *egress_proxy_secrets(proxy_env))
             result = await self._run(
                 sandbox,
                 isolated(argv_for(overrides)),
                 action=action,
                 timeout_s=REMOTE_TIMEOUT_S,
-                env={**REMOTE_ENV, **ISOLATED_CONFIG_ENV, **EDITOR_ENV, **askpass.env},
+                env={**_CREDENTIALED_ENV, **proxy_env, **askpass.env},
                 hidden=hidden,
             )
             return _text(result, hidden)
@@ -381,8 +378,8 @@ class GitToolbox:
         credential: Credential | None = None,
     ) -> GitOutput:
         target = normalize_path(path)
-        _check_arg(url, "url")
-        _check_arg(branch, "branch")
+        check_arg(url, "url")
+        check_arg(branch, "branch")
         if depth is not None and depth < 1:
             raise Unprocessable("depth must be at least 1")
         if credential is not None:
@@ -469,7 +466,7 @@ class GitToolbox:
         credential: Credential | None = None,
         remote_url: str | None = None,
     ) -> GitOutput:
-        target = _SyncTarget(remote, branch, credential, remote_url)
+        target = SyncTarget(remote, branch, credential, remote_url)
         return await self._sync("push", uow, actor, sandbox_id, path, target)
 
     async def pull(
@@ -484,7 +481,7 @@ class GitToolbox:
         credential: Credential | None = None,
         remote_url: str | None = None,
     ) -> GitOutput:
-        target = _SyncTarget(remote, branch, credential, remote_url)
+        target = SyncTarget(remote, branch, credential, remote_url)
         return await self._sync("pull", uow, actor, sandbox_id, path, target)
 
     async def _sync(
@@ -494,7 +491,7 @@ class GitToolbox:
         actor: Actor,
         sandbox_id: str,
         path: str,
-        target: "_SyncTarget",
+        target: SyncTarget,
     ) -> GitOutput:
         """``push`` or ``pull`` of ``remote`` (and ``branch`` when given).
 
@@ -523,39 +520,15 @@ class GitToolbox:
             refuse_unsafe_config(listed.stdout, truncated=listed.truncated)
 
         def argv_for(overrides: Sequence[str]) -> list[str]:
-            refs = [] if target.branch is None else [target.branch]
             where = target.remote if bound is None else bound
             # A submodule's own config is never listed, so a credentialed call never recurses.
             flags = ["--no-recurse-submodules"] if target.credential is not None else []
-            return [GIT, "-C", repo, *overrides, action, *flags, where, *refs]
+            return [GIT, "-C", repo, *overrides, action, *flags, where, *target.refspecs(action)]
 
         output = await self._remote(
             sandbox, argv_for, action=action, credential=target.credential, url=bound or ""
         )
+        tracking = target.tracking_update_argv(action, repo)  # git left refs/remotes/* alone
+        if tracking is not None:  # runs after the helper is removed
+            await self._run(sandbox, tracking, action="update-ref", env=_LISTING_ENV)
         return GitOutput(repo, output)
-
-
-@dataclass(frozen=True, slots=True)
-class _SyncTarget:
-    """Where a push or pull goes: remote name or url, branch, credential, caller's url."""
-
-    remote: str
-    branch: str | None
-    credential: Credential | None
-    remote_url: str | None
-
-    def validated(self) -> str | None:
-        """Check every field; return the caller's url without userinfo, if one was given."""
-        _check_arg(self.remote, "remote")
-        _check_arg(self.branch, "branch")
-        if self.credential is not None:
-            validate_credential(self.credential)
-            if self.remote_url is None:
-                raise Unprocessable(
-                    "remote_url is required with a credential", details={"field": "remote_url"}
-                )
-        if self.remote_url is None:
-            return None
-        _check_arg(self.remote_url, "remote_url")
-        remote_base(self.remote_url)  # 422 before anything runs when it is not http(s)
-        return strip_userinfo(self.remote_url)

@@ -17,8 +17,9 @@ therefore runs as ``env -u <name>... git -c <pin>... <subcommand>``:
 - ``HARDENING_OVERRIDES`` are ``-c`` pins, which beat repository config for plain keys: no
   credential helper, hooks under ``/dev/null`` (a path a root sandbox cannot create, unlike
   ``/nonexistent/...``), no fsmonitor, TLS verification on, no proxy at all (an empty
-  ``http.proxy`` also makes git ignore ``https_proxy``, so on an allowlist sandbox a
-  credentialed call goes direct instead of through the egress proxy), no
+  ``http.proxy`` also makes git ignore ``https_proxy``), except on an allowlisted sandbox,
+  where ``egress_proxy_env`` gives the exec the proxy variables the server stored and the
+  pin is left out, so the call goes through the sandbox's own egress proxy (B99), no
   ``core.alternateRefsCommand``, no signing and no signature checks, every gpg program set
   to ``/dev/null`` (so a ``gpg`` planted on ``PATH`` never runs, also when a signed tag is
   merged), no automatic gc or maintenance and ``transfer.bundleURI=false``, which stops git
@@ -27,6 +28,11 @@ therefore runs as ``env -u <name>... git -c <pin>... <subcommand>``:
 - ``EDITOR_ENV`` sets ``GIT_EDITOR`` and ``GIT_SEQUENCE_EDITOR`` to ``:``, git's no-op
   editor, which beats ``core.editor``, ``sequence.editor`` and the container env, so an
   interactive rebase pull runs no planted editor.
+- ``PINNED_EXEC_ENV`` (``toolbox.git_credentials``) sets Docker's default ``PATH`` and empty
+  ``LD_PRELOAD``, ``LD_LIBRARY_PATH`` and ``LD_AUDIT`` in the exec env of every credentialed
+  exec, so the driver's ``sh`` wrapper, ``env`` and ``git`` come from the system directories
+  and load no injected code (B117). These names are set, not cleared: ``env`` itself is
+  found through ``PATH``.
 - ``credential_overrides`` adds the target pins: ``credential.username``, an identity
   ``insteadOf`` for the target's prefix and ``protocol_pins``.
 
@@ -36,19 +42,21 @@ before a credentialed push or pull. ``filter.*`` drivers are neither pinned nor 
 """
 
 from collections.abc import Mapping, Sequence
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
+from sandfort.domain.sandbox import Sandbox
 from sandfort.toolbox.git_credentials import remote_base
 
 NO_CREDENTIAL_HELPER = ("-c", "credential.helper=")
 # No file can exist under /dev/null, and a root sandbox cannot turn it into a directory.
 NO_HOOKS_PATH = "/dev/null"
 NO_PROGRAM = "/dev/null"
+_PROXY_PIN = "http.proxy="
 _PINS = (
     f"core.hooksPath={NO_HOOKS_PATH}",
     "core.fsmonitor=false",
     "http.sslVerify=true",
-    "http.proxy=",
+    _PROXY_PIN,
     "core.alternateRefsCommand=",
     "commit.gpgSign=false",
     "tag.gpgSign=false",
@@ -67,6 +75,14 @@ HARDENING_OVERRIDES: tuple[str, ...] = (
     *NO_CREDENTIAL_HELPER,
     *(arg for pin in _PINS for arg in ("-c", pin)),
 )
+# The same pins without the empty proxy: for a sandbox whose only way out is its egress proxy.
+EGRESS_HARDENING_OVERRIDES: tuple[str, ...] = (
+    *NO_CREDENTIAL_HELPER,
+    *(arg for pin in _PINS if pin != _PROXY_PIN for arg in ("-c", pin)),
+)
+# Mirrors ``sandfort.egress.env.PROXY_VARIABLES`` and ``NO_PROXY_VARIABLES`` (a test keeps the
+# two equal), not imported so that toolbox stays off the egress package.
+PROXY_ENV_NAMES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "no_proxy", "NO_PROXY")
 # Sandbox-written global config and the system config must not inject settings.
 ISOLATED_CONFIG_ENV: Mapping[str, str] = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -117,8 +133,35 @@ def protocol_pins(url: str) -> list[str]:
     return pins
 
 
-def credential_overrides(url: str, username: str) -> list[str]:
+def egress_proxy_env(sandbox: Sandbox) -> dict[str, str]:
+    """The proxy variables the server stored for an allowlisted sandbox, else ``{}``.
+
+    The rule mirrors ``services.egress_provision.needs_egress_stack`` (toolbox may not import
+    services): an ``egress_allowlist`` that is set and a sandbox that is not ``block_all``.
+    The values are minted by the server at create or reset, never taken from the request, and
+    an empty ``https_proxy`` counts as none.
+    """
+    if sandbox.egress_allowlist is None or sandbox.network.block_all:
+        return {}
+    if not sandbox.env.get("https_proxy"):
+        return {}
+    return {name: sandbox.env[name] for name in PROXY_ENV_NAMES if name in sandbox.env}
+
+
+def egress_proxy_secrets(proxy_env: Mapping[str, str]) -> tuple[str, ...]:
+    """The values to redact for ``proxy_env``: the proxy url and its decoded password."""
+    url = proxy_env.get("https_proxy")
+    if not url:
+        return ()
+    password = urlsplit(url).password
+    return (url, unquote(password)) if password else (url,)
+
+
+def credential_overrides(url: str, username: str, *, via_egress_proxy: bool = False) -> list[str]:
     """Config overrides for a credentialed exec against ``url``.
+
+    ``via_egress_proxy`` leaves the empty ``http.proxy`` pin out, so the exec env's proxy
+    variables apply (see ``egress_proxy_env``).
 
     The username is config (not an askpass answer); the target's own url prefix is pinned
     with an identity ``insteadOf`` rule so a shorter rewrite of its scheme cannot win, and
@@ -126,7 +169,7 @@ def credential_overrides(url: str, username: str) -> list[str]:
     """
     base = remote_base(url)
     return [
-        *HARDENING_OVERRIDES,
+        *(EGRESS_HARDENING_OVERRIDES if via_egress_proxy else HARDENING_OVERRIDES),
         "-c",
         f"credential.username={username}",
         "-c",

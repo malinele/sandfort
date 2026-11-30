@@ -289,6 +289,23 @@ the call at another path, and git itself does not accept such names. The answer 
 not name the key or its value. Git then runs against <code>remote_url</code> itself. A
 submodule&#x27;s own config is not checked, so a credentialed push or pull runs with
 <code>--no-recurse-submodules</code> and does not fetch, update or push submodules.</li>
+<li><strong>With <code>remote_url</code> the refs are explicit.</strong> A push or pull that carries <code>remote_url</code>
+must also name <code>branch</code>, a plain branch name (422 with field <code>branch</code> otherwise, also
+for a refspec, a full ref or <code>HEAD</code>). The name is looked up under <code>refs/heads/</code> only,
+so a tag name fails with 409. A push sends <code>refs/heads/&lt;branch&gt;:refs/heads/&lt;branch&gt;</code>.
+After the helper is removed the server runs
+<code>git update-ref --no-deref refs/remotes/&lt;remote&gt;/&lt;branch&gt; refs/heads/&lt;branch&gt;</code>, so
+<code>git/status</code> counts against the pushed commit. A pull fetches
+<code>+refs/heads/&lt;branch&gt;:refs/remotes/&lt;remote&gt;/&lt;branch&gt;</code> and then merges it into the
+current branch, or rebases onto it when the repository sets <code>pull.rebase</code>. The
+repository&#x27;s <code>push.default</code> and the current branch&#x27;s upstream no longer choose which
+branch such a call pushes or merges. Repository config can still add to a push:
+<code>push.followTags</code> also sends annotated tags that point into the pushed history, and
+<code>push.pushOption</code> values reach the server as push options. Code in the sandbox can
+rewrite <code>refs/remotes/*</code> at any time, and a pull follows a tracking ref that was
+replaced by a symbolic ref, so the tracking ref serves <code>git/status</code> and is not a
+boundary. A remote given as a url has no tracking ref, and calls without <code>remote_url</code>
+still hand git the remote name and the branch as given.</li>
 <li><strong>What the credentialed git call pins.</strong> Every git exec of a credentialed clone, push
 or pull (and the remote lookup and config listing before a push or pull) runs as
 <code>env -u &lt;name&gt;... git -c &lt;setting&gt;...</code>. <code>env -u</code> removes <code>GIT_CONFIG</code>,
@@ -302,8 +319,10 @@ environment is neither checked nor used, the check and the call read the config 
 repository named by <code>path</code> and not of one the environment points at, and git uses its
 own helpers. The global and system config are replaced by <code>/dev/null</code>. The <code>-c</code> settings,
 which win over the repository config, turn off the credential helpers, file hooks (the hooks
-path is <code>/dev/null</code>, under which no file can exist), fsmonitor, every proxy (an empty
-<code>http.proxy</code> also makes git ignore <code>https_proxy</code> and the other proxy variables),
+path is <code>/dev/null</code>, under which no file can exist), fsmonitor, every proxy except the
+sandbox&#x27;s own egress proxy (an empty <code>http.proxy</code> also makes git ignore <code>https_proxy</code> and the
+other proxy variables, and on a sandbox with an <code>egress_allowlist</code> this pin is left out, see
+below),
 <code>core.alternateRefsCommand</code>, commit, tag and push signing, merge signature checks,
 automatic gc and maintenance, and the use of a bundle uri that the server advertises
 (<code>transfer.bundleURI=false</code>, which does not cover <code>fetch.bundleURI</code> from the repository
@@ -322,7 +341,18 @@ therefore cannot send the token to another host, through another proxy, to anoth
 on the bound host through a bundle fetch, or to a program git starts. A <code>filter.*</code> driver is the
 exception, see the next item. <code>GIT_</code> names are not reserved at
 sandbox create. The credentialed calls clear the <code>GIT_</code> names listed above instead,
-which also covers an image&#x27;s <code>ENV</code>. These calls need an <code>env</code> program in the image (coreutils or busybox).</li>
+which also covers an image&#x27;s <code>ENV</code>. Every exec of the call (the helper install and
+removal, the remote lookup, the config listing and the git call) also fixes the names
+that pick and load programs: <code>PATH</code> is set to <code>/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</code>
+(Docker&#x27;s default), and <code>LD_PRELOAD</code>, <code>LD_LIBRARY_PATH</code> and <code>LD_AUDIT</code> are set empty.
+A <code>PATH</code> or loader name from the image <code>ENV</code> or the create env therefore no longer
+chooses the <code>sh</code>, <code>env</code>, <code>git</code>, <code>mkdir</code>, <code>cat</code> or <code>rm</code> that these execs run, or loads
+code into them, also for a sandbox that does not run as root. These calls need <code>env</code>
+(coreutils or busybox) and <code>git</code> in one of those directories. An image that has git
+only elsewhere (for example under <code>/opt/conda/bin</code> or in a Nix profile) answers a
+credentialed call with 409 <code>CONFLICT</code> and <code>error.details.reason</code> <code>git_missing</code>. The
+remote lookup that <code>remote_url</code> adds to a call without a credential uses the same fixed
+<code>PATH</code>, and every other call without a credential still uses the image <code>PATH</code>.</li>
 <li><strong>What the binding does not cover.</strong> Code that runs during the call can change the
 repository config after the check, read the helper or replace <code>git</code>, as described
 above. The same holds for files git uses on its own, which a root sandbox can
@@ -336,15 +366,21 @@ sandbox user with the helper in reach, and can send the token to any host the sa
 reaches. No process has to keep running in the sandbox for this: config and an
 attributes file written before the call are enough. A clone runs no filter, since it
 reads no config. Environment names that are not cleared still apply: <code>GIT_SSL_CAINFO</code>
-and <code>GIT_SSL_CAPATH</code>, and also <code>PATH</code>, <code>LD_PRELOAD</code>, <code>LD_LIBRARY_PATH</code> and <code>LD_AUDIT</code>.
-An image <code>ENV</code> or a create env that sets one of these can run another program in place
-of <code>env</code> or <code>git</code>, or load code into them, on every credentialed call. This also works
-for a sandbox that does not run as root, and no process has to keep running. The proxy variables do not apply: the empty
-<code>http.proxy</code> pin turns off every proxy for a credentialed call, also one set in the
-environment. On a sandbox with an <code>egress_allowlist</code>, whose only way out is the egress
-proxy named in <code>https_proxy</code>, a credentialed clone, push or pull therefore connects
-directly instead of through that proxy and most likely fails. No test covers that case
-yet. A
+and <code>GIT_SSL_CAPATH</code>. <code>PATH</code>, <code>LD_PRELOAD</code>, <code>LD_LIBRARY_PATH</code> and <code>LD_AUDIT</code> from the
+image <code>ENV</code> or the create env no longer apply, see the previous item, but a root sandbox
+can still write a program into a directory of the fixed <code>PATH</code>, as it can rewrite the
+<code>git</code> binary. Other names that glibc reads when it loads code, such as <code>GCONV_PATH</code>, are
+neither set nor cleared. Proxy variables from the image or the create env do not apply. On a
+sandbox without an <code>egress_allowlist</code>, and on one created with an empty list (blocked), the
+empty <code>http.proxy</code> pin turns off every proxy for a credentialed call, also one set in the
+environment. On a sandbox with an <code>egress_allowlist</code>, whose only way out is its egress proxy,
+the call leaves that pin out and sets <code>http_proxy</code>, <code>https_proxy</code>, <code>HTTP_PROXY</code>,
+<code>HTTPS_PROXY</code>, <code>no_proxy</code> and <code>NO_PROXY</code> to the values the server stored for the sandbox at
+create or reset, so a credentialed clone, push or pull goes through that proxy and the
+allowlist applies to it. The repository config cannot name another proxy for a push or pull
+(the <code>http</code> section is refused) and a clone reads none. The proxy accepts only <code>CONNECT</code>, so
+a credentialed call to an <code>http://</code> remote fails there with 405. The proxy credential in
+those variables is the one the sandbox&#x27;s code already sees. A
 partial clone&#x27;s promisor remote that names another path on the bound host can receive
 the token for a lazy fetch, since the helper is bound to the host and not the path.</li>
 <li><strong>A snapshot taken during the operation can contain the token.</strong> The helper lives in

@@ -165,7 +165,11 @@ DESCRIPTIONS: dict[tuple[str, str], str] = {
     ),
     ("POST", _GIT + "/pull"): (
         "Pulls from a remote into the repository at `path`. With a `credential` the "
-        "`remote_url` is required. It must match the repository's remote scheme, host and "
+        "`remote_url` is required, and a call with `remote_url` must also name `branch`, a "
+        "plain branch name (422 with field `branch` otherwise). It fetches "
+        "`+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current "
+        "branch, or rebases onto it when the repository sets `pull.rebase`. The `remote_url` "
+        "must match the repository's remote scheme, host and "
         "path, and the repository's git config must not set url, http, protocol, credential, "
         "include or gpg keys, or other keys that redirect the call or run a program during it "
         "(422 otherwise). `filter.*` drivers are the exception: they are not refused, because "
@@ -176,11 +180,14 @@ DESCRIPTIONS: dict[tuple[str, str], str] = {
     ),
     ("POST", _GIT + "/push"): (
         "Pushes the repository at `path` to a remote. With a `credential` the `remote_url` is "
-        "required. It must match the repository's remote scheme, host and path, and the "
-        "repository's git config must not set url, http, protocol, credential, include or gpg "
-        "keys, or other keys that redirect the call or run a program during it (422 "
-        "otherwise). `filter.*` keys are not refused (Git LFS sets them). A credentialed push "
-        "does not push submodules. A rejected push "
+        "required, and a call with `remote_url` must also name `branch`, a plain branch name "
+        "(422 with field `branch` otherwise). It sends `refs/heads/<branch>:refs/heads/<branch>` "
+        "and then moves `refs/remotes/<remote>/<branch>` to the pushed commit, and a failed "
+        "move answers 409. The `remote_url` must match the repository's remote scheme, host "
+        "and path, and the repository's git config must not set url, http, protocol, "
+        "credential, include or gpg keys, or other keys that redirect the call or run a "
+        "program during it (422 otherwise). `filter.*` keys are not refused (Git LFS sets "
+        "them). A credentialed push does not push submodules. A rejected push "
         "answers 409 `CONFLICT` with reason `operation_failed`. " + _STARTED
     ),
     ("GET", _GIT + "/status"): (

@@ -3203,7 +3203,10 @@ sessions, fs, git, PTY create and code contexts carry both; the sandbox logs rou
 <li><code>closed</code>: the PTY or session is closed or not in a state that accepts the call.</li>
 <li><code>operation_failed</code>: a git or fs command in the sandbox failed.</li>
 <li><code>git_missing</code>: the sandbox&#x27;s image has no git (the default <code>python:3.12-slim</code> has none);
-create the sandbox from an image that has it, for example <code>python:3.12</code>.</li>
+create the sandbox from an image that has it, for example <code>python:3.12</code>. A call with a
+credential looks for git only in <code>/usr/local/sbin</code>, <code>/usr/local/bin</code>, <code>/usr/sbin</code>,
+<code>/usr/bin</code>, <code>/sbin</code> and <code>/bin</code>, so it also gets this reason when git is installed only
+elsewhere.</li>
 <li><code>changed_during_reset</code>: the sandbox changed state while a reset was replacing it.</li>
 <li><code>unsupported_mode</code>: the operation is not supported in the configured run mode.</li>
 <li><code>disk_full</code>: the runtime reported that the sandbox disk is full.</li>

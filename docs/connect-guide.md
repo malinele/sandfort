@@ -2853,8 +2853,13 @@ a volume the key cannot see at all is a 404). See "Sharing a class dataset
 read-only" under "Course and grader walkthrough".
 
 **Mount it read-write or read-only.** A sandbox takes up to 16 mounts at create time. Each is a
-`volume_id`, a `mount_path` and an optional `read_only` flag (default `false`). The sandbox view
-lists them under `volumes`, with `read_only` on each:
+`volume_id`, a `mount_path` and an optional `read_only` flag (default `false`). A sandbox mounts
+each volume at most once and each path at most once. A create that names the same `volume_id`
+at two paths, in one mode or in two, answers 422 `UNPROCESSABLE` with the message `a volume can be
+mounted only once per sandbox` and the repeated ids in `details.volume_ids`. A repeated
+`mount_path` answers 422 with `details.mount_paths`, also when it repeats one volume, because the
+path check runs first. The sandbox view lists the mounts under
+`volumes`, with `read_only` on each:
 
 ```bash
 sandfort sandbox create analysis --wait --mount <volume-id>:/data:ro --mount <out-id>:/out
@@ -3638,7 +3643,7 @@ The SDK and CLI call the REST API under `/v1`. The spec is the repository file
     take an environment: process exec, code run, sessions and PTY. The last is the reserved label
     names of a create, with the message `label names starting with ... are reserved`. Other
     `UNPROCESSABLE` answers use their own keys, for example `field`, `path`, `requested` and
-    `available` (an isolation tier), `mount_paths` or `supported`.
+    `available` (an isolation tier), `mount_paths`, `volume_ids` or `supported`.
 
   Other answers that a client meets:
 
@@ -3772,7 +3777,10 @@ The SDK and CLI call the REST API under `/v1`. The spec is the repository file
   - `closed`: the PTY or session is closed or not in a state that accepts the call.
   - `operation_failed`: a git or fs command in the sandbox failed.
   - `git_missing`: the sandbox's image has no git (the default `python:3.12-slim` has none);
-    create the sandbox from an image that has it, for example `python:3.12`.
+    create the sandbox from an image that has it, for example `python:3.12`. A call with a
+    credential looks for git only in `/usr/local/sbin`, `/usr/local/bin`, `/usr/sbin`,
+    `/usr/bin`, `/sbin` and `/bin`, so it also gets this reason when git is installed only
+    elsewhere.
   - `changed_during_reset`: the sandbox changed state while a reset was replacing it.
   - `unsupported_mode`: the operation is not supported in the configured run mode.
   - `disk_full`: the runtime reported that the sandbox disk is full.

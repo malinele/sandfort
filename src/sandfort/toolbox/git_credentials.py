@@ -8,6 +8,9 @@ travels on stdin) to a per-operation unique path under the private ``ASKPASS_DIR
 step whether the operation succeeded or not. The token never reaches an argv, an
 environment, an audit row or an error message: ``redact`` scrubs it (and the helper path)
 from any text the git service surfaces. Credential objects live for one call only.
+Every exec here runs with ``PINNED_EXEC_ENV`` (Docker's default ``PATH``, empty ``LD_*``
+loader names), so the ``sh`` and ``cat`` that receive the script on stdin, and ``mkdir`` and
+``rm``, come from the system directories and not from a ``PATH`` the sandbox set (B117).
 
 The script answers only git's exact password prompt for the expected host, with the
 caller's username or with none (for a clone, also with the username written in the clone
@@ -33,7 +36,7 @@ import asyncio
 import logging
 import re
 import secrets
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Protocol
@@ -54,6 +57,17 @@ REDACTED = "[redacted]"
 # Fixed script: stores stdin at "$1" with no group/other bits. Only the path is an argument.
 WRITE_SCRIPT = 'umask 077 && cat > "$1" && chmod 700 "$1"'
 WRITE_ARGV0 = "sandfort-askpass"
+# Docker's default PATH. Every exec of a credentialed call (helper install and removal, remote
+# lookup, config listing, git) sets it and empties the loader names in its exec env, so a
+# PATH or LD_* name from the image ENV or the create env cannot pick or load the programs it
+# runs, the driver's ``sh`` wrapper included (B117).
+SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+PINNED_EXEC_ENV: Mapping[str, str] = {
+    "PATH": SYSTEM_PATH,
+    "LD_PRELOAD": "",
+    "LD_LIBRARY_PATH": "",
+    "LD_AUDIT": "",
+}
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _SCHEME_USERINFO = re.compile(r"^(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)[^/]*@")
@@ -208,6 +222,7 @@ async def _exec(
 ) -> ExecResult:
     request = ExecRequest(
         argv=list(argv),
+        env=dict(PINNED_EXEC_ENV),
         stdin=stdin,
         timeout_s=HELPER_TIMEOUT_S,
         max_output_bytes=HELPER_OUTPUT_BYTES,

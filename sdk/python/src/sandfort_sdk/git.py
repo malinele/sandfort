@@ -2,7 +2,13 @@
 
 A :class:`GitCredential` is passed per call and only ever serialized into that request's
 JSON body: the facade keeps no reference to it and its token is excluded from ``repr``.
-A credentialed ``push`` or ``pull`` also needs ``remote_url``. The server refuses (422)
+A credentialed ``push`` or ``pull`` also needs ``remote_url``, and a call with ``remote_url``
+must also name ``branch``, a plain branch name (a refspec, a full ref or ``HEAD`` is refused
+with 422, and a tag name fails with 409). A push then sends
+``refs/heads/<branch>:refs/heads/<branch>`` and moves ``refs/remotes/<remote>/<branch>``, a
+pull fetches ``+refs/heads/<branch>:refs/remotes/<remote>/<branch>`` and merges it (or rebases
+when the repository sets ``pull.rebase``). Without ``remote_url`` the remote name and the
+branch are handed to git as given. The server refuses (422)
 when the repository's remote names another scheme, host or path, or when the repository's
 own git config sets url, http, protocol, credential, include or gpg keys or other keys
 that run a program during the call (``filter.*`` excepted), and it runs git against that

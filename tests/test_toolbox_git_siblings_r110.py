@@ -145,7 +145,7 @@ def _push_signed_tag(world: World) -> None:
     git("push", "-q", str(world.bare), f"{tag}:refs/tags/v1", cwd=seedwork)
 
 
-async def test_merging_a_signed_tag_runs_no_gpg_from_path(
+async def test_a_credentialed_pull_of_a_signed_tag_name_fetches_no_tag_and_runs_no_gpg(
     app: FastAPI, client: httpx.AsyncClient, key: str, world: World
 ) -> None:
     git("config", "pull.rebase", "false", cwd=world.app)
@@ -158,7 +158,9 @@ async def test_merging_a_signed_tag_runs_no_gpg_from_path(
         app, client, key, world, "pull", payload, container_env=world.path_env()
     )
 
-    assert response.status_code == 200, response.text
+    # Round 112 (B109): with remote_url, branch names a branch, so the tag is not fetched.
+    assert response.status_code == 409, response.text
+    assert "refs/heads/v1" in response.json()["error"]["message"]
     assert not world.token_reached_code()
 
 

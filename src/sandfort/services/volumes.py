@@ -234,6 +234,14 @@ def validate_mount_requests(requests: Sequence[MountRequest]) -> None:
     duplicates = sorted({path for path in paths if paths.count(path) > 1})
     if duplicates:
         raise Unprocessable("duplicate volume mount paths", details={"mount_paths": duplicates})
+    # The Docker driver keys its volume binds by volume name, so a second mount of one volume
+    # would silently replace the first (B115).
+    volume_ids = [request.volume_id for request in requests]
+    repeated = sorted({volume_id for volume_id in volume_ids if volume_ids.count(volume_id) > 1})
+    if repeated:
+        raise Unprocessable(
+            "a volume can be mounted only once per sandbox", details={"volume_ids": repeated}
+        )
 
 
 def mount_scopes(requests: Sequence[MountRequest]) -> frozenset[Scope]:

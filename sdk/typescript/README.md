@@ -261,11 +261,14 @@ the repository config after the check, run a `filter.*` command during a `pull` 
 reach, or keep running and wait for the next credentialed call. A partial clone's promisor remote
 at another path on the same host can also receive the token. Treat every token you send as given
 to the sandbox code. Without `remoteUrl` the SDK throws before any request; without a credential
-`remoteUrl` is optional.
+`remoteUrl` is optional. `branch` is required with `remoteUrl`: it must be a plain branch name
+(a refspec, a full ref such as `refs/heads/main`, or `HEAD` answers 422), and a tag name fails
+with 409.
 
 ```ts
 await sandbox.git.push("/work/repo", {
   remoteUrl: "https://github.com/acme/app.git",
+  branch: "main",
   credential: { username: "x-access-token", token },
 });
 ```

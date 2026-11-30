@@ -13,7 +13,10 @@
 Lock order (Postgres). Every transaction locks the org row before the quota row. A quota
 transaction takes the org row, then the quota row, both ``FOR UPDATE`` (``lock_org_rows``).
 An audit writer takes only the org row, so one that reserves quota later cannot form a cycle
-with a quota transaction: both queue on the org row first.
+with a quota transaction: both queue on the org row first. The quota limit writers
+(``QuotaService.set_limits`` behind ``PUT /v1/org/quota`` and the host command ``set-quota``)
+take ``lock_quota`` before they write the quota row, so neither holds the quota row while it
+waits for the org row.
 
 The audit chain takes a weaker lock on the org row only, ``lock_org_for_audit``:
 ``FOR NO KEY UPDATE``. It must not be ``FOR UPDATE``: every INSERT of a row with a foreign

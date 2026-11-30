@@ -21,6 +21,7 @@ from sandfort.auth.scopes import ALL_SCOPES
 from sandfort.clock import SystemClock
 from sandfort.config import Settings
 from sandfort.db.engine import create_engine, create_session_factory
+from sandfort.db.locking import lock_quota
 from sandfort.db.repositories.ports import UnitOfWorkPort
 from sandfort.db.unit_of_work import UnitOfWork
 from sandfort.domain.events import ActorType
@@ -140,6 +141,7 @@ async def _set_quota_async(
     try:
         async with UnitOfWork(create_session_factory(engine)) as uow:
             org = await _find_org(uow, org_slug, org_id)
+            await lock_quota(uow, org.id)  # org row, then quota row (db/locking.py lock order)
             saved = await uow.quotas.upsert_limits(org.id, limits, clock.now())
             await AuditRecorder(clock).record(
                 uow,

@@ -57,10 +57,18 @@ export interface GitCommitOptions extends CallOptions {
 export interface GitSyncOptions extends CallOptions {
   /** Remote name (default `"origin"`). */
   remote?: string;
+  /**
+   * Required with `remoteUrl`, and then a plain branch name: the server refuses (422) a refspec, a
+   * full ref or `HEAD`, and a tag name fails in git (409). A push sends
+   * `refs/heads/<branch>:refs/heads/<branch>` and moves `refs/remotes/<remote>/<branch>`, a pull
+   * fetches `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it, or rebases when
+   * the repository sets `pull.rebase`. Without `remoteUrl` it is handed to git as given.
+   */
   branch?: string;
   credential?: GitCredential;
   /**
-   * The http(s) url of the remote. Required together with `credential`. The server refuses (422)
+   * The http(s) url of the remote. Required together with `credential`, and a call with `remoteUrl`
+   * must also name `branch`. The server refuses (422)
    * when the repository's remote names another scheme, host or path, or when the repository's own
    * git config sets keys that can redirect the credential or run a program (`filter.*` is not
    * refused), and it pushes or pulls against this url, not against whatever url the sandbox's own

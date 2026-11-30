@@ -107,7 +107,7 @@ async def test_a_remote_named_after_the_bound_url_is_refused_before_any_helper(
     sandbox_id = await create_sandbox(client, key)
     listing = f"remote.origin.url\n{URL}\x00remote.{URL}.url\n{OTHER_PATH}\x00"
     handler = script(driver, git={"config": out(listing)})
-    payload = {"path": REPO, "credential": CREDENTIAL, "remote_url": URL}
+    payload = {"path": REPO, "branch": "main", "credential": CREDENTIAL, "remote_url": URL}
 
     response = await post_git(client, key, sandbox_id, action, payload, status=422)
 

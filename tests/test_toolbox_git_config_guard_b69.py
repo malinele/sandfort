@@ -38,6 +38,7 @@ from test_toolbox_git import (
     NO_PROMPT,
     NULL_CONFIG,
     PEPPER,
+    PINNED_EXEC,
     REPO,
     TOKEN,
     URL,
@@ -110,7 +111,7 @@ async def key(app: FastAPI, org_id: str) -> str:
 
 
 def bound(**extra: Any) -> dict[str, Any]:
-    return {"path": REPO, "credential": CREDENTIAL, "remote_url": URL, **extra}
+    return {"path": REPO, "credential": CREDENTIAL, "remote_url": URL, "branch": "main", **extra}
 
 
 def programs(handler: Any) -> list[str]:
@@ -186,13 +187,14 @@ async def test_clean_repo_pushes_with_the_preflight_first(
 
     await post_git(client, key, sandbox_id, "push", bound(branch="main"))
 
-    lookup, check, mkdir, write, run, remove = handler.seen
+    lookup, check, mkdir, write, run, remove, update = handler.seen
     assert subcommand(lookup.argv) == "remote"
     listing = ["git", "-C", REPO, "config", "--list", "--no-includes", "-z"]
     assert list(check.argv) == [*ISOLATE, *listing]
-    assert check.env == {**NO_PROMPT, **NULL_CONFIG}
+    assert check.env == {**NO_PROMPT, **NULL_CONFIG, **PINNED_EXEC}
     assert [mkdir.argv[0], write.argv[0], remove.argv[0]] == ["mkdir", "sh", "rm"]
     assert subcommand(run.argv) == "push"
+    assert subcommand(update.argv) == "update-ref"
     assert "GIT_ASKPASS" in run.env
     assert_token_absent(handler.seen)
 

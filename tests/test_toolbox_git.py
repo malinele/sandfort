@@ -59,6 +59,13 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0"}
 NULL_CONFIG = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 NO_EDITOR = {"GIT_EDITOR": ":", "GIT_SEQUENCE_EDITOR": ":"}
+# Every exec of a credentialed call (round 112, B117): system PATH, no loader injection.
+PINNED_EXEC = {
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "LD_PRELOAD": "",
+    "LD_LIBRARY_PATH": "",
+    "LD_AUDIT": "",
+}
 BASE_URL = "https://git.example.test/"
 # ``env -u`` for each git env name a credentialed exec must not inherit (rounds 110, 111).
 ISOLATE = [
@@ -131,6 +138,11 @@ TARGET_PINS = [
     "-c",
     "protocol.git.allow=never",
 ]
+# With ``remote_url`` git gets explicit refspecs for ``branch`` (round 112, B109).
+BOUND_REFSPECS = {
+    "push": "refs/heads/main:refs/heads/main",
+    "pull": "+refs/heads/main:refs/remotes/origin/main",
+}
 
 type Outcome = ExecResult | Exception | Callable[[ExecRequest], ExecResult]
 
@@ -375,7 +387,13 @@ async def test_clone_with_credential_sets_askpass_on_the_git_exec_only(
         URL,
         REPO,
     ]
-    assert clone.env == {**NO_PROMPT, **NULL_CONFIG, **NO_EDITOR, "GIT_ASKPASS": helper}
+    assert clone.env == {
+        **NO_PROMPT,
+        **NULL_CONFIG,
+        **NO_EDITOR,
+        **PINNED_EXEC,
+        "GIT_ASKPASS": helper,
+    }
     assert list(remove.argv) == ["rm", "-f", helper]
     with_askpass = ["GIT_ASKPASS" in request.env for request in handler.seen]
     assert with_askpass == [False, False, True, False]
@@ -484,7 +502,8 @@ async def test_credentialed_push_and_pull_use_a_fresh_helper_each_time(
     gits = [request for request in handler.git_requests() if subcommand(request.argv) == action]
     helpers = [request.env["GIT_ASKPASS"] for request in gits]
     flags = ["--no-recurse-submodules"]
-    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, action, *flags, URL, "main"]
+    refspec = BOUND_REFSPECS[action]
+    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, action, *flags, URL, refspec]
     assert [list(request.argv) for request in gits] == [expected, expected]
     assert len(set(helpers)) == 2
     removed = [request.argv[-1] for request in handler.seen if request.argv[0] == "rm"]
@@ -499,14 +518,14 @@ async def test_credentialed_push_resolves_the_remote_url_without_the_askpass_env
     sandbox_id = await create_sandbox(client, key)
     handler = script(driver)
 
-    payload = {"path": REPO, "credential": CREDENTIAL, "remote_url": URL}
+    payload = {"path": REPO, "branch": "main", "credential": CREDENTIAL, "remote_url": URL}
 
     await post_git(client, key, sandbox_id, "push", payload)
 
     lookup = handler.seen[0]
     expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, "remote", "get-url", "--push", "origin"]
     assert list(lookup.argv) == expected
-    assert lookup.env == {**NO_PROMPT, **NULL_CONFIG}
+    assert lookup.env == {**NO_PROMPT, **NULL_CONFIG, **PINNED_EXEC}
 
 
 @pytest.mark.parametrize("action", ["push", "pull"])
@@ -536,7 +555,7 @@ async def test_helper_is_removed_when_the_git_exec_fails(
 
     handler = script(driver, git={"push": rejected})
 
-    payload = {"path": REPO, "credential": CREDENTIAL, "remote_url": URL}
+    payload = {"path": REPO, "branch": "main", "credential": CREDENTIAL, "remote_url": URL}
 
     response = await post_git(client, key, sandbox_id, "push", payload, status=409)
 
@@ -571,7 +590,7 @@ async def test_failed_install_runs_no_git_but_still_removes(
 ) -> None:
     sandbox_id = await create_sandbox(client, key)
     handler = script(driver, helpers={"sh": failed("read-only file system", 1)})
-    payload = {"path": REPO, "credential": CREDENTIAL, "remote_url": URL}
+    payload = {"path": REPO, "branch": "main", "credential": CREDENTIAL, "remote_url": URL}
 
     await post_git(client, key, sandbox_id, "pull", payload, status=502)
 
@@ -583,7 +602,7 @@ async def test_cleanup_failure_after_success_is_reported(
 ) -> None:
     sandbox_id = await create_sandbox(client, key)
     script(driver, helpers={"rm": failed("device busy", 1)})
-    payload = {"path": REPO, "credential": CREDENTIAL, "remote_url": URL}
+    payload = {"path": REPO, "branch": "main", "credential": CREDENTIAL, "remote_url": URL}
 
     response = await post_git(client, key, sandbox_id, "push", payload, status=502)
 
@@ -631,9 +650,15 @@ async def test_token_never_reaches_audit_logs_or_responses(
         ("clone", {"url": secret_url, "path": REPO, "credential": CREDENTIAL}),
         (
             "push",
-            {"path": REPO, "remote": secret_url, "credential": CREDENTIAL, "remote_url": URL},
+            {
+                "path": REPO,
+                "remote": secret_url,
+                "branch": "main",
+                "credential": CREDENTIAL,
+                "remote_url": URL,
+            },
         ),
-        ("pull", {"path": REPO, "credential": CREDENTIAL, "remote_url": URL}),
+        ("pull", {"path": REPO, "branch": "main", "credential": CREDENTIAL, "remote_url": URL}),
     ]
 
     responses = [
@@ -821,7 +846,7 @@ async def test_sandbox_of_another_org_is_not_found(
     sandbox_id = await create_sandbox(client, key)
     other_key = await add_key(app, await add_org(app, "globex"), FULL_ACCESS)
     handler = script(driver)
-    payload = {"path": REPO, "credential": CREDENTIAL, "remote_url": URL}
+    payload = {"path": REPO, "branch": "main", "credential": CREDENTIAL, "remote_url": URL}
 
     response = await post_git(client, other_key, sandbox_id, "push", payload, status=404)
 
