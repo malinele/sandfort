@@ -193,7 +193,11 @@ create is refused with 409 and never runs with open egress. When sandboxes are c
 jobs (multi-node), an allowlisted create goes only to nodes whose heartbeat reports the
 egress stack. Jobs mode has no reset, so the egress token is not refreshed there: an
 allowlisted jobs sandbox that outlives <code>SANDFORT_EGRESS_TOKEN_TTL_S</code> (7 days by default)
-loses egress.</li>
+loses egress. A host listed in <code>egress_tls</code> is refused with 403 by a proxy of round 114 or
+later, but no proxy terminates TLS yet and the refusal compares the CONNECT name only, so
+another admitted name (a domain rule or another host entry), a CIDR rule or an IP-literal
+CONNECT, or a different SNI or Host inside an opaque tunnel can reach the same server and is
+not refused.</li>
 </ul>
 <p>Limits of the network controls, stated in <code>deploy/host-setup.sh</code> and [operations]:</p>
 <ul>
@@ -294,7 +298,15 @@ choice, and the listing drops values, so the guard cannot tell an in-repo path f
 another one. A submodule checkout&#x27;s git dir (<code>.git/modules/&lt;name&gt;</code>) always sets it, so a
 <code>path</code> that is a submodule checkout cannot be pushed or pulled with a credential: the
 call answers 422 and the message says so (round 113, decision B116). The superproject
-can be, and a call without a credential is not affected.</li>
+can be, and a call without a credential is not affected.
+The same listing refuses a <code>remote.&lt;name&gt;.fetch</code> that is not the identity mapping
+<code>refs/heads/&lt;n&gt;</code> to <code>refs/remotes/&lt;name&gt;/&lt;n&gt;</code> (git 2.56 and newer update a remote&#x27;s
+tracking ref through it during a push), without echoing the value, as a snapshot check
+that a process still running in the sandbox can outdate and that does not guard an
+uncredentialed push (round 114, B130). It does not cover a second remote whose url
+equals <code>remote_url</code> and whose own tracking ref the sandbox turned into a symref: the
+server deletes only the tracking ref of the remote the caller named, so a git 2.56 push
+can still move another local branch that way (open, B132, found in the round 114 review).</li>
 <li><strong>With <code>remote_url</code> the refs are explicit.</strong> A push or pull that carries <code>remote_url</code>
 must also name <code>branch</code>, a plain branch name (422 with field <code>branch</code> otherwise, also
 for a refspec, a full ref or <code>HEAD</code>). The name is looked up under <code>refs/heads/</code> only,
@@ -402,7 +414,14 @@ the call leaves that pin out and sets <code>http_proxy</code>, <code>https_proxy
 create or reset, so a credentialed clone, push or pull goes through that proxy and the
 allowlist applies to it. The repository config cannot name another proxy for a push or pull
 (the <code>http</code> section is refused) and a clone reads none. The proxy accepts only <code>CONNECT</code>, so
-a credentialed call to an <code>http://</code> remote fails there with 405. The proxy credential in
+a credentialed call to an <code>http://</code> remote fails there with 405. Elsewhere a credentialed
+clone, push or pull to an <code>http://</code> url on a host that is not loopback still runs in this
+release and the api logs one warning line (action and host, never the token), unless the
+body sets <code>allow_insecure_http</code>. A later release refuses it (round 114, B74 phase 1). A git
+url that carries a password in its userinfo (<code>https://user:secret@host/r.git</code>, in <code>url</code>,
+<code>remote</code> or <code>remote_url</code>) answers 422 naming the field and never echoes the password, and
+<code>credential.username</code> and <code>credential.token</code> are capped at 256 and 8192 characters (round
+114, B74 and B90). The proxy credential in
 those variables is the one the sandbox&#x27;s code already sees. A partial clone&#x27;s promisor
 remote (<code>remote.&lt;x&gt;.promisor</code>, <code>extensions.partialclone</code>) at another path on the bound
 host gets no token for a lazy fetch, since the helper answers only the prompt for the

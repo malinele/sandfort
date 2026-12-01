@@ -150,6 +150,11 @@ openssl rand -hex 32                          # SANDFORT_AUDIT_CHAIN_KEY
 openssl rand -base64 32 | tr '+/' '-_'        # SANDFORT_WEBHOOK_SECRET_KEY (a Fernet key)
 ```
 
+All three are required. Without `SANDFORT_AUDIT_CHAIN_KEY` the server refuses to start in
+prod, because the audit chain would be an unkeyed hash that anyone who can write the database
+can rewrite. Only `SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true` starts it without one.
+Changing or losing the chain key later makes the rows it keyed fail `audit-verify`.
+
 Set the host capacity to your own figures. Leave headroom for the OS and Docker. If you added
 Kata, switch the isolation line to `gvisor=runsc,microvm=kata`.
 

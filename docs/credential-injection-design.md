@@ -1,8 +1,12 @@
 # Credential injection at the egress proxy (design, backlog B13)
 
 Status: design, written 2026-11-29. Phase 1a (the API shape of section 4.4) shipped in round 108,
-except the CLI flag (see the note under phase 1a in section 11). No proxy code exists for anything else below. Every statement about today's Sandfort
-names a file. Everything else is a proposal. Backlog item: B13.
+except the CLI flag (see the note under phase 1a in section 11). Phase 1c landed in round 114 (the sub-phase labels are
+listed in section 11): the per-sandbox CA module `src/sandfort/egress/tls_ca.py`, pure functions that nothing calls yet.
+Phase 1d landed in round 114: the proxy reads the v2 policy route and refuses every `egress_tls`
+host with 403 until phase 1f, and admits the plain hosts of the allowlist again. No proxy
+terminates TLS yet. No other proxy code exists for anything below. Every statement about today's
+Sandfort names a file. Everything else is a proposal. Backlog item: B13.
 
 ## 1. Problem
 
@@ -341,10 +345,28 @@ field, the v1 policy record with no rules for such a sandbox, a v2 route `POST
 the Python SDK (`egress_tls` on both create calls, `set_egress_tls`), the TypeScript SDK
 (`egressTls` on create and `updateSandbox`, and on the sandbox handle) and the MCP create tool
 (`egress_tls_hosts`, hosts only). Creation is not refused
-before phase 2: a sandbox with `egress_tls` is accepted and stored, but no proxy terminates TLS
-and none reads the v2 route, so every current proxy refuses all of its traffic, the plain
-allowlist hosts included. The briefing of the Python SDK, and so the MCP `get_sandbox_briefing`
-tool, says so for such a sandbox. Not shipped: the CLI `--egress-tls-host` flag.
+before phase 2: a sandbox with `egress_tls` is accepted and stored, but no proxy terminates TLS.
+As shipped in round 108 no proxy read the v2 route, so a proxy refused all of the sandbox's
+traffic. Since phase 1d (round 114) a proxy refuses the `egress_tls` hosts with 403 and admits the
+other allowlist hosts, and a proxy older than round 114 still refuses all of it. The briefing of
+the Python SDK, and so the MCP `get_sandbox_briefing` tool, says so for such a sandbox. Not
+shipped: the CLI `--egress-tls-host` flag.
+
+Phase 1 is split into sub-phases 1a to 1h (round 114 plan). The labels
+used in the status lines and the changelog:
+
+Phase 1b. The `SANDFORT_EGRESS_TLS_SECRET` setting below, planned with 1e for round 115.
+
+Phase 1c. The per-sandbox CA module `src/sandfort/egress/tls_ca.py` (4.2): pure functions, no I/O.
+
+Phase 1d. The proxy reads the v2 policy route and refuses a CONNECT to an `egress_tls` host with
+403 until 1f exists. The plain hosts of such a sandbox are admitted again.
+
+Phase 1f. The TLS bridge itself: termination at the proxy (4.1). It is also where the SNI and
+`Host` checks that close the gap between the CONNECT name and the TLS name come in.
+
+Phase 1h. The CLI flag of 1a and the live check, once termination works. Phases 1e and 1g have no
+fixed scope yet.
 
 Phase 1. CA and termination, no rules, no bindings. New `egress/tls_ca.py` (derivation, CA
 certificate, leaf issuance) and `egress/tls_terminate.py`. Setting `SANDFORT_EGRESS_TLS_SECRET`

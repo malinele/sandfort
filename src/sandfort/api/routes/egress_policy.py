@@ -14,8 +14,8 @@ answers no later request. The wire format lives in ``sandfort.egress.policy_wire
 
 ``POST /internal/egress/v2/policies`` is the same exchange under a request MAC that covers the v2
 path. Its records also carry ``tls`` (the ``egress_tls`` rules, or null), while the v1 route
-answers a sandbox that has ``egress_tls`` with an empty rule list (design 4.4). No proxy reads
-the v2 route yet.
+answers a sandbox that has ``egress_tls`` with an empty rule list (design 4.4). Proxies from
+round 114 on (B13-1d) read the v2 route, older proxies read v1.
 """
 
 import json

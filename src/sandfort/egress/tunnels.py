@@ -6,8 +6,10 @@ and the task that handles the connection (docs/egress-v2-design.md section 5.4).
 ``recheck_sandbox`` runs when a policy entry changes and again for each sweep result: it
 cancels the task of every tunnel the current entry no longer admits. The cancelled task's
 ``finally`` path in ``EgressProxy.handle`` releases the slots and closes both sides, so the
-client sees a reset connection. The address vetting done at admission is not repeated: the
-denied networks do not change while the process runs.
+client sees a reset connection. A plain tunnel to a name the entry now lists under ``tls``
+(B13 phase 1d) is closed too: such a host may only be reached through termination. The
+address vetting done at admission is not repeated: the denied networks do not change while
+the process runs.
 
 ``sweep_once`` refreshes the policy of every sandbox that has tunnels (batch lookups through
 the ``PolicyClient``, whose change callback runs the re-check) and then cancels every tunnel
@@ -45,6 +47,8 @@ def _admitted(record: TunnelRecord, entry: PolicyEntry, rules: EgressRules) -> b
     if record.token_version == 2 and record.epoch != entry.epoch:
         return False
     if record.token_version == 1 and entry.generation >= 1:
+        return False
+    if entry.terminates(record.host):  # a plain tunnel never carries a TLS host
         return False
     if target_address(record.host) is not None:  # an IP-literal target: CIDR rules only
         return rules.admits_address(record.address)
@@ -86,6 +90,8 @@ class TunnelRegistry:
             self._cancel(records, "no policy for sandbox")
             return
         try:
+            if entry.malformed:  # a rejected tls (B13 1d) admits nothing either
+                raise ValueError("malformed tls")
             rules = EgressRules.from_entries(entry.rules)
         except ValueError:  # a policy that cannot be parsed admits nothing
             self._cancel(records, "unparsable policy")

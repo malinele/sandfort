@@ -5,20 +5,39 @@
 the org and the key (``AuditRecorder`` never commits). The actor is the ``platform_admin``
 ``sandfort-admin`` the other admin commands use; no API key id is invented. Details carry the
 name, prefix and scopes only, never the plaintext key or its hash.
+
+``audit_writer_settings`` loads the settings of every admin command that writes audit rows and
+refuses in ``prod`` what the server start refuses (B135): an unset ``SANDFORT_AUDIT_CHAIN_KEY``
+without ``SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true``. A shell without the key on a keyed
+install would append an unkeyed row after a keyed one, which ``audit-verify`` reports as a
+``hash_mismatch`` until ``audit-reanchor``. Read-only commands load plain settings.
 """
 
 from typing import Any
 
 from sandfort.clock import SystemClock
+from sandfort.config import Settings
 from sandfort.db.repositories.ports import UnitOfWorkPort
 from sandfort.domain.events import ActorType
 from sandfort.domain.org import ApiKey, Org
 from sandfort.domain.quota import OrgQuota
+from sandfort.errors import ValidationFailed
+from sandfort.preflight import audit_key_findings
 from sandfort.services.api_key_admin import KEY_CREATED, TARGET_TYPE
 from sandfort.services.audit import AuditRecorder
 
 ORG_CREATED = "org.created"
 ORG_TARGET_TYPE = "organization"
+WRITER_REFUSAL = "refused, this command writes audit rows and {finding}"
+
+
+def audit_writer_settings() -> Settings:
+    """Settings from env for an audit-writing command; the start gate's audit finding refuses."""
+    settings = Settings.from_env()
+    findings = audit_key_findings(settings)
+    if findings:
+        raise ValidationFailed(WRITER_REFUSAL.format(finding=findings[0]))
+    return settings
 
 
 def key_created_details(key: ApiKey) -> dict[str, Any]:

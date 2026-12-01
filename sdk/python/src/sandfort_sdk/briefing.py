@@ -43,11 +43,20 @@ TIER_NOTES = {
         "kernel. A runaway number of processes can end the whole VM (exit code 137)."
     ),
 }
-# egress_tls is accepted and stored, but no egress proxy terminates TLS yet and every current
-# proxy refuses the sandbox's traffic, the plain allowlist hosts included (design 4.4, phase 1a).
+# egress_tls is accepted and stored, but no egress proxy terminates TLS yet. A proxy of round 114
+# or later refuses the egress_tls hosts (403) and admits the other allowlist hosts, an older one
+# refuses everything (design 4.4, phases 1a and 1d). The briefing never lists the hosts.
 EGRESS_TLS_LINE = (
     "Network: this sandbox was created with egress_tls, and no egress proxy terminates TLS "
-    "yet, so every outbound connection is refused, including the hosts on its allowlist."
+    "yet, so its egress_tls hosts are refused by name. The other hosts on its "
+    "allowlist are reachable only through a current egress proxy, and an older proxy "
+    "refuses every outbound connection."
+)
+EGRESS_TLS_EMPTY_LINE = (
+    "Network: this sandbox was created with egress_tls and no hosts in it, and no egress "
+    "proxy terminates TLS yet. No host is refused for that reason. The hosts on its "
+    "allowlist are reachable only through a current egress proxy, and an older proxy "
+    "refuses every outbound connection."
 )
 GENERIC_TIER_NOTE = "No tier-specific notes apply. Assume the boundary is the one the operator set."
 
@@ -85,7 +94,7 @@ def _network_line(info: SandboxInfo) -> str:
     if info.block_network:
         return "Network: blocked. No outbound connections work and there is no DNS."
     if info.egress_tls is not None:
-        return EGRESS_TLS_LINE
+        return EGRESS_TLS_LINE if info.egress_tls else EGRESS_TLS_EMPTY_LINE
     allowlist = info.egress_allowlist
     if allowlist is None:
         return (

@@ -14,9 +14,13 @@ from sandfort.domain.egress_tls import (
 
 MAX_TLS_HOST_LENGTH = 253
 NOT_ENFORCED_NOTE = (
-    "No proxy terminates TLS yet. A sandbox created with `egress_tls` is accepted and stored, but "
-    "every current egress proxy refuses its traffic, including the plain hosts of "
-    "`egress_allowlist`, until a proxy that terminates TLS is deployed."
+    "No proxy terminates TLS yet. A sandbox created with `egress_tls` is accepted and stored. "
+    "A current egress proxy (round 114 and later) and an api that serves the v2 policy route "
+    "admit the plain hosts of `egress_allowlist` and refuse every host listed in `egress_tls` "
+    "with 403, and a proxy older than round 114 refuses all of the sandbox's traffic. The "
+    "refusal compares the CONNECT name only: another admitted name (a domain rule or another "
+    "host entry), a CIDR rule or an IP-literal CONNECT, or a different SNI or Host inside an "
+    "opaque tunnel can reach the same server and is not refused."
 )
 EGRESS_TLS_CREATE = (
     "Opt-in per-host TLS rules next to `egress_allowlist`: a list of `{host, methods?, "

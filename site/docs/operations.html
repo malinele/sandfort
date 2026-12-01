@@ -148,9 +148,13 @@ kubectl -n sandfort create secret generic sandfort-secrets \
   --from-literal=SANDFORT_API_KEY_PEPPER=&quot;$(openssl rand -hex 32)&quot; \
   --from-literal=SANDFORT_SESSION_SECRET=&quot;$(openssl rand -hex 32)&quot; \
   --from-literal=SANDFORT_DATABASE_URL=&quot;postgresql+asyncpg://...&quot; \
+  --from-literal=SANDFORT_AUDIT_CHAIN_KEY=&quot;$(openssl rand -hex 32)&quot; \
   --from-literal=SANDFORT_WEBHOOK_SECRET_KEY=&quot;$(python -c &#x27;from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())&#x27;)&quot;</code></pre></div>
 <p><code>SANDFORT_WEBHOOK_SECRET_KEY</code> is a Fernet key that seals webhook secrets at rest; prod refuses
-to start without it. The prod settings (<code>SANDFORT_ENVIRONMENT=prod</code>, isolation tiers, seccomp
+to start without it. <code>SANDFORT_AUDIT_CHAIN_KEY</code> is the HMAC key of the audit chain. Without
+<code>SANDFORT_AUDIT_CHAIN_KEY</code> the pod refuses to start in <code>prod</code>, unless
+<code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code> accepts an unkeyed chain (&quot;Audit chain key&quot;).
+Keep it stable: <code>audit-verify</code> recomputes keyed rows with the configured key. The prod settings (<code>SANDFORT_ENVIRONMENT=prod</code>, isolation tiers, seccomp
 path, disk quota, node capacity) are in <code>deploy/k8s/configmap.yaml</code>; its comments say which
 &quot;Production start gate&quot; findings the kit leaves for you to decide (root on runc, build runtime).</p>
 <p>Keep the pepper stable: changing it invalidates every issued API key.</p>
@@ -622,9 +626,12 @@ Verification starts from the first row&#x27;s stored <code>prev_hash</code>, so 
 rewrite history and recompute every hash. A key closes that gap. Both settings are read by the
 server, <code>audit-verify</code> and <code>audit-export</code> (<code>src/sandfort/config.py</code>,
 <code>src/sandfort/services/audit_chain.py</code>); the signing key is the third (next section):</p>
-<div class="tbl-wrap" role="region" aria-label="Table: Keyed audit chain and the export head" tabindex="0"><table><thead><tr><th scope="col">Variable</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>SANDFORT_AUDIT_CHAIN_KEY</code></td><td>empty</td><td>HMAC key of the chain, at least 32 bytes (a shorter value fails settings load, so the process does not start). Each new row hash is <code>HMAC-SHA256(key, prev_hash + canonical(row))</code>. In <code>prod</code> an empty key refuses the start at preflight, unless <code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code> explicitly accepts the unkeyed chain; dev and test log a warning and start. Keep it in the secret store with the other server secrets and keep it stable: the verifier recomputes keyed rows with the configured key, so a different key cannot reproduce the stored hashes.</td></tr><tr><td><code>SANDFORT_METRICS_TOKEN</code></td><td>empty</td><td>Optional bearer token for <code>GET /metrics</code> (at least 32 printable ASCII characters without whitespace; a shorter non-empty value fails settings load). Set, the endpoint requires <code>Authorization: Bearer &lt;token&gt;</code> and answers 401 with one fixed message otherwise; unset, <code>/metrics</code> stays open. Configure the same token in the scraper (Prometheus <code>authorization.credentials</code>) and keep the endpoint cluster-internal either way.</td></tr><tr><td><code>SANDFORT_AUDIT_SIGNING_KEY</code></td><td>empty</td><td>Ed25519 key that signs heads; needs the chain key.</td></tr><tr><td><code>SANDFORT_AUDIT_CHAIN_ACCEPT_UNKEYED</code></td><td><code>true</code></td><td>With a key set, <code>audit-verify</code> still accepts unkeyed rows written before the key existed, and prints <code>(N unkeyed row(s) accepted)</code>. Only rows before an org&#x27;s first keyed row qualify: an unkeyed row after a keyed one is a finding. With <code>false</code>, every unkeyed row in a keyed chain is a finding.</td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: Keyed audit chain and the export head" tabindex="0"><table><thead><tr><th scope="col">Variable</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>SANDFORT_AUDIT_CHAIN_KEY</code></td><td>empty</td><td>HMAC key of the chain, at least 32 bytes (a shorter value fails settings load, so the process does not start). Each new row hash is <code>HMAC-SHA256(key, prev_hash + canonical(row))</code>. In <code>prod</code> an empty key refuses the start at preflight, unless <code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code> explicitly accepts the unkeyed chain; outside <code>prod</code> the server starts with no warning (<code>doctor</code> reports a <code>WARN</code>). Keep it in the secret store with the other server secrets and keep it stable: the verifier recomputes keyed rows with the configured key, so a different key cannot reproduce the stored hashes.</td></tr><tr><td><code>SANDFORT_METRICS_TOKEN</code></td><td>empty</td><td>Optional bearer token for <code>GET /metrics</code> (at least 32 printable ASCII characters without whitespace; a shorter non-empty value fails settings load). Set, the endpoint requires <code>Authorization: Bearer &lt;token&gt;</code> and answers 401 with one fixed message otherwise; unset, <code>/metrics</code> stays open. Configure the same token in the scraper (Prometheus <code>authorization.credentials</code>) and keep the endpoint cluster-internal either way.</td></tr><tr><td><code>SANDFORT_AUDIT_SIGNING_KEY</code></td><td>empty</td><td>Ed25519 key that signs heads; needs the chain key.</td></tr><tr><td><code>SANDFORT_AUDIT_CHAIN_ACCEPT_UNKEYED</code></td><td><code>true</code></td><td>With a key set, <code>audit-verify</code> still accepts unkeyed rows written before the key existed, and prints <code>(N unkeyed row(s) accepted)</code>. Only rows before an org&#x27;s first keyed row qualify: an unkeyed row after a keyed one is a finding. With <code>false</code>, every unkeyed row in a keyed chain is a finding.</td></tr></tbody></table></div>
 <p>Setting a key on an existing deployment does not rewrite old rows; they stay unkeyed and are
-accepted under the default. Run <code>audit-verify</code> before and after the change and compare.</p>
+accepted under the default. Run <code>audit-verify</code> before and after the change and compare. Until
+an organization writes its first row under the key, <code>audit-verify</code> reports that organization&#x27;s
+unkeyed newest row as a <code>hash_mismatch</code> and exits 3 (&quot;An unkeyed newest row&quot; below). The
+migration steps are in <code>docs/governance.md</code>.</p>
 <p><strong>Export head.</strong> With the key set, <code>audit-export</code> follows each organization&#x27;s rows with one
 signed head line: the last row id, its hash and an HMAC over both. Without the key it writes no
 head lines. Keep the export file away from the database host (object storage with retention, for
@@ -673,8 +680,9 @@ the <code>sandfort-secrets</code> Secret. Keep it out of the database and out of
 Restart the processes after setting it. Do not commit the key file.</p>
 <p>On Kubernetes the keys must reach the API pod. <code>deploy/k8s/api.yaml</code> wires
 <code>SANDFORT_AUDIT_CHAIN_KEY</code> and <code>SANDFORT_AUDIT_SIGNING_KEY</code> from <code>sandfort-secrets</code> as
-optional <code>secretKeyRef</code> entries (<code>optional: true</code>), so a cluster without these keys still
-starts. Adding the keys to the Secret is not enough on its own: the Deployment must carry the
+optional <code>secretKeyRef</code> entries (<code>optional: true</code>), so a missing key shows up as the preflight
+refusal in the pod log rather than as a container config error: in <code>prod</code> the pod refuses to
+start without the chain key unless <code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code>. Adding the keys to the Secret is not enough on its own: the Deployment must carry the
 entries, and the pods must restart to read them. Check with <code>doctor</code> (the <code>audit keys</code> row)
 and <code>GET /v1/status</code> (<code>audit_public_key</code> is not <code>null</code>).</p>
 <p><strong>It depends on the chain key.</strong> A signing key without <code>SANDFORT_AUDIT_CHAIN_KEY</code> signs
@@ -692,7 +700,9 @@ judges both keys and never prints key material:</p>
 <li>Signing key without chain key: <code>FAIL</code> where the start refuses it (<code>prod</code>), else <code>WARN</code>. The
 detail says the signing key needs the chain key.</li>
 <li>Chain key only: <code>WARN</code>, exports are HMAC-chained but unsigned.</li>
-<li>Neither key: <code>WARN</code>, the audit chain is an unkeyed hash and exports are unsigned.</li>
+<li>Neither key: <code>FAIL</code> in <code>prod</code> unless <code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code>, with
+the start gate&#x27;s own finding as the detail (see &quot;Production start gate&quot;). Acknowledged, and
+outside <code>prod</code>, <code>WARN</code>: the audit chain is an unkeyed hash and exports are unsigned.</li>
 <li>Malformed signing key: <code>FAIL</code>, with the formats the key may take.</li>
 </ul>
 <p>A malformed key is already refused when the settings load, so in practice <code>doctor</code> prints that
@@ -1100,20 +1110,29 @@ length). Each node&#x27;s <code>deploy/host-setup.sh</code> creates the <code>sf
 Dry-run it with <code>DRY_RUN=1</code>. The prod acknowledgement (<code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code>)
 covers these rules.</p>
 <p>A proxy that sets <code>SANDFORT_EGRESS_POLICY_URL</code> reads per-sandbox policies from the api&#x27;s
-internal route <code>POST /internal/egress/v1/policies</code>. That route is off by default: set
+internal route <code>POST /internal/egress/v2/policies</code> (since round 114, B13-1d. Proxies before that
+release read <code>POST /internal/egress/v1/policies</code>, which the api still serves). Upgrade the api
+first and the proxies second: a proxy of this release against an api without the v2 route
+(before <code>v0.1.0-beta.92</code>) gets an unsigned 404, treats it as an unavailable policy and answers
+503 for every sandbox. That route is off by default: set
 <code>SANDFORT_EGRESS_POLICY_ROUTE_ENABLED=true</code> on exactly the api instances the policy URL
 points at, and leave it unset on api instances that face anything beyond the private
 network. Without the flag (or without <code>SANDFORT_EGRESS_SECRET</code>) the route is not mounted
 and the proxy treats every policy as unavailable, which fails closed
 (<code>docs/egress-v2-design.md</code> section 3.6).</p>
 <p><code>egress_tls</code> (round 108, <code>docs/credential-injection-design.md</code> section 4.4) is an optional list of
-per-host rules on create, <code>PATCH</code> and the sandbox response. Today it changes nothing at the proxy
-except to close it: no proxy terminates TLS yet, so a sandbox created with <code>egress_tls</code> is stored
-and answered, but the v1 policy route reports it with an empty rule list and every current proxy
-refuses all of its traffic, the plain allowlist hosts included. The same flag mounts a second
-route, <code>POST /internal/egress/v2/policies</code>, whose records add the stored rules in <code>tls</code>. No proxy
-reads it yet. Create such a sandbox only to test the API shape. Migration <code>0029</code> adds the
-nullable <code>sandboxes.egress_tls</code> column and backfills nothing.</p>
+per-host rules on create, <code>PATCH</code> and the sandbox response. No proxy terminates TLS yet, so a
+sandbox created with <code>egress_tls</code> is stored and answered, and the proxy refuses (never terminates) its <code>egress_tls</code> hosts. A proxy of
+round 114 (B13-1d) or later reads the second route, <code>POST /internal/egress/v2/policies</code>, whose
+records add the stored rules in <code>tls</code>. It admits the plain hosts of <code>egress_allowlist</code> and
+refuses every host listed in <code>egress_tls</code> with 403 (&quot;host needs TLS termination, not available
+on this proxy&quot;). A proxy older than round 114 reads the v1 route, which reports such a sandbox
+with an empty rule list, and refuses all of its traffic. A malformed <code>tls</code> record fails closed
+with 503 for that sandbox. The refusal compares the CONNECT name only and the tunnel stays opaque:
+another admitted name (a domain rule or another host entry), a CIDR rule or an IP-literal
+CONNECT, or a different SNI or Host inside the tunnel can reach the same server and is not
+refused. Create such a sandbox only to test the API shape. Migration <code>0029</code> adds the nullable
+<code>sandboxes.egress_tls</code> column and backfills nothing.</p>
 <p><strong>The proxy port must match the INPUT guard port.</strong> <code>3128</code> above is an example, not a fixed
 value. <code>deploy/host-setup.sh</code> opens exactly one tcp port to the proxy, on both INPUT
 (<code>SANDFORT-HOST-GUARD-PROXY</code>) and FORWARD (<code>SANDFORT-EGRESS-PROXY</code>). If the proxy listens on any
@@ -1413,16 +1432,28 @@ true. Each has an explicit override, named below (except the driver); use an ove
 knowing the risk it accepts. The start runs two checks, in this order, and each reports every
 finding at once instead of one blocker per attempt.</p>
 <p><strong>1. Preflight (configuration).</strong> The blockers that need no host access: a missing
-<code>SANDFORT_WEBHOOK_SECRET_KEY</code> and unset host capacity. All of them are reported together.</p>
+<code>SANDFORT_WEBHOOK_SECRET_KEY</code>, unset host capacity, a missing <code>SANDFORT_AUDIT_CHAIN_KEY</code> (or a
+signing key without it) and a blank tier runtime. All of them are reported together.</p>
 <ul>
-<li><code>python -m sandfort.main</code> prints one <code>error:</code> line per finding on stderr and exits with
-code <code>2</code>, with no traceback. The same exit code covers a settings value that fails to load.</li>
-<li>The webhook finding carries the command that generates the key, so you can copy it:
+<li><p>The admin CLI (<code>python -m sandfort.admin_cli</code>) does not run the start gate. The commands
+that write no audit rows (<code>migrate</code>, <code>audit-verify</code>, <code>audit-export</code>, <code>doctor</code>,
+<code>repair-labels</code>) load the settings (a malformed value still fails) and then run in <code>prod</code>
+without the chain key, so an install the gate refuses can still be migrated and verified
+while you fix it. <code>doctor</code> reports the gap as a <code>FAIL</code>. The commands that write audit rows (<code>bootstrap</code>, <code>create-org</code>,
+<code>create-key</code>, <code>revoke-key</code>, <code>set-quota</code>, <code>audit-reanchor</code>) refuse in <code>prod</code> without the
+chain key, with the same finding, unless <code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code>.
+The shell that runs them must carry the same <code>SANDFORT_AUDIT_CHAIN_KEY</code> as the server: a row
+written without the key after an org&#x27;s first keyed row is a <code>hash_mismatch</code> that
+<code>audit-verify</code> reports (exit 3) on every run until <code>audit-reanchor</code>. Outside <code>prod</code> nothing
+refuses, so the same rule is yours to keep there.</p></li>
+<li><p><code>python -m sandfort.main</code> prints one <code>error:</code> line per finding on stderr and exits with
+code <code>2</code>, with no traceback. The same exit code covers a settings value that fails to load.</p></li>
+<li><p>The webhook finding carries the command that generates the key, so you can copy it:
 <code>python -c &#x27;from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())&#x27;</code>.
-The value is a urlsafe base64 fernet key; a malformed one fails when settings load.</li>
-<li>The serve lifespan runs the same preflight, so an application built directly (an embedder,
+The value is a urlsafe base64 fernet key; a malformed one fails when settings load.</p></li>
+<li><p>The serve lifespan runs the same preflight, so an application built directly (an embedder,
 the worker app) is refused too, with <code>prod configuration is not ready</code> and the findings.
-There the error is an exception rather than the printed lines.</li>
+There the error is an exception rather than the printed lines.</p></li>
 </ul>
 <p><strong>2. Isolation gate (host).</strong> The Docker daemon&#x27;s capabilities and the egress check, run
 against the live daemon when the app starts. Every finding goes into one refusal, as a single
@@ -1438,7 +1469,7 @@ same finding functions as the gate, including the driver, host capacity and the 
 refuse (see &quot;Doctor&quot;). A finding with no row of its own still gets one. The tier family row is
 a settings load error, so <code>doctor</code> (which reads <code>Settings</code> first) prints the error to stderr
 and exits 1 without running any check.</p>
-<div class="tbl-wrap" role="region" aria-label="Table: Production start gate" tabindex="0"><table><thead><tr><th scope="col">Gate</th><th scope="col">Refuses when</th><th scope="col">Variable and default</th><th scope="col">Override</th></tr></thead><tbody><tr><td>Driver</td><td>The driver is not <code>docker</code>. Other drivers have no isolation self-check, so the host gates cannot be verified.</td><td><code>SANDFORT_DRIVER</code></td><td>None.</td></tr><tr><td>Tier runtime mapping</td><td>An explicit tier map leaves a tier&#x27;s runtime blank, so sandboxes of that tier run on whatever the daemon default runtime is. Legacy single-runtime mode (no tier map) is not flagged.</td><td><code>SANDFORT_ISOLATION_RUNTIMES</code></td><td><code>SANDFORT_ALLOW_DEFAULT_RUNTIME_TIER=true</code> accepts the daemon default for the blank tiers.</td></tr><tr><td>Egress probe</td><td>A canary on a managed network can reach a target it must not. The probe replaces the old honour-system acknowledgement.</td><td><code>SANDFORT_EGRESS_PROBE</code>: on in <code>prod</code> unless set false; <code>SANDFORT_EGRESS_PROBE_IMAGE</code> (default <code>alpine:3.20</code>, needs <code>sh</code>, <code>nc</code>, <code>timeout</code>)</td><td><code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code> turns a probe refusal into a logged warning. With the probe off, it is the confirmation that <code>host-setup.sh</code> ran, and <code>prod</code> requires it.</td></tr><tr><td>Build runtime</td><td>At least one tier is mapped to a runsc or kata runtime (a name containing <code>runsc</code> or <code>kata</code>, any case) and the daemon default runtime (tenant image builds run on it) is not one of those runtimes. Nothing is reported while no tier offers one.</td><td><code>SANDFORT_REQUIRE_BUILD_RUNTIME</code>, default <code>true</code></td><td><code>SANDFORT_REQUIRE_BUILD_RUNTIME=false</code>, or set the daemon <code>default-runtime</code> to a strong runtime.</td></tr><tr><td>Root on runc</td><td>A tier runs on a runc-class runtime (a name containing neither <code>runsc</code> nor <code>kata</code>; an empty mapping is the daemon default, and an unreported default counts as <code>runc</code>) without user-namespace remapping, or the tier is in <code>SANDFORT_USERNS_HOST_TIERS</code>, so container root is host root.</td><td><code>SANDFORT_ALLOW_ROOT_SHARED_KERNEL</code>, default <code>false</code></td><td><code>SANDFORT_ALLOW_ROOT_SHARED_KERNEL=true</code>; or turn on <code>userns-remap</code> in <code>daemon.json</code> and keep those tiers out of <code>SANDFORT_USERNS_HOST_TIERS</code>; or map the tier to a strong runtime.</td></tr><tr><td>runc minimum version</td><td>The daemon reports a runc older than the floor, or reports none.</td><td><code>SANDFORT_MIN_RUNC_VERSION</code>, e.g. <code>1.1.12</code> (digits and dots, no <code>v</code>); empty = no check</td><td>Leave it empty, or upgrade runc on the node. Outside <code>prod</code> the finding is only logged.</td></tr><tr><td>Tier family</td><td>A <code>gvisor</code> tier is not mapped to a runtime whose name starts with <code>runsc</code>, or a <code>microvm</code> tier is not mapped to one containing <code>kata</code>. This is checked when settings load, so the process does not start in any environment.</td><td><code>SANDFORT_ISOLATION_RUNTIMES</code> (or <code>SANDFORT_CONTAINER_RUNTIME</code> when no tier map is set)</td><td>Fix the mapping.</td></tr><tr><td>Host capacity</td><td><code>SANDFORT_HOST_CAPACITY_CPU_MILLICORES</code> or <code>SANDFORT_HOST_CAPACITY_MEMORY_MIB</code> is zero (unguarded).</td><td>Both default to <code>0</code></td><td><code>SANDFORT_ALLOW_UNBOUNDED_HOST=true</code> starts without a host-wide limit.</td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: Production start gate" tabindex="0"><table><thead><tr><th scope="col">Gate</th><th scope="col">Refuses when</th><th scope="col">Variable and default</th><th scope="col">Override</th></tr></thead><tbody><tr><td>Driver</td><td>The driver is not <code>docker</code>. Other drivers have no isolation self-check, so the host gates cannot be verified.</td><td><code>SANDFORT_DRIVER</code></td><td>None.</td></tr><tr><td>Tier runtime mapping</td><td>An explicit tier map leaves a tier&#x27;s runtime blank, so sandboxes of that tier run on whatever the daemon default runtime is. Legacy single-runtime mode (no tier map) is not flagged.</td><td><code>SANDFORT_ISOLATION_RUNTIMES</code></td><td><code>SANDFORT_ALLOW_DEFAULT_RUNTIME_TIER=true</code> accepts the daemon default for the blank tiers.</td></tr><tr><td>Egress probe</td><td>A canary on a managed network can reach a target it must not. The probe replaces the old honour-system acknowledgement.</td><td><code>SANDFORT_EGRESS_PROBE</code>: on in <code>prod</code> unless set false; <code>SANDFORT_EGRESS_PROBE_IMAGE</code> (default <code>alpine:3.20</code>, needs <code>sh</code>, <code>nc</code>, <code>timeout</code>)</td><td><code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code> turns a probe refusal into a logged warning. With the probe off, it is the confirmation that <code>host-setup.sh</code> ran, and <code>prod</code> requires it.</td></tr><tr><td>Build runtime</td><td>At least one tier is mapped to a runsc or kata runtime (a name containing <code>runsc</code> or <code>kata</code>, any case) and the daemon default runtime (tenant image builds run on it) is not one of those runtimes. Nothing is reported while no tier offers one.</td><td><code>SANDFORT_REQUIRE_BUILD_RUNTIME</code>, default <code>true</code></td><td><code>SANDFORT_REQUIRE_BUILD_RUNTIME=false</code>, or set the daemon <code>default-runtime</code> to a strong runtime.</td></tr><tr><td>Root on runc</td><td>A tier runs on a runc-class runtime (a name containing neither <code>runsc</code> nor <code>kata</code>; an empty mapping is the daemon default, and an unreported default counts as <code>runc</code>) without user-namespace remapping, or the tier is in <code>SANDFORT_USERNS_HOST_TIERS</code>, so container root is host root.</td><td><code>SANDFORT_ALLOW_ROOT_SHARED_KERNEL</code>, default <code>false</code></td><td><code>SANDFORT_ALLOW_ROOT_SHARED_KERNEL=true</code>; or turn on <code>userns-remap</code> in <code>daemon.json</code> and keep those tiers out of <code>SANDFORT_USERNS_HOST_TIERS</code>; or map the tier to a strong runtime.</td></tr><tr><td>runc minimum version</td><td>The daemon reports a runc older than the floor, or reports none.</td><td><code>SANDFORT_MIN_RUNC_VERSION</code>, e.g. <code>1.1.12</code> (digits and dots, no <code>v</code>); empty = no check</td><td>Leave it empty, or upgrade runc on the node. Outside <code>prod</code> the finding is only logged.</td></tr><tr><td>Tier family</td><td>A <code>gvisor</code> tier is not mapped to a runtime whose name starts with <code>runsc</code>, or a <code>microvm</code> tier is not mapped to one containing <code>kata</code>. This is checked when settings load, so the process does not start in any environment.</td><td><code>SANDFORT_ISOLATION_RUNTIMES</code> (or <code>SANDFORT_CONTAINER_RUNTIME</code> when no tier map is set)</td><td>Fix the mapping.</td></tr><tr><td>Host capacity</td><td><code>SANDFORT_HOST_CAPACITY_CPU_MILLICORES</code> or <code>SANDFORT_HOST_CAPACITY_MEMORY_MIB</code> is zero (unguarded).</td><td>Both default to <code>0</code></td><td><code>SANDFORT_ALLOW_UNBOUNDED_HOST=true</code> starts without a host-wide limit.</td></tr><tr><td>Audit chain key</td><td><code>SANDFORT_AUDIT_CHAIN_KEY</code> is empty (blank counts as empty), so the audit chain would be an unkeyed sha256 that anyone who can write the database can rewrite consistently. A signing key without the chain key is refused with its own finding and no override. The finding names both variables and never prints a key; a set key shorter than 32 bytes fails when settings load.</td><td><code>SANDFORT_AUDIT_CHAIN_KEY</code>, default empty</td><td><code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code> starts with the unkeyed chain and logs a warning at every start. Set the key instead when you can: rows written before it stay unkeyed (see &quot;Keyed audit chain and the export head&quot;).</td></tr></tbody></table></div>
 <p>Other gaps also refuse a <code>prod</code> start (disk quota support, the egress gate) and so does the
 optional <code>SANDFORT_REQUIRE_USERNS_REMAP</code>; &quot;Node preparation&quot; covers the daemon side. For the
 isolation tiers themselves, see <code>docs/isolation-tiers.md</code>.</p>

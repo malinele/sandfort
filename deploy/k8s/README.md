@@ -84,6 +84,7 @@ kubectl -n sandfort create secret generic sandfort-secrets \
   --from-literal=SANDFORT_API_KEY_PEPPER="$(openssl rand -hex 32)" \
   --from-literal=SANDFORT_SESSION_SECRET="$(openssl rand -hex 32)" \
   --from-literal=SANDFORT_DATABASE_URL="postgresql+asyncpg://..." \
+  --from-literal=SANDFORT_AUDIT_CHAIN_KEY="$(openssl rand -hex 32)" \
   --from-literal=SANDFORT_WEBHOOK_SECRET_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
 
 # 2. Migrations, before the first rollout (one-off pod from the same image;
@@ -101,6 +102,11 @@ kubectl -n sandfort rollout status deploy/sandfort-api
 
 Keep the pepper stable: changing it invalidates every issued API key. Keep the secret values in
 your secret manager.
+
+`SANDFORT_AUDIT_CHAIN_KEY` is the HMAC key of the audit chain. Without `SANDFORT_AUDIT_CHAIN_KEY`
+the pod refuses to start in `prod` (the configmap sets `prod`), unless
+`SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true` accepts an unkeyed chain. Keep it stable too:
+`audit-verify` recomputes keyed rows with the configured key, so a new key fails on them.
 
 If the Prometheus Operator CRD is missing, the apply reports an error for `PrometheusRule` after
 creating the rest; remove `prometheusrule.yaml` from `kustomization.yaml` in that case.

@@ -49,8 +49,12 @@ def create_sandbox(
     None uses the tier recorded on the snapshot, else the server default.
     egress_tls_hosts: plain host names to list as egress_tls rules. Each must also be an
     entry of egress_allowlist, never a leading-dot domain or a CIDR range. No proxy
-    terminates TLS yet, so every current proxy refuses the traffic of a sandbox created
-    with this argument. Methods and path prefixes need the REST API or the SDK.
+    terminates TLS yet: a proxy of round 114 or later refuses these hosts with 403 and
+    admits the other allowlist hosts, a proxy older than round 114 refuses all its traffic.
+    The refusal compares the CONNECT name only: another admitted name, a CIDR rule or an
+    IP-literal CONNECT, or a different SNI or Host inside an opaque tunnel can reach the
+    same server and is not refused.
+    Methods and path prefixes need the REST API or the SDK.
     """
     options: dict[str, Any] = {
         "auto_stop_minutes": auto_stop_minutes,

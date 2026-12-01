@@ -229,16 +229,16 @@ async def test_userinfo_in_remote_url_never_reaches_the_argv_or_audit(
     handler = script(driver)
     secret_url = f"https://{USERNAME}:{TOKEN}@git.example.test/acme/app.git"
 
-    await post_git(client, key, sandbox_id, "push", bound(remote_url=secret_url))
+    payload = bound(remote_url=secret_url)
+    # Round 114 (B74): a userinfo password is refused at the request, before any exec.
+    response = await post_git(client, key, sandbox_id, "push", payload, status=422)
 
-    pushed = [argv for argv in handler.argvs() if subcommand(argv) == "push"]
-    flags = ["--no-recurse-submodules"]
-    refspec = BOUND_REFSPECS["push"]
-    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, "push", *flags, URL, refspec]
-    assert pushed == [expected]
+    issues = response.json()["error"]["details"]["errors"]
+    assert [issue["loc"] for issue in issues] == [["body", "remote_url"]]
+    assert TOKEN not in response.text
+    assert handler.seen == []
     assert_token_absent(handler.seen)
-    events = await git_events(app, org_id, "push")
-    assert [event.details["remote_url"] for event in events] == [URL]
+    assert await git_events(app, org_id, "push") == []
 
 
 @pytest.mark.parametrize("action", ACTIONS)

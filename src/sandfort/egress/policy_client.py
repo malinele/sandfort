@@ -1,14 +1,21 @@
 """Client of the internal egress policy route, with the proxy's policy cache.
 
-``PolicyClient`` asks the api for the policy of sandboxes (``sandfort.egress.policy_wire`` has
-the wire format) and keeps one ``PolicyEntry`` per sandbox id (docs/egress-v2-design.md
-section 5.2):
+``PolicyClient`` asks the api's v2 policy route for the policy of sandboxes
+(``sandfort.egress.policy_wire`` has the wire format) and keeps one ``PolicyEntry`` per sandbox
+id (docs/egress-v2-design.md section 5.2). Since B13 phase 1d the request goes to
+``POLICY_PATH_V2`` with a MAC over that path, and an entry carries the ``tls`` hosts of the
+record. An api without the v2 route answers an unsigned 404, which is ``PolicyUnavailable`` for
+every sandbox, so the api is upgraded before its proxies. A record whose ``tls`` the proxy
+rejects is cached as a ``malformed`` entry: a lookup of that sandbox raises
+``PolicyUnavailable``, its last successful refresh is not advanced, and the change callback
+closes its tunnels, while the other sandboxes of the batch refresh normally.
 
 - An entry is fresh for ``cache_s`` seconds counted from the moment its request was SENT, so a
   fetch that began before a change committed cannot extend the old policy past the window.
 - A result replaces the cached entry only if its request was sent later than the cached
   entry's request: a slow, older response never overwrites a newer one.
-- When a replacement differs in ``found``, ``generation`` or ``epoch``, the ``on_change``
+- When a replacement differs in ``found``, ``generation``, ``epoch``, ``tls`` or ``malformed``,
+  the ``on_change``
   callback runs at once, whichever path fetched it (the proxy re-checks the sandbox's tunnels).
 - Concurrent lookups of one sandbox share a single in-flight request.
 - The cache is an LRU of at most ``max_entries``; a stale entry whose sandbox has no open
@@ -33,9 +40,10 @@ import httpx
 from sandfort.egress.policy_wire import (
     AUTH_HEADER,
     MAX_POLICY_IDS,
-    POLICY_PATH,
+    POLICY_PATH_V2,
     SIGNATURE_HEADER,
     PolicyRecord,
+    TlsHost,
     encode_policy_request,
     parse_policy_response,
     request_key,
@@ -62,6 +70,15 @@ class PolicyEntry:
     epoch: int
     rules: tuple[str, ...]
     requested_at: float  # client clock when the request that produced this entry was sent
+    tls: tuple[TlsHost, ...] | None = None  # None: the sandbox has no egress_tls
+    malformed: bool = False  # the record's tls was rejected: the sandbox is unavailable (503)
+
+    def terminates(self, host: str) -> bool:
+        """True when ``host`` (case and trailing dots folded) is one of the entry's TLS hosts."""
+        if not self.tls:
+            return False
+        name = host.lower().rstrip(".")
+        return any(rule.host == name for rule in self.tls)
 
 
 def _wall_clock() -> int:
@@ -82,7 +99,7 @@ class PolicyClient:
         now: Callable[[], int] = _wall_clock,
         max_entries: int = POLICY_CACHE_MAX_ENTRIES,
     ) -> None:
-        self._endpoint = url.rstrip("/") + POLICY_PATH
+        self._endpoint = url.rstrip("/") + POLICY_PATH_V2
         self._request_key = request_key(secret)
         self._response_key = response_key(secret)
         self._cache_s = cache_s
@@ -145,7 +162,7 @@ class PolicyClient:
         cached = self._cache.get(sandbox_id)
         if cached is not None and self.is_fresh(cached):
             self._cache.move_to_end(sandbox_id)
-            return cached
+            return _usable(cached)
         task = self._inflight.get(sandbox_id)
         if task is None:
             task = asyncio.create_task(self._fetch_one(sandbox_id))
@@ -156,11 +173,11 @@ class PolicyClient:
         # a stale cache entry never satisfies a lookup: only a fresh one or this fetch's own
         cached = self._cache.get(sandbox_id)
         if cached is not None and self.is_fresh(cached):
-            return cached
+            return _usable(cached)
         stored = landed.get(sandbox_id)
         if stored is None:
             raise PolicyUnavailable("the response did not cover the sandbox")
-        return stored
+        return _usable(stored)
 
     async def refresh_many(self, sandbox_ids: Sequence[str]) -> None:
         """Fetch fresh policies in batches of up to 256, concurrently; failures are logged.
@@ -200,7 +217,7 @@ class PolicyClient:
     async def _post(self, sandbox_ids: list[str]) -> dict[str, PolicyRecord]:
         body = encode_policy_request(sandbox_ids, secrets.token_urlsafe(NONCE_BYTES))
         headers = {
-            AUTH_HEADER: sign_request(self._request_key, body, self._now()),
+            AUTH_HEADER: sign_request(self._request_key, body, self._now(), POLICY_PATH_V2),
             "Content-Type": "application/json",
         }
         try:
@@ -222,8 +239,12 @@ class PolicyClient:
             raise PolicyUnavailable("malformed policy response") from None
 
     def _store(self, sandbox_id: str, record: PolicyRecord, sent: float) -> PolicyEntry:
-        entry = PolicyEntry(record.found, record.generation, record.epoch, record.rules, sent)
-        self._succeeded[sandbox_id] = max(self._succeeded.get(sandbox_id, sent), sent)
+        entry = PolicyEntry(
+            record.found, record.generation, record.epoch, record.rules, sent, record.tls,
+            record.malformed,
+        )  # fmt: skip
+        if not entry.malformed:  # a rejected record is no successful refresh
+            self._succeeded[sandbox_id] = max(self._succeeded.get(sandbox_id, sent), sent)
         current = self._cache.get(sandbox_id)
         if current is not None and sent <= current.requested_at:
             return entry  # an older answer: the cache keeps the newer entry
@@ -247,7 +268,15 @@ class PolicyClient:
 
 
 def _differs(old: PolicyEntry, new: PolicyEntry) -> bool:
-    return (old.found, old.generation, old.epoch) != (new.found, new.generation, new.epoch)
+    # a tls change bumps the generation on the api; comparing tls too costs one extra re-check
+    before = (old.found, old.generation, old.epoch, old.tls, old.malformed)
+    return before != (new.found, new.generation, new.epoch, new.tls, new.malformed)
+
+
+def _usable(entry: PolicyEntry) -> PolicyEntry:
+    if entry.malformed:
+        raise PolicyUnavailable("malformed tls in the policy record")
+    return entry
 
 
 def _observe(task: asyncio.Task[dict[str, PolicyEntry]]) -> None:

@@ -247,6 +247,7 @@ HEALTH_AND_PAGES = frozenset(
         "/readyz",
         "/v1/status",
         "/metrics",
+        "/robots.txt",
         "/console",
         "/docs",
         "/redoc",

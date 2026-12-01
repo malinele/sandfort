@@ -258,9 +258,9 @@ class Client:
         ``egress_allowlist``: host names the sandbox may reach (through the egress proxy);
         ``None`` leaves the field out and keeps the server's default egress.
 
-        ``egress_tls``: :class:`EgressTlsRule` entries whose hosts must be plain host names of
-        ``egress_allowlist``; ``None`` leaves the field out. No proxy terminates TLS yet, so
-        every current proxy refuses the traffic of a sandbox created with it.
+        ``egress_tls``: :class:`EgressTlsRule` entries (plain hosts of ``egress_allowlist``). No
+        proxy terminates TLS yet: a proxy of round 114 or later admits the plain hosts of the
+        allowlist and refuses these with 403, a proxy older than round 114 refuses all traffic.
 
         ``isolation``: tier to run on (``"container"``, ``"gvisor"`` or ``"microvm"``; the
         server answers 422 for one it does not offer); ``None`` leaves the field out and the

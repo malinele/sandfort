@@ -7,22 +7,40 @@ field is excluded from serialization and ``repr``).
 
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from sandfort.api.schemas.common import NoBool, RequestModel
+from sandfort.toolbox.git_url_policy import USERINFO_PASSWORD_MESSAGE, has_userinfo_password
 
 # Upper bound for ``git clone --depth``: far past any useful shallow clone; omit ``depth``
 # for the full history.
 MAX_CLONE_DEPTH = 1_000_000
+MAX_USERNAME_LENGTH = 256  # B90
+MAX_TOKEN_LENGTH = 8192  # B90
+USERINFO_PASSWORD_TYPE = "git_url_password"  # B74: the 422 type; the value is never echoed
+
+ALLOW_INSECURE_HTTP_DESCRIPTION = (
+    "Declare that a credentialed call may use an `http://` url to a host that is not loopback. "
+    "Without it such a call still runs in this release and the server logs a warning (action "
+    "and host, never the token); a later release refuses it with 422. https and loopback http "
+    "(`localhost`, 127.0.0.0/8, `::1`) are never affected."
+)
+
+
+def _refuse_userinfo_password(url: str | None) -> str | None:
+    if url is not None and has_userinfo_password(url):
+        raise PydanticCustomError(USERINFO_PASSWORD_TYPE, USERINFO_PASSWORD_MESSAGE)
+    return url
 
 
 class GitCredential(RequestModel):
-    username: str = Field(min_length=1)
-    token: str = Field(min_length=1, repr=False, exclude=True)
+    username: str = Field(min_length=1, max_length=MAX_USERNAME_LENGTH)
+    token: str = Field(min_length=1, max_length=MAX_TOKEN_LENGTH, repr=False, exclude=True)
 
 
 class GitCloneRequest(RequestModel):
-    url: str
+    url: str = Field(description="Repository url. A password in its userinfo answers 422.")
     path: str
     branch: str | None = None
     depth: NoBool[int | None] = Field(
@@ -35,6 +53,11 @@ class GitCloneRequest(RequestModel):
         ),
     )
     credential: GitCredential | None = None
+    allow_insecure_http: StrictBool = Field(
+        default=False, description=ALLOW_INSECURE_HTTP_DESCRIPTION
+    )
+
+    _no_password = field_validator("url")(_refuse_userinfo_password)
 
 
 class GitStatusRequest(RequestModel):
@@ -90,6 +113,11 @@ class _GitSyncRequest(RequestModel):
     branch: str | None = Field(default=None, description=BRANCH_DESCRIPTION)
     credential: GitCredential | None = None
     remote_url: str | None = Field(default=None, min_length=1, description=REMOTE_URL_DESCRIPTION)
+    allow_insecure_http: StrictBool = Field(
+        default=False, description=ALLOW_INSECURE_HTTP_DESCRIPTION
+    )
+
+    _no_password = field_validator("remote", "remote_url")(_refuse_userinfo_password)
 
     @model_validator(mode="after")
     def credential_needs_remote_url(self) -> Self:

@@ -13,6 +13,28 @@ function describeType(value: unknown): string {
   return value === null ? "null" : typeof value;
 }
 
+/**
+ * The characters Python's `str.strip()` removes. JS `trim()` differs (it strips U+FEFF and keeps
+ * U+001C-U+001F and U+0085), so the key is trimmed with this set to match the Python SDK.
+ */
+const SURROUNDING_SPACE =
+  /^[\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
+
+/**
+ * The api key for an `Authorization` header: surrounding whitespace is trimmed (the set Python's
+ * `str.strip()` removes), then anything but printable ASCII is refused. The text is fixed and
+ * never echoes the key.
+ */
+export function checkedApiKey(raw: string): string {
+  if (typeof raw !== "string") fail(`apiKey must be a string, got ${describeType(raw)}`);
+  const key = raw.replace(SURROUNDING_SPACE, "");
+  if (key === "") fail("apiKey must not be empty");
+  if (/[^\x21-\x7e]/.test(key)) {
+    fail("apiKey is malformed: it contains whitespace, control or non-ASCII characters");
+  }
+  return key;
+}
+
 export function requireNonBlank(value: string, label: string): void {
   if (typeof value !== "string") fail(`${label} must be a string, got ${describeType(value)}`);
   if (value.trim() === "") fail(`${label} must not be empty`);

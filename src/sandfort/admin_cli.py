@@ -26,7 +26,7 @@ from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sandfort import admin_doctor, admin_keys, admin_keys_cli
-from sandfort.admin_provision_audit import record_org_provisioned
+from sandfort.admin_provision_audit import audit_writer_settings, record_org_provisioned
 from sandfort.auth.api_keys import generate_api_key
 from sandfort.auth.scopes import ALL_SCOPES
 from sandfort.clock import SystemClock
@@ -350,7 +350,7 @@ def audit_reanchor_command(
     """
     try:
         who = _reanchor_operator(operator, reason_code)
-        event_id = asyncio.run(_audit_reanchor_async(Settings.from_env(), org_id, note, who))
+        event_id = asyncio.run(_audit_reanchor_async(audit_writer_settings(), org_id, note, who))
     except (SandfortError, ValueError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc

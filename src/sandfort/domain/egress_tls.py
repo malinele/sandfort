@@ -2,9 +2,13 @@
 
 ``egress_tls`` lists the hosts a later proxy phase terminates TLS for. Each rule names one host
 that must also be a host-form ``egress_allowlist`` entry, and may narrow it with exact HTTP
-methods and path prefixes. Nothing here enforces a rule: no proxy terminates TLS yet, so a
-sandbox with ``egress_tls`` has its traffic refused by every current proxy (the v1 policy record
-carries no rules for it).
+methods and path prefixes. Nothing here enforces a rule: no proxy terminates TLS yet. A current
+proxy (round 114 and later) admits the plain hosts of ``egress_allowlist`` and refuses every host
+listed in ``egress_tls`` with 403. The refusal compares the CONNECT name only: another admitted
+name (a domain rule or another host entry), a CIDR rule or an IP-literal CONNECT, or a different
+SNI or Host inside an opaque tunnel can reach the same server and is not refused. A proxy older
+than round 114 reads the v1 policy record, which carries no rules for such a sandbox, and refuses
+all of its traffic.
 """
 
 import re

@@ -175,7 +175,11 @@ traffic disabled (`enable_icc=false`). Three controls sit on top of that.
   jobs (multi-node), an allowlisted create goes only to nodes whose heartbeat reports the
   egress stack. Jobs mode has no reset, so the egress token is not refreshed there: an
   allowlisted jobs sandbox that outlives `SANDFORT_EGRESS_TOKEN_TTL_S` (7 days by default)
-  loses egress.
+  loses egress. A host listed in `egress_tls` is refused with 403 by a proxy of round 114 or
+  later, but no proxy terminates TLS yet and the refusal compares the CONNECT name only, so
+  another admitted name (a domain rule or another host entry), a CIDR rule or an IP-literal
+  CONNECT, or a different SNI or Host inside an opaque tunnel can reach the same server and is
+  not refused.
 
 Limits of the network controls, stated in `deploy/host-setup.sh` and [operations]:
 
@@ -277,6 +281,14 @@ strong runtime.
     `path` that is a submodule checkout cannot be pushed or pulled with a credential: the
     call answers 422 and the message says so (round 113, decision B116). The superproject
     can be, and a call without a credential is not affected.
+    The same listing refuses a `remote.<name>.fetch` that is not the identity mapping
+    `refs/heads/<n>` to `refs/remotes/<name>/<n>` (git 2.56 and newer update a remote's
+    tracking ref through it during a push), without echoing the value, as a snapshot check
+    that a process still running in the sandbox can outdate and that does not guard an
+    uncredentialed push (round 114, B130). It does not cover a second remote whose url
+    equals `remote_url` and whose own tracking ref the sandbox turned into a symref: the
+    server deletes only the tracking ref of the remote the caller named, so a git 2.56 push
+    can still move another local branch that way (open, B132, found in the round 114 review).
   - **With `remote_url` the refs are explicit.** A push or pull that carries `remote_url`
     must also name `branch`, a plain branch name (422 with field `branch` otherwise, also
     for a refspec, a full ref or `HEAD`). The name is looked up under `refs/heads/` only,
@@ -384,7 +396,14 @@ strong runtime.
     create or reset, so a credentialed clone, push or pull goes through that proxy and the
     allowlist applies to it. The repository config cannot name another proxy for a push or pull
     (the `http` section is refused) and a clone reads none. The proxy accepts only `CONNECT`, so
-    a credentialed call to an `http://` remote fails there with 405. The proxy credential in
+    a credentialed call to an `http://` remote fails there with 405. Elsewhere a credentialed
+    clone, push or pull to an `http://` url on a host that is not loopback still runs in this
+    release and the api logs one warning line (action and host, never the token), unless the
+    body sets `allow_insecure_http`. A later release refuses it (round 114, B74 phase 1). A git
+    url that carries a password in its userinfo (`https://user:secret@host/r.git`, in `url`,
+    `remote` or `remote_url`) answers 422 naming the field and never echoes the password, and
+    `credential.username` and `credential.token` are capped at 256 and 8192 characters (round
+    114, B74 and B90). The proxy credential in
     those variables is the one the sandbox's code already sees. A partial clone's promisor
     remote (`remote.<x>.promisor`, `extensions.partialclone`) at another path on the bound
     host gets no token for a lazy fetch, since the helper answers only the prompt for the

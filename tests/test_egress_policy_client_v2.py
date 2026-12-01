@@ -42,7 +42,7 @@ def _response_sig(request_body: bytes, body: bytes, stamp: int = NOW, key: bytes
 
 
 def _request_sig(body: bytes, stamp: int = NOW) -> str:
-    message = f"POST\n/internal/egress/v1/policies\n{stamp}\n{hashlib.sha256(body).hexdigest()}"
+    message = f"POST\n/internal/egress/v2/policies\n{stamp}\n{hashlib.sha256(body).hexdigest()}"
     return f"t={stamp},s={_mac(K_REQ, message)}"
 
 
@@ -156,7 +156,7 @@ async def test_request_is_signed_under_k_req(route: Route, make_client: Factory)
 
     assert entry == PolicyEntry(True, 4, 1, tuple(rules), 0.0)
     request = route.sent[0]
-    assert str(request.url) == "http://policy.test/internal/egress/v1/policies"
+    assert str(request.url) == "http://policy.test/internal/egress/v2/policies"
     sent = json.loads(request.content)
     assert sorted(sent) == ["nonce", "sandbox_ids"]
     assert sent["sandbox_ids"] == ["sbx_1"]

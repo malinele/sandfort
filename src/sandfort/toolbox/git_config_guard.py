@@ -37,6 +37,18 @@ one. A submodule checkout's git dir (``.git/modules/<name>``) always sets it, so
 to a submodule checkout cannot be pushed or pulled with a credential (round 113, B116); the
 superproject can, and the 422 message says so.
 
+A fetch refspec is checked too (round 114, B130): git 2.56 and newer update the tracking ref
+of the one remote whose url matches the pushed url through that remote's
+``remote.<x>.fetch``, so a planted ``+refs/heads/main:refs/heads/victim`` would let a push
+move ``victim``. Every ``remote.<x>.fetch`` value must map ``refs/heads/<name>`` to
+``refs/remotes/<x>/<name>`` (the ref the service deletes before a push, so a symref planted
+there cannot be followed), have no destination at all, or start with ``^`` (negative); a key
+with no value is refused. The 422 adds a fixed hint and never echoes the value.
+Residual, not closed here (open backlog item from the round 114 review): the service deletes
+only the tracking ref of the remote the caller named. A second remote whose url equals the
+pushed url, with a planted symref under its own ``refs/remotes/<y>/``, is not seen by this
+listing check, because it does not know the named remote or the bound url.
+
 Limits, stated plainly: a process running in the sandbox can change the config after the
 check (the live-process class, B13), and ``filter.*`` is not refused because Git LFS repos
 set it, so a filter command can run during a pull as the sandbox user. ``core.hooksPath``,
@@ -79,6 +91,12 @@ UNSAFE_CONFIG_MESSAGE = (
     "sets a work tree in its git dir, so it cannot be pushed or pulled with a credential. "
     "Remove the keys, or run the call without a credential."
 )
+REMOTES_PREFIX = "refs/remotes/"
+HEADS_PREFIX = "refs/heads/"
+FETCH_REFSPEC_HINT = (
+    " A fetch refspec in the repository's config must map refs/heads/<name> to "
+    "refs/remotes/<its remote>/<name>, or have no destination, or be negative."
+)
 
 
 def config_list_argv(git: str, repo: str) -> list[str]:
@@ -86,10 +104,25 @@ def config_list_argv(git: str, repo: str) -> list[str]:
     return isolated([git, "-C", repo, *CONFIG_LIST_ARGS])
 
 
-def config_keys(stdout: bytes) -> list[str]:
-    """Lowercased keys of ``git config --list -z`` output (``key\\nvalue\\0`` or ``key\\0``)."""
+def _raw_entries(stdout: bytes) -> list[tuple[str, str | None]]:
+    """``(key as printed, value)`` pairs; a key with no value has ``None``."""
     entries = stdout.decode(errors="replace").split("\x00")
-    return [entry.partition("\n")[0].lower() for entry in entries if entry]
+    pairs = [entry.partition("\n") for entry in entries if entry]
+    return [(key, value if sep else None) for key, sep, value in pairs]
+
+
+def config_entries(stdout: bytes) -> list[tuple[str, str | None]]:
+    """``(lowercased key, value)`` pairs of ``git config --list -z`` output.
+
+    An entry is ``key\nvalue\0``, or ``key\0`` for a key with no value (``None``). A value may
+    hold newlines and is kept whole.
+    """
+    return [(key.lower(), value) for key, value in _raw_entries(stdout)]
+
+
+def config_keys(stdout: bytes) -> list[str]:
+    """Lowercased keys of ``git config --list -z`` output (``key\nvalue\0`` or ``key\0``)."""
+    return [key for key, _ in config_entries(stdout)]
 
 
 def _refused(key: str) -> bool:
@@ -103,7 +136,46 @@ def _refused(key: str) -> bool:
     return has_subsection and variable in REFUSED_SUBSECTION_VARIABLES.get(section, frozenset())
 
 
+def _fetch_remote(key: str) -> str | None:
+    """The remote name of a ``remote.<x>.fetch`` key (subsection case kept), else ``None``."""
+    section, _, rest = key.partition(".")
+    remote, _, variable = rest.rpartition(".")
+    if section.lower() != "remote" or variable.lower() != "fetch" or not remote:
+        return None
+    return remote
+
+
+def _stores_outside_remotes(remote: str, value: str | None) -> bool:
+    """True for a fetch refspec that can write a ref other than ``refs/remotes/<remote>/<b>``.
+
+    Allowed: negative (``^``), no destination, or an identity mapping from
+    ``refs/heads/<tail>`` to ``refs/remotes/<remote>/<tail>`` (B130). The service deletes only
+    the tracking ref of the remote the caller named, and only that one name, before a push, so
+    a destination under another remote or another name could be a planted symref.
+    """
+    if value is None:  # ``remote.<x>.fetch`` with no value
+        return True
+    spec = value.removeprefix("+")
+    if value.startswith("^") or ":" not in spec:  # negative, or no destination
+        return False
+    source, _, destination = spec.partition(":")
+    if not destination:  # fetches into FETCH_HEAD only
+        return False
+    parts = destination.split("/")
+    if ".." in parts or "." in parts or not source.startswith(HEADS_PREFIX):
+        return True
+    own = f"{REMOTES_PREFIX}{remote}/"
+    tail = source.removeprefix(HEADS_PREFIX)
+    return destination != f"{own}{tail}" or not tail
+
+
 def refuse_unsafe_config(stdout: bytes, *, truncated: bool) -> None:
     """Raise 422 when the listing was cut or sets a key that can redirect the credential."""
-    if truncated or any(_refused(key) for key in config_keys(stdout)):
+    raw = _raw_entries(stdout)
+    if truncated or any(_refused(key.lower()) for key, _ in raw):
         raise Unprocessable(UNSAFE_CONFIG_MESSAGE, details={"field": "remote_url"})
+    fetches = [(remote, value) for key, value in raw if (remote := _fetch_remote(key)) is not None]
+    if any(_stores_outside_remotes(remote, value) for remote, value in fetches):
+        raise Unprocessable(
+            f"{UNSAFE_CONFIG_MESSAGE}{FETCH_REFSPEC_HINT}", details={"field": "remote_url"}
+        )

@@ -2,6 +2,7 @@ import { USER_AGENT } from "./version.js";
 import { InvalidResponseError, ValidationError, withRequestId } from "./errors.js";
 import { isRecord, parseJson, replyError } from "./reply.js";
 import { rememberStreamSignal } from "./stream-failure.js";
+import { checkedApiKey } from "./validation.js";
 import {
   resolvePolicy,
   retryHint,
@@ -101,15 +102,14 @@ function requireStreamType(response: Response, expected: string): void {
 
 export class Transport {
   private readonly baseUrl: string;
-  private readonly apiKey: string;
+  readonly #apiKey: string;
   private readonly fetchImpl: FetchLike;
   private readonly policy: ResiliencePolicy;
 
   constructor(options: TransportOptions) {
     if (options.baseUrl === "") throw new ValidationError("baseUrl must not be empty");
-    if (options.apiKey === "") throw new ValidationError("apiKey must not be empty");
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.apiKey = options.apiKey;
+    this.#apiKey = checkedApiKey(options.apiKey);
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.policy = resolvePolicy(options);
   }
@@ -127,7 +127,7 @@ export class Transport {
   ): Promise<Envelope> {
     const url = `${this.baseUrl}${path}${buildQuery(options.query)}`;
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.apiKey}`,
+      Authorization: `Bearer ${this.#apiKey}`,
       Accept: "application/json",
       "User-Agent": USER_AGENT,
       ...options.headers,
@@ -171,7 +171,7 @@ export class Transport {
   ): Promise<Response> {
     const url = `${this.baseUrl}${path}${buildQuery(options.query)}`;
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.apiKey}`,
+      Authorization: `Bearer ${this.#apiKey}`,
       Accept: mediaType,
       "User-Agent": USER_AGENT,
       ...options.headers,

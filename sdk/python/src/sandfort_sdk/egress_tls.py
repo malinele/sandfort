@@ -1,7 +1,11 @@
 """``egress_tls``: per-host TLS rules next to the egress allowlist (design 4.4).
 
 No egress proxy terminates TLS yet, so the server accepts a sandbox created with these rules and
-stores them, but every current proxy refuses that sandbox's traffic.
+stores them. A proxy of round 114 or later admits the plain hosts of the allowlist and refuses
+every host listed in the rules with 403. The refusal compares the CONNECT name only: another
+admitted name (a domain rule or another host entry), a CIDR rule or an IP-literal CONNECT, or a
+different SNI or Host inside an opaque tunnel can reach the same server and is not refused. A
+proxy older than round 114 refuses all of that sandbox's traffic.
 """
 
 from collections.abc import Sequence

@@ -94,8 +94,10 @@ spec:
                 secretKeyRef:
                   name: sandfort-secrets
                   key: SANDFORT_WEBHOOK_SECRET_KEY
-            # HMAC key of the audit chain (at least 32 bytes). Optional so a cluster without
-            # it still starts; set it for a keyed, tamper-evident chain.
+            # HMAC key of the audit chain (at least 32 bytes). prod refuses to start without
+            # it, unless SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true accepts an unkeyed
+            # chain. The secret key stays optional so a missing key shows as that refusal
+            # in the pod log, not as a container config error.
             - name: SANDFORT_AUDIT_CHAIN_KEY
               valueFrom:
                 secretKeyRef:

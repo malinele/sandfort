@@ -4,8 +4,12 @@ import { InvalidResponseError } from "./errors.js";
  * One terminated host of `egressTls` (docs/credential-injection-design.md 4.4). `host` must equal
  * a plain host name entry of `egressAllowlist`, never a leading-dot domain or a CIDR range.
  * `methods` are upper-case HTTP verbs and `pathPrefixes` start with `/`. Left out or `null`
- * means no narrowing. The server validates every value. No proxy terminates TLS yet, so every
- * current proxy refuses the traffic of a sandbox created with `egressTls`.
+ * means no narrowing. The server validates every value. No proxy terminates TLS yet. A proxy of
+ * round 114 or later admits the plain hosts of `egressAllowlist` and refuses every host listed
+ * in `egressTls` with 403. The refusal compares the CONNECT name only: another admitted name (a
+ * domain rule or another host entry), a CIDR rule or an IP-literal CONNECT, or a different SNI or
+ * Host inside an opaque tunnel can reach the same server and is not refused. A proxy older than
+ * round 114 refuses all of that sandbox's traffic.
  */
 export interface EgressTlsRule {
   host: string;

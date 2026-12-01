@@ -12,11 +12,24 @@ resolving and connecting still decides the request. ``register`` is step 12. The
 one event loop and has no await between ``recheck`` and ``register``, so no cache update can
 land in between.
 
+``refuse_terminated`` is B13 phase 1d (docs/credential-injection-design.md section 11): a name
+the policy entry lists under ``tls`` is refused with a 403 right after the rule match, before a
+slot or a dial, and again at step 11, because this proxy has no TLS bridge yet. The refusal is
+counted under the ``allowlist`` reason class, and ``Seen`` records ``terminate`` and the epoch
+first, so the phase 1f bridge can take the connection over at that point instead.
+
+``check_target_name`` runs first in ``admit_target``: a name target may hold only letters,
+digits, dots, hyphens and underscores (400 otherwise). The rule match and the TLS check compare
+the raw text, while the resolver maps or drops other characters (IDNA nameprep turns
+``ap\\xadi`` into ``api``, a ``\\DDD`` escape is decoded and a NUL ends the name), so any other
+character would let the name that is matched differ from the name that is reached.
+
 ``admission_cap_s`` is the sum of the per-phase budgets (section 4.1.1): the request read is
 bounded separately by ``REQUEST_TIMEOUT_S`` and everything after it by this cap.
 """
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from ipaddress import ip_address
@@ -36,6 +49,7 @@ NO_POLICY_WARNING = (
     " with no revocation"
 )
 NO_GENERATION = "-"  # the gen= log value when no lookup decided the request
+_TARGET_NAME = re.compile(r"[A-Za-z0-9._-]+")  # the only characters a target name may hold
 
 
 def admission_cap_s(lookup_timeout_s: float) -> float:
@@ -69,7 +83,7 @@ def decide(
         if credential.version == 2:
             raise policy_unavailable()
         return _rules(credential.allowlist), NO_GENERATION
-    if entry is None:
+    if entry is None or entry.malformed:
         raise policy_unavailable()
     if not entry.found:
         raise auth_required("no policy for sandbox")
@@ -88,6 +102,33 @@ def match_rules(rules: EgressRules, host: str, address: IpAddress | None) -> Non
             raise Deny(403, "Forbidden", "address is not in the allowlist")
     elif not rules.admits_name(host):
         raise Deny(403, "Forbidden", "host is not in the allowlist")
+
+
+def check_target_name(host: str, address: IpAddress | None) -> None:
+    """Refuse (400) a name target with a character the resolver would map, decode or cut."""
+    if address is None and _TARGET_NAME.fullmatch(host) is None:
+        raise Deny(400, "Bad Request", "target host is not a plain host name")
+
+
+def refuse_terminated(
+    entry: PolicyEntry | None, host: str, address: IpAddress | None, seen: "Seen | None"
+) -> None:
+    """Refuse (403) a name the entry terminates TLS for; mark ``seen`` before the refusal.
+
+    A sandbox without ``egress_tls``, an IP-literal target and a lookup-free decision (policy
+    URL unset) pass untouched.
+    """
+    if entry is None or address is not None or not entry.terminates(host):
+        return
+    if seen is not None:
+        seen.terminate = True
+        seen.epoch = entry.epoch
+    # the head before the colon keeps the existing allowlist reason class (metrics.classify)
+    raise Deny(
+        403,
+        "Forbidden",
+        "host is not in the allowlist: host needs TLS termination, not available on this proxy",
+    )
 
 
 async def current_entry(client: PolicyClient, sandbox_id: str) -> PolicyEntry:
@@ -124,6 +165,7 @@ async def recheck(
         seen.gen = generation_label(entry)
     rules, _ = decide(credential, entry, policy_configured=True)
     match_rules(rules, host, address)
+    refuse_terminated(entry, host, address, seen)
     return entry
 
 
@@ -177,6 +219,8 @@ class Seen:
     slot_held: bool = False
     admitted: bool = False  # holds a global slot
     preauth_source: str | None = None  # holds a pre-authentication slot for this source
+    terminate: bool = False  # the policy lists the host under tls (B13 phase 1d)
+    epoch: int | None = None  # the policy epoch the sandbox CA derives from, set with terminate
     upstream: Connection | None = None  # the upstream connection, once opened
     tunnel: TunnelRecord | None = None  # the registry record, once admitted
 
@@ -198,9 +242,11 @@ async def admit_target(
     ``take_slot`` raises the 429 ``Deny`` when the sandbox is at its tunnel cap; ``dial`` vets
     and connects and returns the upstream connection with the vetted addresses.
     """
+    check_target_name(host, address)  # before the lookup: the matched name is the dialled one
     entry = None if policy is None else await current_entry(policy, credential.sandbox_id)
     rules, seen.gen = decide(credential, entry, policy_configured=policy is not None)
     match_rules(rules, host, address)
+    refuse_terminated(entry, host, address, seen)  # before any slot or dial
     take_slot()
     seen.slot_held = True
     upstream, addresses = await dial()

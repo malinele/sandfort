@@ -67,3 +67,5 @@ def test_the_tool_documents_the_argument_and_its_limit() -> None:
     doc = sandfort_mcp.create_sandbox.__doc__ or ""
     assert "egress_tls_hosts" in doc
     assert "refuses" in doc
+    assert "403" in doc
+    assert "older than round 114" in " ".join(doc.split())

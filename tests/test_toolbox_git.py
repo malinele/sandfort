@@ -653,24 +653,20 @@ async def test_token_never_reaches_audit_logs_or_responses(
     org_id: str,
     driver: FakeDriver,
     tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     sandbox_id = await create_sandbox(client, key)
     handler = script(driver, git={"clone": leaking, "push": leaking, "pull": leaking})
     secret_url = f"https://{USERNAME}:hunter2-in-url@git.example.test/acme/app.git"
-    requests = [
-        ("clone", {"url": secret_url, "path": REPO, "credential": CREDENTIAL}),
-        (
-            "push",
-            {
-                "path": REPO,
-                "remote": secret_url,
-                "branch": "main",
-                "credential": CREDENTIAL,
-                "remote_url": URL,
-            },
-        ),
-        ("pull", {"path": REPO, "branch": "main", "credential": CREDENTIAL, "remote_url": URL}),
-    ]
+    pushed = {"path": REPO, "branch": "main", "credential": CREDENTIAL, "remote_url": URL}
+    cloned = {"path": REPO, "credential": CREDENTIAL}
+    for action, refused in [("clone", {**cloned, "url": secret_url}), ("push", pushed)]:
+        payload = refused if action == "clone" else {**refused, "remote": secret_url}
+        answer = await post_git(client, key, sandbox_id, action, payload, status=422)  # B74
+        assert TOKEN not in answer.text and "hunter2-in-url" not in answer.text
+    assert handler.seen == []
+    user_url = f"https://{USERNAME}@git.example.test/acme/app.git"  # bare user: stripped
+    requests = [("clone", {**cloned, "url": user_url}), ("push", pushed), ("pull", pushed)]
 
     responses = [
         await post_git(client, key, sandbox_id, action, payload) for action, payload in requests
@@ -691,6 +687,7 @@ async def test_token_never_reaches_audit_logs_or_responses(
     listed = await call(client, "GET", "/v1/audit-events", auditor, status=200)
     assert TOKEN not in listed.text and "hunter2-in-url" not in listed.text
     assert TOKEN.encode() not in stored_log_bytes(app)
+    assert TOKEN not in caplog.text and "hunter2-in-url" not in caplog.text
     for stored in tmp_path.glob("git.db*"):
         assert TOKEN.encode() not in stored.read_bytes()
 

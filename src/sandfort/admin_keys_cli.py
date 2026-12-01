@@ -14,7 +14,7 @@ from typing import Annotated
 
 import typer
 
-from sandfort.admin_provision_audit import record_key_created
+from sandfort.admin_provision_audit import audit_writer_settings, record_key_created
 from sandfort.api.schemas.orgs import QuotaLimitsBody
 from sandfort.auth.api_keys import generate_api_key
 from sandfort.auth.scopes import ALL_SCOPES
@@ -58,7 +58,7 @@ def parse_scopes(values: list[str] | None) -> frozenset[Scope]:
 
 
 def provisioning_settings() -> Settings:
-    settings = Settings.from_env()
+    settings = audit_writer_settings()
     if not settings.api_key_pepper:
         raise ValidationFailed("SANDFORT_API_KEY_PEPPER must be set before provisioning")
     return settings
@@ -130,7 +130,7 @@ async def _create_key_async(
 def set_quota(org_slug: str | None, org_id: str | None, limits: OrgQuota) -> OrgQuota:
     """Replace the org's quota limits and record ``quota.updated``; return the stored limits."""
     _require_one_org(org_slug, org_id)
-    return asyncio.run(_set_quota_async(Settings.from_env(), org_slug, org_id, limits))
+    return asyncio.run(_set_quota_async(audit_writer_settings(), org_slug, org_id, limits))
 
 
 async def _set_quota_async(

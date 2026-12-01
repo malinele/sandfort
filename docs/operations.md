@@ -125,11 +125,15 @@ kubectl -n sandfort create secret generic sandfort-secrets \
   --from-literal=SANDFORT_API_KEY_PEPPER="$(openssl rand -hex 32)" \
   --from-literal=SANDFORT_SESSION_SECRET="$(openssl rand -hex 32)" \
   --from-literal=SANDFORT_DATABASE_URL="postgresql+asyncpg://..." \
+  --from-literal=SANDFORT_AUDIT_CHAIN_KEY="$(openssl rand -hex 32)" \
   --from-literal=SANDFORT_WEBHOOK_SECRET_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
 ```
 
 `SANDFORT_WEBHOOK_SECRET_KEY` is a Fernet key that seals webhook secrets at rest; prod refuses
-to start without it. The prod settings (`SANDFORT_ENVIRONMENT=prod`, isolation tiers, seccomp
+to start without it. `SANDFORT_AUDIT_CHAIN_KEY` is the HMAC key of the audit chain. Without
+`SANDFORT_AUDIT_CHAIN_KEY` the pod refuses to start in `prod`, unless
+`SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true` accepts an unkeyed chain ("Audit chain key").
+Keep it stable: `audit-verify` recomputes keyed rows with the configured key. The prod settings (`SANDFORT_ENVIRONMENT=prod`, isolation tiers, seccomp
 path, disk quota, node capacity) are in `deploy/k8s/configmap.yaml`; its comments say which
 "Production start gate" findings the kit leaves for you to decide (root on runc, build runtime).
 
@@ -728,13 +732,16 @@ server, `audit-verify` and `audit-export` (`src/sandfort/config.py`,
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SANDFORT_AUDIT_CHAIN_KEY` | empty | HMAC key of the chain, at least 32 bytes (a shorter value fails settings load, so the process does not start). Each new row hash is `HMAC-SHA256(key, prev_hash + canonical(row))`. In `prod` an empty key refuses the start at preflight, unless `SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true` explicitly accepts the unkeyed chain; dev and test log a warning and start. Keep it in the secret store with the other server secrets and keep it stable: the verifier recomputes keyed rows with the configured key, so a different key cannot reproduce the stored hashes. |
+| `SANDFORT_AUDIT_CHAIN_KEY` | empty | HMAC key of the chain, at least 32 bytes (a shorter value fails settings load, so the process does not start). Each new row hash is `HMAC-SHA256(key, prev_hash + canonical(row))`. In `prod` an empty key refuses the start at preflight, unless `SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true` explicitly accepts the unkeyed chain; outside `prod` the server starts with no warning (`doctor` reports a `WARN`). Keep it in the secret store with the other server secrets and keep it stable: the verifier recomputes keyed rows with the configured key, so a different key cannot reproduce the stored hashes. |
 | `SANDFORT_METRICS_TOKEN` | empty | Optional bearer token for `GET /metrics` (at least 32 printable ASCII characters without whitespace; a shorter non-empty value fails settings load). Set, the endpoint requires `Authorization: Bearer <token>` and answers 401 with one fixed message otherwise; unset, `/metrics` stays open. Configure the same token in the scraper (Prometheus `authorization.credentials`) and keep the endpoint cluster-internal either way. |
 | `SANDFORT_AUDIT_SIGNING_KEY` | empty | Ed25519 key that signs heads; needs the chain key. |
 | `SANDFORT_AUDIT_CHAIN_ACCEPT_UNKEYED` | `true` | With a key set, `audit-verify` still accepts unkeyed rows written before the key existed, and prints `(N unkeyed row(s) accepted)`. Only rows before an org's first keyed row qualify: an unkeyed row after a keyed one is a finding. With `false`, every unkeyed row in a keyed chain is a finding. |
 
 Setting a key on an existing deployment does not rewrite old rows; they stay unkeyed and are
-accepted under the default. Run `audit-verify` before and after the change and compare.
+accepted under the default. Run `audit-verify` before and after the change and compare. Until
+an organization writes its first row under the key, `audit-verify` reports that organization's
+unkeyed newest row as a `hash_mismatch` and exits 3 ("An unkeyed newest row" below). The
+migration steps are in `docs/governance.md`.
 
 **Export head.** With the key set, `audit-export` follows each organization's rows with one
 signed head line: the last row id, its hash and an HMAC over both. Without the key it writes no
@@ -794,8 +801,9 @@ Restart the processes after setting it. Do not commit the key file.
 
 On Kubernetes the keys must reach the API pod. `deploy/k8s/api.yaml` wires
 `SANDFORT_AUDIT_CHAIN_KEY` and `SANDFORT_AUDIT_SIGNING_KEY` from `sandfort-secrets` as
-optional `secretKeyRef` entries (`optional: true`), so a cluster without these keys still
-starts. Adding the keys to the Secret is not enough on its own: the Deployment must carry the
+optional `secretKeyRef` entries (`optional: true`), so a missing key shows up as the preflight
+refusal in the pod log rather than as a container config error: in `prod` the pod refuses to
+start without the chain key unless `SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true`. Adding the keys to the Secret is not enough on its own: the Deployment must carry the
 entries, and the pods must restart to read them. Check with `doctor` (the `audit keys` row)
 and `GET /v1/status` (`audit_public_key` is not `null`).
 
@@ -816,7 +824,9 @@ judges both keys and never prints key material:
 - Signing key without chain key: `FAIL` where the start refuses it (`prod`), else `WARN`. The
   detail says the signing key needs the chain key.
 - Chain key only: `WARN`, exports are HMAC-chained but unsigned.
-- Neither key: `WARN`, the audit chain is an unkeyed hash and exports are unsigned.
+- Neither key: `FAIL` in `prod` unless `SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true`, with
+  the start gate's own finding as the detail (see "Production start gate"). Acknowledged, and
+  outside `prod`, `WARN`: the audit chain is an unkeyed hash and exports are unsigned.
 - Malformed signing key: `FAIL`, with the formats the key may take.
 
 A malformed key is already refused when the settings load, so in practice `doctor` prints that
@@ -1303,7 +1313,11 @@ Dry-run it with `DRY_RUN=1`. The prod acknowledgement (`SANDFORT_EGRESS_ACKNOWLE
 covers these rules.
 
 A proxy that sets `SANDFORT_EGRESS_POLICY_URL` reads per-sandbox policies from the api's
-internal route `POST /internal/egress/v1/policies`. That route is off by default: set
+internal route `POST /internal/egress/v2/policies` (since round 114, B13-1d. Proxies before that
+release read `POST /internal/egress/v1/policies`, which the api still serves). Upgrade the api
+first and the proxies second: a proxy of this release against an api without the v2 route
+(before `v0.1.0-beta.92`) gets an unsigned 404, treats it as an unavailable policy and answers
+503 for every sandbox. That route is off by default: set
 `SANDFORT_EGRESS_POLICY_ROUTE_ENABLED=true` on exactly the api instances the policy URL
 points at, and leave it unset on api instances that face anything beyond the private
 network. Without the flag (or without `SANDFORT_EGRESS_SECRET`) the route is not mounted
@@ -1311,13 +1325,18 @@ and the proxy treats every policy as unavailable, which fails closed
 (`docs/egress-v2-design.md` section 3.6).
 
 `egress_tls` (round 108, `docs/credential-injection-design.md` section 4.4) is an optional list of
-per-host rules on create, `PATCH` and the sandbox response. Today it changes nothing at the proxy
-except to close it: no proxy terminates TLS yet, so a sandbox created with `egress_tls` is stored
-and answered, but the v1 policy route reports it with an empty rule list and every current proxy
-refuses all of its traffic, the plain allowlist hosts included. The same flag mounts a second
-route, `POST /internal/egress/v2/policies`, whose records add the stored rules in `tls`. No proxy
-reads it yet. Create such a sandbox only to test the API shape. Migration `0029` adds the
-nullable `sandboxes.egress_tls` column and backfills nothing.
+per-host rules on create, `PATCH` and the sandbox response. No proxy terminates TLS yet, so a
+sandbox created with `egress_tls` is stored and answered, and the proxy refuses (never terminates) its `egress_tls` hosts. A proxy of
+round 114 (B13-1d) or later reads the second route, `POST /internal/egress/v2/policies`, whose
+records add the stored rules in `tls`. It admits the plain hosts of `egress_allowlist` and
+refuses every host listed in `egress_tls` with 403 ("host needs TLS termination, not available
+on this proxy"). A proxy older than round 114 reads the v1 route, which reports such a sandbox
+with an empty rule list, and refuses all of its traffic. A malformed `tls` record fails closed
+with 503 for that sandbox. The refusal compares the CONNECT name only and the tunnel stays opaque:
+another admitted name (a domain rule or another host entry), a CIDR rule or an IP-literal
+CONNECT, or a different SNI or Host inside the tunnel can reach the same server and is not
+refused. Create such a sandbox only to test the API shape. Migration `0029` adds the nullable
+`sandboxes.egress_tls` column and backfills nothing.
 
 **The proxy port must match the INPUT guard port.** `3128` above is an example, not a fixed
 value. `deploy/host-setup.sh` opens exactly one tcp port to the proxy, on both INPUT
@@ -1671,7 +1690,20 @@ knowing the risk it accepts. The start runs two checks, in this order, and each 
 finding at once instead of one blocker per attempt.
 
 **1. Preflight (configuration).** The blockers that need no host access: a missing
-`SANDFORT_WEBHOOK_SECRET_KEY` and unset host capacity. All of them are reported together.
+`SANDFORT_WEBHOOK_SECRET_KEY`, unset host capacity, a missing `SANDFORT_AUDIT_CHAIN_KEY` (or a
+signing key without it) and a blank tier runtime. All of them are reported together.
+
+- The admin CLI (`python -m sandfort.admin_cli`) does not run the start gate. The commands
+  that write no audit rows (`migrate`, `audit-verify`, `audit-export`, `doctor`,
+  `repair-labels`) load the settings (a malformed value still fails) and then run in `prod`
+  without the chain key, so an install the gate refuses can still be migrated and verified
+  while you fix it. `doctor` reports the gap as a `FAIL`. The commands that write audit rows (`bootstrap`, `create-org`,
+  `create-key`, `revoke-key`, `set-quota`, `audit-reanchor`) refuse in `prod` without the
+  chain key, with the same finding, unless `SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true`.
+  The shell that runs them must carry the same `SANDFORT_AUDIT_CHAIN_KEY` as the server: a row
+  written without the key after an org's first keyed row is a `hash_mismatch` that
+  `audit-verify` reports (exit 3) on every run until `audit-reanchor`. Outside `prod` nothing
+  refuses, so the same rule is yours to keep there.
 
 - `python -m sandfort.main` prints one `error:` line per finding on stderr and exits with
   code `2`, with no traceback. The same exit code covers a settings value that fails to load.
@@ -1708,6 +1740,7 @@ and exits 1 without running any check.
 | runc minimum version | The daemon reports a runc older than the floor, or reports none. | `SANDFORT_MIN_RUNC_VERSION`, e.g. `1.1.12` (digits and dots, no `v`); empty = no check | Leave it empty, or upgrade runc on the node. Outside `prod` the finding is only logged. |
 | Tier family | A `gvisor` tier is not mapped to a runtime whose name starts with `runsc`, or a `microvm` tier is not mapped to one containing `kata`. This is checked when settings load, so the process does not start in any environment. | `SANDFORT_ISOLATION_RUNTIMES` (or `SANDFORT_CONTAINER_RUNTIME` when no tier map is set) | Fix the mapping. |
 | Host capacity | `SANDFORT_HOST_CAPACITY_CPU_MILLICORES` or `SANDFORT_HOST_CAPACITY_MEMORY_MIB` is zero (unguarded). | Both default to `0` | `SANDFORT_ALLOW_UNBOUNDED_HOST=true` starts without a host-wide limit. |
+| Audit chain key | `SANDFORT_AUDIT_CHAIN_KEY` is empty (blank counts as empty), so the audit chain would be an unkeyed sha256 that anyone who can write the database can rewrite consistently. A signing key without the chain key is refused with its own finding and no override. The finding names both variables and never prints a key; a set key shorter than 32 bytes fails when settings load. | `SANDFORT_AUDIT_CHAIN_KEY`, default empty | `SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true` starts with the unkeyed chain and logs a warning at every start. Set the key instead when you can: rows written before it stay unkeyed (see "Keyed audit chain and the export head"). |
 
 Other gaps also refuse a `prod` start (disk quota support, the egress gate) and so does the
 optional `SANDFORT_REQUIRE_USERNS_REMAP`; "Node preparation" covers the daemon side. For the

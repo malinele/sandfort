@@ -1,7 +1,9 @@
-"""B13 phase 1a: the briefing says a sandbox with egress_tls has no working network yet.
+"""B13 phases 1a and 1d: the briefing says what an egress_tls sandbox can reach.
 
-No egress proxy terminates TLS, so every current proxy refuses all traffic of such a sandbox,
-the plain allowlist hosts included. The briefing must not tell the agent they are reachable.
+No egress proxy terminates TLS. A current proxy refuses the egress_tls hosts and admits the other
+allowlist hosts, an older proxy refuses everything. The briefing says the egress_tls hosts are
+refused, that the rest is reachable only through a current proxy, and never claims TLS is
+terminated or lists the hosts as reachable.
 """
 
 from __future__ import annotations
@@ -43,18 +45,25 @@ def test_an_egress_tls_sandbox_is_not_described_as_reaching_its_allowlist() -> N
 
     line = network_line(text)
     assert "egress_tls" in line
-    assert "refused" in line
+    assert "its egress_tls hosts are refused" in line
     assert "no egress proxy terminates TLS" in line
+    assert "only through a current egress proxy" in line
+    assert "an older proxy refuses every outbound connection" in line
     assert "allowed only to these destinations" not in line
     assert "api.example.com" not in line
+    assert "TLS is terminated" not in line
 
 
-def test_an_empty_egress_tls_list_is_also_refused() -> None:
+def test_an_empty_egress_tls_list_does_not_say_everything_is_refused() -> None:
     text = build_briefing(info(egress_allowlist=("pypi.org",), egress_tls=()))
 
     line = network_line(text)
     assert "egress_tls" in line
+    assert "No host is refused for that reason" in line
+    assert "its egress_tls hosts are refused" not in line
+    assert "every outbound connection is refused" not in line
     assert "allowed only to these destinations" not in line
+    assert "pypi.org" not in line
 
 
 def test_block_network_still_wins_over_egress_tls() -> None:

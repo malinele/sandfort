@@ -12,7 +12,7 @@ TS = ROOT / "sdk" / "typescript"
 PACKAGE_NAME = "@sandfort/sdk"
 # Release checklist values, moved forward on every bump (see the checklist tests below).
 PUBLISHED = "0.2.4"
-EXPECTED = "0.2.5"
+EXPECTED = "0.2.6"
 VERSION_CONST = re.compile(r'^export const VERSION(?::\s*string)?\s*=\s*"([^"]+)";', re.MULTILINE)
 
 

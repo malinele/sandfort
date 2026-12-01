@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What stops a fork bomb in a Docker, gVisor or Kata sandbox</title>
+<meta name="description" content="What Docker pids_limit caps under runc, gVisor and Kata, what a fork loop did on each tier, the settings Sandfort uses, and how the caller should read the result.">
+<meta property="og:title" content="What stops a fork bomb in a Docker, gVisor or Kata sandbox">
+<meta property="og:description" content="What Docker pids_limit caps under runc, gVisor and Kata, what a fork loop did on each tier, the settings Sandfort uses, and how the caller should read the result.">
+<meta name="theme-color" content="#0b0d11">
+<link rel="canonical" href="https://sandfort.dev/fork-bomb-docker-gvisor-sandbox.html">
+<meta property="og:url" content="https://sandfort.dev/fork-bomb-docker-gvisor-sandbox.html">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://sandfort.dev/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Sandfort: sandboxes for AI-generated code, on infrastructure you control">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://sandfort.dev/og-image.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0d11'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='20' font-weight='700' fill='%23e0a458' text-anchor='middle'%3E%24%3C/text%3E%3C/svg%3E">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","@id":"https://sandfort.dev/fork-bomb-docker-gvisor-sandbox.html","url":"https://sandfort.dev/fork-bomb-docker-gvisor-sandbox.html","mainEntityOfPage":"https://sandfort.dev/fork-bomb-docker-gvisor-sandbox.html","headline":"What stops a fork bomb in a Docker, gVisor or Kata sandbox","description":"What Docker pids_limit caps under runc, gVisor and Kata, what a fork loop did on each tier, the settings Sandfort uses, and how the caller should read the result.","inLanguage":"en","datePublished":"2026-12-01","dateModified":"2026-12-01","author":{"@type":"Organization","name":"Sandfort","url":"https://sandfort.dev/"},"publisher":{"@type":"Organization","name":"Sandfort","url":"https://sandfort.dev/"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Sandfort","item":"https://sandfort.dev/"},{"@type":"ListItem","position":2,"name":"Fork bombs per tier","item":"https://sandfort.dev/fork-bomb-docker-gvisor-sandbox.html"}]}]}</script>
+<style>
+:root{
+  --bg:#0b0d11; --bg-1:#101319; --bg-2:#151922; --bg-3:#1c212c;
+  --line:#222834; --line-2:#2f3746;
+  --text:#e9ebef; --text-2:#b4bac6; --muted:#8c94a3; --faint:#7a8296;
+  --accent:#e0a458; --accent-ink:#1a1206; --accent-2:#f0bd7a; --accent-wash:rgba(224,164,88,.08); --accent-line:rgba(224,164,88,.38);
+  --ok:#8fc18a; --bad:#e58a76;
+  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace;
+  --wrap:1200px; --gut:clamp(16px,4vw,40px);
+  --r:10px; --r-s:6px;
+  --ease:cubic-bezier(.16,1,.3,1);
+  color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth;scroll-padding-top:76px;scrollbar-color:var(--line-2) var(--bg)}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--text);font:400 16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:hidden}
+::selection{background:var(--accent);color:var(--accent-ink)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:10px;border:3px solid var(--bg)}
+a{color:inherit;text-decoration-color:var(--line-2);text-underline-offset:.22em;text-decoration-thickness:1px;transition:text-decoration-color .2s}
+a:hover{text-decoration-color:var(--accent)}
+code,kbd,samp,pre{font-family:var(--mono)}
+:where(p,li,td,dd,summary,.fine,h3,.fd) code{color:var(--text);background:var(--bg-2);border:1px solid var(--line);padding:.05em .35em;border-radius:4px;font-size:.84em;white-space:nowrap}
+svg{display:block}
+.skip{position:absolute;left:-9999px;top:8px;z-index:100;background:var(--accent);color:var(--accent-ink);padding:8px 14px;border-radius:6px;font-weight:600;text-decoration:none}
+.skip:focus{left:8px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* frame + rails */
+.frame{max-width:var(--wrap);margin:0 auto;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.sec{border-top:1px solid var(--line);position:relative;padding:clamp(64px,9vw,120px) var(--gut)}
+.sec::before,.sec::after{content:"";position:absolute;top:-5px;width:9px;height:9px;background:linear-gradient(var(--faint),var(--faint)) center/1px 9px no-repeat,linear-gradient(var(--faint),var(--faint)) center/9px 1px no-repeat}
+.sec::before{left:-5px}.sec::after{right:-5px}
+.sec.first{border-top:0;padding-top:clamp(48px,6vw,80px);padding-bottom:clamp(40px,5vw,64px)}
+.sec.first::before,.sec.first::after{display:none}
+
+/* type */
+h1,h2,h3,h4{font-family:var(--sans);margin:0;color:var(--text);text-wrap:balance}
+h1{font-weight:600;font-size:clamp(2.2rem,1.3rem + 3.2vw,3.8rem);line-height:1.04;letter-spacing:-.04em;max-width:22ch}
+h2{font-weight:600;font-size:clamp(1.8rem,1.3rem + 1.6vw,2.7rem);line-height:1.08;letter-spacing:-.035em}
+h3{font-weight:600;font-size:1.1rem;line-height:1.35;letter-spacing:-.012em}
+.lede{font-size:clamp(1.06rem,1rem + .3vw,1.22rem);line-height:1.55;color:var(--text-2);max-width:68ch;margin:22px 0 0}
+.head{max-width:780px}
+.head + *{margin-top:clamp(32px,4vw,48px)}
+.crumb{margin:0 0 22px;font:400 12px/1.2 var(--mono);color:var(--faint)}
+.crumb a{text-decoration:none;color:var(--muted)}
+.crumb a:hover{color:var(--text)}
+.stamp{display:inline-flex;flex-wrap:wrap;gap:6px 14px;margin:28px 0 0;padding:12px 16px;border:1px solid var(--accent-line);border-radius:var(--r-s);background:var(--accent-wash);font:400 13px/1.5 var(--mono);color:var(--text-2)}
+.stamp b{font-weight:600;color:var(--text)}
+
+/* nav */
+.nav{position:sticky;top:0;z-index:50;background:rgba(11,13,17,.86);backdrop-filter:saturate(140%) blur(12px);-webkit-backdrop-filter:saturate(140%) blur(12px);border-bottom:1px solid var(--line)}
+.nav .in{max-width:var(--wrap);margin:0 auto;height:62px;display:flex;align-items:center;gap:30px;padding:0 var(--gut);border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font:600 17px/1 var(--sans);letter-spacing:-.02em;color:var(--text)}
+.mark{width:26px;height:26px;border-radius:6px;background:var(--bg-2);border:1px solid var(--line-2);display:grid;place-items:center;color:var(--accent);font:700 15px/1 var(--mono)}
+.nav ul{display:flex;gap:24px;list-style:none;margin:0;padding:0}
+.nav ul a,.nav .docs{font-size:14px;color:var(--text-2);text-decoration:none;transition:color .2s}
+.nav ul a:hover,.nav .docs:hover{color:var(--text)}
+.nav ul a[aria-current="page"]{color:var(--text)}
+.nav .sp{flex:1}
+.btn{display:inline-flex;align-items:center;gap:10px;height:46px;padding:0 20px;border-radius:8px;font:500 15px/1 var(--sans);text-decoration:none;border:1px solid transparent;transition:background .2s var(--ease),border-color .2s var(--ease),transform .15s var(--ease);white-space:nowrap}
+.btn-p{background:var(--accent);color:var(--accent-ink)}
+.btn-p:hover{background:var(--accent-2)}
+.btn:active{transform:translateY(1px)}
+.nav .btn{height:36px;padding:0 14px;font-size:14px}
+
+/* article body */
+.art{max-width:72ch}
+.art p{margin:16px 0 0;color:var(--text-2);font-size:1rem;line-height:1.65}
+.art p:first-child{margin-top:0}
+.art p b,.art li b{color:var(--text);font-weight:600}
+.art .slab,.art .tbl-wrap,.art .scroll-hint{margin-top:22px}
+.art .slab + p,.art .tbl-wrap + p{margin-top:22px}
+.art .prose{margin-top:22px}
+.art h2 + .prose,.art h2 + p{margin-top:0}
+
+/* code blocks, same slab as the landing page */
+.slab{background:var(--bg-1);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;max-width:100%}
+.rail{display:flex;align-items:center;gap:2px;border-bottom:1px solid var(--line);background:var(--bg);padding:0 8px;min-height:44px;overflow-x:auto;scrollbar-width:none}
+.rail::-webkit-scrollbar{display:none}
+.tab{color:var(--muted);font:500 13px/1 var(--mono);padding:0 12px;height:44px;white-space:nowrap;display:inline-flex;align-items:center;gap:8px}
+.tab.static{color:var(--text)}
+.code{margin:0;padding:22px 24px;font:400 13px/1.8 var(--mono);color:var(--text-2);overflow-x:auto;white-space:pre}
+.code .c{color:var(--faint)}
+.code:focus-visible{outline-offset:-2px}
+
+/* tables */
+.scroll-hint{display:none;margin:0 0 10px;font:400 12px/1.4 var(--mono);color:var(--faint)}
+.tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--bg)}
+.tbl-wrap:focus-visible{outline-offset:2px}
+.cmp{width:100%;min-width:1080px;border-collapse:separate;border-spacing:0;font-size:.88rem}
+.cmp.narrow{min-width:640px}
+.cmp th,.cmp td{text-align:left;vertical-align:top;padding:14px 16px;border-bottom:1px solid var(--line);line-height:1.55}
+.cmp tr:last-child th,.cmp tr:last-child td{border-bottom:0}
+.cmp td + td,.cmp th + th,.cmp tbody th + td{border-left:1px solid var(--line)}
+.cmp thead th{font:600 .95rem/1.3 var(--sans);color:var(--text);background:var(--bg-1);white-space:nowrap}
+.cmp tbody th{font:500 12px/1.6 var(--mono);color:var(--text);width:150px;min-width:150px;background:var(--bg-1);position:sticky;left:0;z-index:1}
+.cmp thead th:first-child{position:sticky;left:0;z-index:2}
+.cmp td{color:var(--text-2);min-width:230px}
+.cmp.narrow td{min-width:0}
+.cmp code{white-space:normal;overflow-wrap:anywhere}
+
+/* lists */
+.prose{display:grid;gap:0;margin:0;padding:0;list-style:none;border-top:1px solid var(--line);max-width:90ch}
+.prose li{padding:18px 0;border-bottom:1px solid var(--line);color:var(--text-2);font-size:.96rem;line-height:1.6}
+.prose li b{color:var(--text);font-weight:600}
+
+/* footer */
+footer{border-top:1px solid var(--line)}
+footer .in{max-width:var(--wrap);margin:0 auto;border-left:1px solid var(--line);border-right:1px solid var(--line);padding:44px var(--gut) 32px;display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr));gap:32px;font-size:.9rem;color:var(--muted)}
+footer .fh{margin:0 0 14px;font:500 12px/1 var(--mono);color:var(--faint)}
+footer ul{list-style:none;margin:0;padding:0;display:grid;gap:9px}
+footer a{text-decoration:none;color:var(--text-2);transition:color .2s}
+footer a:hover{color:var(--text)}
+footer .about p{margin:14px 0 0;max-width:36ch;line-height:1.55}
+footer .legal{grid-column:1/-1;border-top:1px solid var(--line);padding-top:20px;display:flex;flex-wrap:wrap;gap:8px 24px;font-size:.8rem;color:var(--faint)}
+
+@media (max-width:1060px){
+  .nav ul{display:none}
+  .scroll-hint{display:block}
+  footer .in{grid-template-columns:1fr 1fr}
+}
+@media (max-width:680px){
+  .nav .docs{display:none}
+  .nav .in{gap:16px}
+  .frame,.nav .in,footer .in{border-left:0;border-right:0}
+  .sec::before,.sec::after{display:none}
+  footer .in{grid-template-columns:1fr}
+  .cmp tbody th{width:120px;min-width:120px}
+  .code{font-size:12px;padding:18px 16px}
+}
+@media (max-width:400px){.nav .btn{padding:0 10px;font-size:13px}}
+</style>
+<script defer src="https://umami.sandfort.dev/script.js" data-website-id="31bd681a-5195-4cec-a448-0a635c2c6736" data-domains="sandfort.dev"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="in">
+    <a class="brand" href="/" aria-label="Sandfort home"><span class="mark" aria-hidden="true">$</span>Sandfort</a>
+    <nav aria-label="Sections">
+      <ul>
+        <li><a href="https://sandfort.dev/#agent-loop">Agent loop</a></li>
+        <li><a href="https://sandfort.dev/#two-ways">Run it</a></li>
+        <li><a href="https://sandfort.dev/#isolation">Isolation</a></li>
+        <li><a href="https://sandfort.dev/#governance">Governance</a></li>
+        <li><a href="https://sandfort.dev/#limits">Limits</a></li>
+        <li><a href="/compare.html">Comparison</a></li>
+        <li><a href="/run-ai-code-on-your-own-hosts.html">Article</a></li>
+        <li><a href="/restrict-network-egress-ai-agent-sandbox.html">Egress allowlists</a></li>
+        <li><a href="/migrating-from-runloop.html">Migrating from Runloop</a></li>
+        <li><a href="/anthropic-siren-agent-sandbox.html">Anthropic Siren</a></li>
+      </ul>
+    </nav>
+    <span class="sp"></span>
+    <a class="docs" href="https://docs.sandfort.dev/">API reference</a>
+    <a class="btn btn-p" data-umami-event="beta_request" data-umami-event-placement="nav" href="mailto:office@sandfort.dev?subject=Sandfort%20beta%20access&amp;body=Team%20%2F%20company%3A%0AWhat%20your%20agent%20runs%3A%0AHosted%20beta%20or%20self-hosted%3A%0AStack%20(Python%2C%20TypeScript%2C%20MCP%2C%20CLI)%3A%0A">Request beta access</a>
+  </div>
+</header>
+
+<main id="main">
+<div class="frame" id="top">
+
+<article>
+<section class="sec first" aria-labelledby="h-title">
+  <p class="crumb"><a href="/">Sandfort</a> / Fork bombs per tier</p>
+  <h1 id="h-title">What stops a fork bomb in a Docker, gVisor or Kata sandbox</h1>
+  <p class="lede">Under runc, Docker's <code>pids_limit</code> caps the process count in the container's cgroup, so a fork loop fails with <code>EAGAIN</code> and the container keeps running. Under gVisor and Kata the same flag does not cap processes inside the guest, so gVisor needs an <code>nproc</code> ulimit on top, and that cap is per uid. Under Kata there is no guest cap today, so expect a fork bomb to end the whole VM and build recovery around that.</p>
+  <p class="stamp"><b>Published: 2026-12-01</b><span>Sandfort 0.1.0</span></p>
+  <div class="art" style="margin-top:clamp(32px,4vw,48px)">
+    <p>Code that an agent writes will sooner or later start processes in a loop, by accident or on purpose. This article explains what a process cap does under each of three runtimes, what we measured when a fork loop hit each one, and how the program that drives the agent should read the result. The runtime details apply to any Docker host. The settings and exec fields are the ones Sandfort uses.</p>
+  </div>
+</section>
+
+<section class="sec" id="why-different" aria-labelledby="h-why">
+  <div class="head"><h2 id="h-why">Why does the same <code>--pids-limit</code> behave differently per runtime?</h2></div>
+  <div class="art">
+    <p>Docker passes <code>pids_limit</code> to the OCI runtime as the pids limit of the container. What happens next depends on where the guest's processes live.</p>
+    <ul class="prose">
+      <li><b>runc.</b> The guest's processes are host processes in the container's cgroup. The kernel enforces <code>pids.max</code> on them directly, and the guest can read the value.</li>
+      <li><b>runsc (gVisor).</b> The guest's processes live inside gVisor's user-space kernel, the Sentry. <code>runsc</code> writes the pids limit to the host cgroup that holds the sandbox's own host processes and threads, not to anything the guest sees. gVisor's compatibility guide says that in-sandbox cgroups (CPU, memory) exist and can be used for resource accounting, but resource limits are not enforced within the sandbox. For the pids limit, <code>runsc</code>'s cgroup code writes <code>pids.max</code> only to the host cgroup, and inside the guest <code>pids.max</code> reads <code>max</code>. The host limit then counts the Sentry's threads, about 2 per guest task, and when it is reached the whole sandbox goes down.</li>
+      <li><b>Kata.</b> The guest runs its own kernel in a VM. Kata's runtime-rs clears the pids limit before the spec reaches the guest, with the comment "Only CPU and Memory constraints are supported in the guest". Inside the guest, <code>pids.max</code> reads <code>max</code>.</li>
+    </ul>
+    <p>No <code>runsc</code> flag or Kata setting that caps guest processes was found when these sources were read.</p>
+  </div>
+</section>
+
+<section class="sec" id="measured" aria-labelledby="h-measured">
+  <div class="head"><h2 id="h-measured">What happened when a fork loop hit each tier?</h2></div>
+  <div class="art">
+    <p>Sandfort offers three isolation tiers per sandbox: <code>container</code> (runc), <code>gvisor</code> (runsc) and <code>microvm</code> (Kata Containers 4.3.1). The <code>microvm</code> tier needs KVM and a <code>kata</code> runtime registered with Docker on the node (<code>SANDFORT_ISOLATION_RUNTIMES</code>), and on the hosted beta it runs Kata on nested KVM. On the hosted beta host, one throwaway container per runtime was created with the create options of a sandbox: 1 CPU, 512 MiB memory without swap, the reduced capability set and <code>no-new-privileges</code>. A loop then forked up to 1500 sleeping children. <code>container</code> and <code>microvm</code> were measured on 2026-11-26 with <code>pids_limit=512</code>, and <code>gvisor</code> on 2026-11-27 with the settings described in the next section.</p>
+    <p class="scroll-hint" aria-hidden="true">Scroll sideways to see all three columns.</p>
+    <div class="tbl-wrap" role="region" aria-label="Fork loop results per tier, scrolls horizontally" tabindex="0">
+      <table class="cmp narrow" aria-label="Fork loop results per isolation tier">
+        <thead>
+          <tr>
+            <th scope="col">Tier</th>
+            <th scope="col">Process cap seen inside</th>
+            <th scope="col">Fork loop</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row"><code>container</code></th>
+            <td><code>pids.max</code> 512</td>
+            <td>Stopped at 511 children with <code>EAGAIN</code></td>
+          </tr>
+          <tr>
+            <th scope="row"><code>gvisor</code></th>
+            <td><code>/sys/fs/cgroup/pids/pids.max</code> reads <code>max</code>, <code>ulimit -u</code> reads 512 (read on 2026-11-29 in a client report on the hosted beta, pinned by a test)</td>
+            <td>Stopped at 509 children with <code>EAGAIN</code>, the sandbox kept running</td>
+          </tr>
+          <tr>
+            <th scope="row"><code>microvm</code></th>
+            <td><code>pids.max</code> reads <code>max</code></td>
+            <td>Passed 1300 children, then the whole VM ended</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The host was unaffected in all three cases. These are single measurements on a shared evaluation instance, not a benchmark. The beta host is itself a virtual machine, so the <code>microvm</code> tier there runs Kata on nested KVM.</p>
+  </div>
+</section>
+
+<section class="sec" id="settings" aria-labelledby="h-settings">
+  <div class="head"><h2 id="h-settings">What does Sandfort set on each tier?</h2></div>
+  <div class="art">
+    <p>The Docker driver builds every container's host config in one function. The process settings are these constants:</p>
+    <div class="slab"><div class="rail"><span class="tab static">src/sandfort/drivers/docker/hardening.py</span></div><pre class="code" tabindex="0">PIDS_LIMIT = 512
+NPROC_LIMIT = PIDS_LIMIT
+GVISOR_PIDS_LIMIT = 3 * PIDS_LIMIT
+NOFILE_LIMIT = 4096</pre></div>
+    <p>The tier is chosen per sandbox at create time, with <code>isolation</code> set to <code>container</code>, <code>gvisor</code> or <code>microvm</code> in the API and the Python SDK. Every tier gets a <code>nofile</code> limit of 4096. The runsc family also gets an <code>nproc</code> ulimit of 512 and a host <code>pids_limit</code> of 1536. <code>container</code> and <code>microvm</code> keep <code>pids_limit=512</code> and no <code>nproc</code>. Every sandbox also gets <code>cap_drop=ALL</code> with a short add-back list (<code>CHOWN</code>, <code>DAC_OVERRIDE</code>, <code>FOWNER</code>, <code>KILL</code>, <code>SETGID</code>, <code>SETUID</code>, <code>NET_BIND_SERVICE</code>), <code>no-new-privileges</code>, CPU and memory limits and no swap.</p>
+    <p>If you run Docker yourself, the same logic carries over. Set <code>--pids-limit</code> for runc. For runsc, add <code>--ulimit nproc</code> and leave the host pids limit high enough for the Sentry's own threads. For Kata, do not count on either flag to cap the guest.</p>
+  </div>
+</section>
+
+<section class="sec" id="gvisor" aria-labelledby="h-gvisor">
+  <div class="head"><h2 id="h-gvisor">Why was a pids limit of 512 not enough on gVisor?</h2></div>
+  <div class="art">
+    <p>Before 2026-11-27, <code>gvisor</code> sandboxes had the same <code>pids_limit=512</code> as the other tiers. Because that limit counts the Sentry's host threads, about 2 per guest task, the whole sandbox died at about 238 children instead of refusing the next fork.</p>
+    <p>The fix moves the cap to where gVisor enforces it. The Sentry enforces <code>RLIMIT_NPROC</code> itself: it counts per uid and returns <code>EAGAIN</code> on fork and clone, and only <code>CAP_SYS_ADMIN</code> and <code>CAP_SYS_RESOURCE</code> are exempt. The driver drops both, so root inside the sandbox has no exemption. The host <code>pids_limit</code> went up to 1536 so the Sentry outlives the guest cap. Measured on 2026-11-27, the loop stopped at 509 with <code>EAGAIN</code> and the sandbox kept running, for root and for uid 1000, at 512 MiB and at 2 GiB of memory.</p>
+    <p>The cap is per uid and it counts threads. <code>SETUID</code> is in the add-back list, so code that switches uid gets a fresh 512 for each uid. With more than one uid, the sandbox can still reach the host limit of 1536, which is about 750 guest tasks, and stop as a whole. When the cap is full, Sandfort's own exec helper also gets <code>EAGAIN</code>, as on runc, and stop and start, or reset, recovers the sandbox.</p>
+    <p>Do not check the cap with <code>pids.max</code>, which reads <code>max</code> on this tier. Use <code>ulimit -u</code> and a fork loop. The cap counts threads. Children that are full bash or python copies usually reach the 512 MiB memory default first, so the fork can fail with <code>ENOMEM</code> or the sandbox can stop before 512 processes. That is an inference from the memory default and was not measured, so raise <code>memory_mib</code> for fork-heavy work.</p>
+  </div>
+</section>
+
+<section class="sec" id="microvm" aria-labelledby="h-microvm">
+  <div class="head"><h2 id="h-microvm">What happens on the Kata tier?</h2></div>
+  <div class="art">
+    <p>There is no guest process cap on <code>microvm</code> today. <code>--ulimit nproc</code> is visible in the Kata guest but was not enforced for root when measured on 2026-11-27, so the driver does not set it there. A fork bomb ends the VM.</p>
+    <p>The host was not affected, so the remaining job is to report the stop cleanly. Of 29 Python fork bombs run on the beta's <code>microvm</code> tier, 26 returned exit code 137 with <code>sandbox_stopped</code> true within 6.1 to 12.7 seconds, and 3 returned 124 <code>timed_out</code> with the sandbox already dead. Those runs are evaluator data from 2026-11-04, taken before the change described next, and their run conditions such as <code>timeout_s</code> and memory are not recorded. Since 2026-11-04, a sandbox that dies before or at the deadline is reported as exit 137 with <code>sandbox_stopped</code> true, not as a timeout. That rule comes from the code change, and no measurement after it is cited here. Starting the sandbox again works at once and took about 4 seconds on <code>microvm</code> (six runs of 3.70 to 3.96 seconds on 2026-11-04).</p>
+  </div>
+</section>
+
+<section class="sec" id="supervisor" aria-labelledby="h-supervisor">
+  <div class="head"><h2 id="h-supervisor">How should the program that drives the agent react?</h2></div>
+  <div class="art">
+    <p>A cap that refuses forks and a VM that stops look different to the caller. Exec results in the REST API and the Python SDK carry <code>sandbox_stopped</code>, true when the command's sandbox stopped. When it is true the server has already moved the sandbox to <code>stopped</code> with an <code>error_reason</code>, and its files are kept, so <code>start()</code> can follow at once.</p>
+    <p>One case needs more care. On 2026-11-04 the classic bash fork bomb <code>:(){ :|:&amp; };:</code> usually returned exit 0 within about 1 second on <code>gvisor</code> and <code>microvm</code>, because the parent exits before the sandbox dies, and that exec response still said exit 0. The <code>gvisor</code> observation predates the <code>nproc</code> cap of 2026-11-27. What a full bash bomb at the default 512 MiB does on <code>gvisor</code> now (<code>EAGAIN</code>, <code>ENOMEM</code> or a stopped sandbox) has not been measured, because the live test accepts any of the three. On <code>microvm</code> the exit 0 case still applies. On those two tiers the server re-inspects the container 2, 6 and 15 seconds after the latest exec and marks a dead sandbox <code>stopped</code>, with a <code>sandbox.drift_detected</code> audit row. A later exec then reports <code>sandbox_stopped</code>.</p>
+    <p>For untrusted submissions, such as graders, the guidance in the isolation docs is to use one sandbox per submission and run a trivial probe after each one:</p>
+    <div class="slab"><div class="rail"><span class="tab static">python</span></div><pre class="code" tabindex="0">r = sbx.process_exec(argv=["python3", "main.py"], timeout_s=60)
+if r.sandbox_stopped:
+    outcome = "runtime error"   <span class="c"># memory or process overrun ended the sandbox</span>
+else:
+    try:
+        probe = sbx.process_exec(argv=["true"], timeout_s=10)
+    except Exception:
+        outcome = "runtime error"   <span class="c"># the probe could not run, treat it as a dead sandbox</span>
+    else:
+        if probe.sandbox_stopped or probe.exit_code != 0:
+            outcome = "runtime error"   <span class="c"># the command exited, the sandbox did not survive</span>
+        elif r.timed_out:
+            outcome = "timeout"
+        else:
+            outcome = "ok" if r.ok else "failed"</pre></div>
+    <p>An exception from the probe is a runtime error too, which is why the probe sits in a <code>try</code> block. <code>r.ok</code> is true only for a run that finished on its own with exit code 0, so a truncated result or a server-side stop counts as failed even at exit 0. Separate sandboxes are not affected by each other, so a fork bomb in one submission does not fail the next one.</p>
+  </div>
+</section>
+
+<section class="sec" id="limits" aria-labelledby="h-limits">
+  <div class="head"><h2 id="h-limits">Limits</h2></div>
+  <div class="art">
+    <ul class="prose">
+      <li>Do not read <code>pids_limit</code> as fork bomb protection on every tier. On <code>container</code> and <code>gvisor</code> a loop of small sleeping children in one uid stops with <code>EAGAIN</code> and the sandbox lives. On <code>gvisor</code>, children with a large memory footprint can stop the sandbox through the memory limit first, which is an inference and not measured. On <code>microvm</code> there is no guest cap and the whole VM ends.</li>
+      <li>The <code>gvisor</code> cap is per uid. Code with <code>CAP_SETUID</code> can use several uids and still reach the host limit of 1536, which stops the whole sandbox.</li>
+      <li><code>container</code> shares the host kernel. gVisor is a user-space kernel, not a hardware boundary. We make no claim of stronger isolation than microVM products.</li>
+      <li>On <code>container</code>, <code>nproc</code> and <code>MemTotal</code> inside the sandbox show the host's values, not the sandbox limits. Size thread pools from the requested resources.</li>
+      <li>The measurements are single runs on the shared hosted beta, a virtual machine with nested KVM. The <code>gvisor</code> and <code>microvm</code> live tests run on the beta host, not in CI.</li>
+      <li>The hosted beta is an invite-only evaluation instance with no SLA. It is not a managed service. Do not use it for production secrets or sensitive data. It can be upgraded with downtime. The version is <code>0.1.0</code> and there are no production references.</li>
+      <li>The upstream gVisor and Kata sources were read at specific commits, not at the installed versions. The <code>gvisor</code> cap was measured with <code>CAP_SYS_ADMIN</code> and <code>CAP_SYS_RESOURCE</code> dropped. The cap depends on those two capabilities staying dropped, which <code>cap_drop=ALL</code> does and the add-back list does not undo.</li>
+    </ul>
+    <p>The full per-tier notes are on the <a href="https://docs.sandfort.dev/isolation-tiers#process-limits-per-tier">isolation tiers page</a> and in the <a href="https://docs.sandfort.dev/security">security reference</a>. The <a href="/anthropic-siren-agent-sandbox.html">Siren article</a> places process limits next to the other boundary properties, and <a href="/run-ai-code-on-your-own-hosts.html">the quickstart article</a> goes from a checkout to a first sandbox. How Sandfort and other products run sandboxes on your own hardware is on the <a href="/compare.html">comparison page</a>.</p>
+  </div>
+</section>
+
+<section class="sec" id="sources" aria-labelledby="h-sources">
+  <div class="head"><h2 id="h-sources">Sources</h2></div>
+  <div class="art">
+    <ul class="prose">
+      <li><code>src/sandfort/drivers/docker/hardening.py</code>: <code>PIDS_LIMIT</code>, <code>NPROC_LIMIT</code>, <code>GVISOR_PIDS_LIMIT</code>, <code>CAPS_ADDED</code> and the per-runtime ulimits.</li>
+      <li><code>docs/isolation-tiers.md</code>: Process limits per tier, gVisor verified behavior, microVM (Kata) verified behavior, Exec results and untrusted submissions.</li>
+      <li><code>docs/security.md</code>: section 2, sandbox isolation as configured by the Docker driver.</li>
+      <li><code>CHANGELOG.md</code>: round 98 entries B14 98a and 98b, and the post-exec death probe entry (<code>src/sandfort/api/death_probe.py</code>).</li>
+      <li><code>sdk/python/src/sandfort_sdk/models.py</code>: <code>ExecResult</code> with <code>sandbox_stopped</code> and <code>timed_out</code>.</li>
+      <li>Tests: <code>tests/test_docker_process_cap_tiers_b14.py</code>, <code>tests/test_hardening_guest_nproc_b14.py</code>.</li>
+      <li>gVisor compatibility guide, "What doesn't work?": <a href="https://gvisor.dev/docs/user_guide/compatibility/">gvisor.dev/docs/user_guide/compatibility</a> (source text read 2026-12-01).</li>
+      <li>gVisor <code>pkg/sentry/kernel/kernel.go</code>, <code>UserCounters.incRLimitNProc</code>, at commit <code>cc5b7474</code>: <a href="https://github.com/google/gvisor/blob/cc5b7474bf134432a4f41a47d37022fc4f05ede6/pkg/sentry/kernel/kernel.go">github.com/google/gvisor</a> (read 2026-12-01).</li>
+      <li>gVisor <code>pkg/sentry/kernel/task_clone.go</code> (lines 319 and 320, the per-uid counters taken from <code>creds.RealKUID</code>) and <code>pkg/sentry/kernel/task_start.go</code> (line 164, <code>incRLimitNProc</code> called when a task is created) at commit <code>cc5b7474</code>: <a href="https://github.com/google/gvisor/blob/cc5b7474bf134432a4f41a47d37022fc4f05ede6/pkg/sentry/kernel/task_clone.go">task_clone.go</a>, <a href="https://github.com/google/gvisor/blob/cc5b7474bf134432a4f41a47d37022fc4f05ede6/pkg/sentry/kernel/task_start.go">task_start.go</a> (read 2026-12-01).</li>
+      <li>gVisor <code>runsc/cgroup/cgroup.go</code> at commit <code>cc5b7474</code>: <a href="https://github.com/google/gvisor/blob/cc5b7474bf134432a4f41a47d37022fc4f05ede6/runsc/cgroup/cgroup.go">github.com/google/gvisor</a> (read 2026-12-01).</li>
+      <li>Kata Containers runtime-rs <code>container.rs</code> at commit <code>004c81d9</code>: <a href="https://github.com/kata-containers/kata-containers/blob/004c81d9b861982a89d304c9d3cebc2ca6a4955e/src/runtime-rs/crates/runtimes/virt_container/src/container_manager/container.rs">github.com/kata-containers/kata-containers</a> (read 2026-12-01).</li>
+    </ul>
+  </div>
+</section>
+</article>
+
+</div>
+</main>
+
+<footer>
+  <div class="in">
+    <div class="about">
+      <a class="brand" href="/"><span class="mark" aria-hidden="true">$</span>Sandfort</a>
+      <p>Sandboxes for AI-generated code, on infrastructure you control.</p>
+    </div>
+    <div><p class="fh" id="footer-product">Product</p><ul aria-labelledby="footer-product"><li><a href="https://sandfort.dev/#agent-loop">Agent loop</a></li><li><a href="https://sandfort.dev/#two-ways">Run it</a></li><li><a href="https://sandfort.dev/#isolation">Isolation</a></li><li><a href="https://sandfort.dev/#governance">Governance</a></li></ul></div>
+    <div><p class="fh" id="footer-developers">Developers</p><ul aria-labelledby="footer-developers"><li><a href="https://docs.sandfort.dev/">API reference</a></li><li><a href="https://docs.sandfort.dev/governance">Governance page</a></li><li><a href="https://docs.sandfort.dev/release">Releases</a></li><li><a href="https://sandfort.dev/#deploy">Deployment</a></li><li><a href="https://sandfort.dev/#limits">Limits</a></li><li><a href="https://sandfort.dev/#measured">How we measured</a></li><li><a href="/compare.html">Comparison</a></li><li><a href="/run-ai-code-on-your-own-hosts.html">Article</a></li><li><a href="/restrict-network-egress-ai-agent-sandbox.html">Egress allowlists</a></li><li><a href="/migrating-from-runloop.html">Migrating from Runloop</a></li><li><a href="/anthropic-siren-agent-sandbox.html">Anthropic Siren</a></li><li><a href="/audit-chain-verification-ai-agent-sandbox.html">Audit verification</a></li><li><a href="/fork-bomb-docker-gvisor-sandbox.html" aria-current="page">Fork bombs per tier</a></li></ul></div>
+    <div><p class="fh" id="footer-contact">Contact</p><ul aria-labelledby="footer-contact"><li><a data-umami-event="beta_request" data-umami-event-placement="footer" href="mailto:office@sandfort.dev?subject=Sandfort%20beta%20access">Request beta access</a></li><li><a href="mailto:office@sandfort.dev">office@sandfort.dev</a></li></ul></div>
+    <div class="legal"><span>&#169; 2026 Polygon Consulting doo, Beograd, Serbia</span><span>Polygon Consulting d.o.o. Beograd-Savski Venac, Kozara 1, Beograd, Serbia &#183; APR mati&#269;ni broj 21466352 &#183; PIB 111345107 &#183; office@sandfort.dev</span><span>Sandfort 0.1.0, source-available under FSL-1.1-Apache-2.0</span><span>This page sets no cookies.</span></div>
+  </div>
+</footer>
+</body>
+</html>

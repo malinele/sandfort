@@ -7,6 +7,7 @@
 import { USER_AGENT } from "./version.js";
 import { InvalidResponseError, ValidationError } from "./errors.js";
 import { isRecord, parseJson, replyError } from "./reply.js";
+import { checkedApiKey } from "./validation.js";
 import {
   checkMaxBytes,
   readDownload,
@@ -113,9 +114,8 @@ export class BinaryChannel {
 
   constructor(options: TransportOptions) {
     if (options.baseUrl === "") throw new ValidationError("baseUrl must not be empty");
-    if (options.apiKey === "") throw new ValidationError("apiKey must not be empty");
     this.#baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.#apiKey = options.apiKey;
+    this.#apiKey = checkedApiKey(options.apiKey);
     this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.#policy = resolvePolicy(options);
   }

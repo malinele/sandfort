@@ -12,8 +12,14 @@ without following it (``git update-ref --no-deref -d``, B120 for the pull, B109 
 git 2.56 and newer update the tracking ref of the one configured remote whose push url equals
 the pushed url, through a symref), so a symbolic ref planted there before the call cannot make
 the fetch or push move another branch (a process still running in the sandbox can plant it
-again between the delete and the call, the live-process class, B13). A remote given as a url
-has no tracking ref.
+again between the delete and the call, the live-process class, B13). A planted
+``remote.<x>.fetch`` that is not the identity mapping into ``refs/remotes/<x>/`` could make a
+git 2.56 push update another ref the same way, so the config guard refuses it before the call
+(B130). Not covered: the delete names only the remote the caller gave, so a second remote
+whose url equals the pushed url, with a symref planted under its own ``refs/remotes/<y>/``,
+is still followed by a git 2.56 push (open backlog item from the round 114 review, needs the
+named remote and bound url in the guard or a sweep of ``refs/remotes/`` in ``git.py``). A
+remote given as a url has no tracking ref.
 Calls without ``remote_url`` keep handing git the remote name and the branch as given.
 """
 

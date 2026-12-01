@@ -57,8 +57,12 @@ Sandboxes and snapshots:
 - `create_sandbox`: create a sandbox and wait until it is started. Optional
   `auto_stop_minutes`, `auto_delete_minutes`, `labels`, `block_network`,
   `egress_allowlist`, `isolation` and `egress_tls_hosts`. Without a snapshot the image is
-  `python:3.12-slim` (Python and pip, no git). No proxy terminates TLS yet, so every current
-  proxy refuses the traffic of a sandbox created with `egress_tls_hosts`.
+  `python:3.12-slim` (Python and pip, no git). No proxy terminates TLS yet: a proxy of round 114
+  or later refuses the `egress_tls_hosts` with 403 and admits the other allowlist hosts, and a
+  proxy older than round 114 refuses all traffic of the sandbox. The refusal compares the CONNECT
+  name only: another admitted name (a domain rule or another host entry), a CIDR rule or an
+  IP-literal CONNECT, or a different SNI or Host inside an opaque tunnel can reach the same server
+  and is not refused.
 - `start_sandbox`: start a stopped sandbox and wait until it is started (the wait is 1 to 600
   seconds, default 60)
 - `stop_sandbox`: stop a sandbox (returns at once, the state may still be `stopping`)

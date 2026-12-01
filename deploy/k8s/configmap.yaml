@@ -7,7 +7,8 @@
 #   SANDFORT_WEBHOOK_SECRET_KEY (a Fernet key; generate it with
 #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())").
 # Also put SANDFORT_AUDIT_CHAIN_KEY there (at least 32 bytes, for example openssl rand -hex 32):
-# prod starts without it but logs a warning and keeps an unkeyed audit chain. Keep it stable.
+# prod refuses to start without it, unless SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true
+# accepts an unkeyed audit chain. Keep it stable.
 apiVersion: v1
 kind: ConfigMap
 metadata:

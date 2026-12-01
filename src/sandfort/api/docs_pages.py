@@ -6,6 +6,7 @@ loaded from a pinned jsdelivr URL with a Subresource Integrity hash and ``crosso
 pages, the bootstrap script and their routes stay out of the OpenAPI schema and need no
 authentication. Each page sets its own policy: ``DOCS_CONTENT_SECURITY_POLICY_VALUE`` for
 ``/docs`` and ``REDOC_CONTENT_SECURITY_POLICY_VALUE`` (adds the ReDoc logo host) for ``/redoc``.
+``install_robots`` registers ``/robots.txt`` beside them (same shape: out of the spec, no key).
 The dark theme (``docs_theme``) is inline CSS and a JSON ``theme`` option; both fit the policies.
 """
 
@@ -22,6 +23,7 @@ from sandfort.api.docs_theme import (
     swagger_style_block,
     topbar_html,
 )
+from sandfort.api.robots import install_robots
 from sandfort.api.security_headers import (
     CONTENT_SECURITY_POLICY_HEADER,
     DOCS_CONTENT_SECURITY_POLICY_VALUE,
@@ -143,3 +145,4 @@ def install_docs_pages(app: FastAPI) -> None:
     app.add_api_route(DOCS_PATH, swagger_ui, methods=methods, include_in_schema=False)
     app.add_api_route(REDOC_PATH, redoc, methods=methods, include_in_schema=False)
     app.add_api_route(SWAGGER_INIT_PATH, swagger_init, methods=methods, include_in_schema=False)
+    install_robots(app)  # a page outside the spec too: no key, no audit row

@@ -1,14 +1,23 @@
 """Wire format of the internal egress policy route (docs/egress-v2-design.md section 3.6).
 
 The proxy asks an api instance for the policy of the sandboxes it serves: ``POST
-/internal/egress/v1/policies`` with ``{"nonce": "...", "sandbox_ids": [...]}`` (1 to 256 ids and
-a per-request nonce, see ``encode_policy_request``). Request and
+/internal/egress/v2/policies`` (B13 phase 1d; the v1 path stays for older proxies) with
+``{"nonce": "...", "sandbox_ids": [...]}`` (1 to 256 ids and a per-request nonce, see
+``encode_policy_request``). Request and
 response each carry an HMAC header, ``t=<unix>,s=<unpadded base64url>``, under a key derived
 from ``SANDFORT_EGRESS_SECRET`` (one key per use, so a v1 token key, a v2 token key and the two
 message keys never coincide). The MACs give integrity and freshness (``MAC_WINDOW_S``), not
 confidentiality. ``verify_response`` never raises: anything that does not verify is simply
 false, and the proxy then treats the policy as unavailable. This module holds no I/O, so the
 server route of a later round imports the same names.
+
+A v2 record may carry ``tls`` (docs/credential-injection-design.md section 4.4): missing or
+``null`` for a sandbox without ``egress_tls``, else the hosts to terminate. A signed ``tls`` that
+does not pass the same checks the api applies on create (``check_egress_tls``), or that names an
+upper-case or IP host or an unknown key, marks that record ``malformed``: it is never read as
+"no tls", the proxy refuses that sandbox (503) and closes its tunnels, and the other records of
+the same batch stay usable (an api that adds a tls field before its proxies are upgraded cuts
+only its egress_tls sandboxes). Anything else malformed still fails the whole response.
 """
 
 import base64
@@ -19,7 +28,10 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from ipaddress import ip_address
 from typing import Any
+
+from sandfort.domain.egress_tls import EgressTlsRule, check_egress_tls
 
 POLICY_PATH = "/internal/egress/v1/policies"
 POLICY_PATH_V2 = "/internal/egress/v2/policies"  # records that carry egress_tls (design 4.4)
@@ -186,20 +198,73 @@ def verify_request(
 
 
 @dataclass(frozen=True, slots=True)
+class TlsHost:
+    """One host the proxy terminates TLS for; ``None`` methods or prefixes mean no narrowing."""
+
+    host: str
+    methods: tuple[str, ...] | None = None
+    path_prefixes: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class PolicyRecord:
-    """The policy of one sandbox as the route reports it."""
+    """The policy of one sandbox as the route reports it; ``tls`` is ``None`` without egress_tls."""
 
     sandbox_id: str
     found: bool
     generation: int = 0
     epoch: int = 0
     rules: tuple[str, ...] = ()
+    tls: tuple[TlsHost, ...] | None = None
+    malformed: bool = False  # the signed tls failed the checks: refuse the sandbox, never no-tls
 
 
 def _whole_number(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError("expected a non-negative integer")
     return value
+
+
+_TLS_KEYS = frozenset({"host", "methods", "path_prefixes"})
+
+
+def _strings(value: object, name: str) -> tuple[str, ...] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError(f"tls {name} must be null or a list of strings")
+    return tuple(value)
+
+
+def _is_address(host: str) -> bool:
+    try:
+        ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _tls_host(raw: object) -> TlsHost:
+    if not isinstance(raw, dict) or not set(raw) <= _TLS_KEYS:
+        raise ValueError("a tls rule is an object with host, methods and path_prefixes only")
+    host = raw.get("host")
+    if not isinstance(host, str) or host != host.lower() or _is_address(host):
+        raise ValueError("a tls host must be a lower-case host name")
+    methods = _strings(raw.get("methods"), "methods")
+    return TlsHost(host, methods, _strings(raw.get("path_prefixes"), "path_prefixes"))
+
+
+def _tls(raw: object, rules: tuple[str, ...]) -> tuple[TlsHost, ...] | None:
+    """The TLS hosts of a record, checked against its rules as the api checks them on create."""
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ValueError("tls must be null or a list")
+    hosts = tuple(_tls_host(item) for item in raw)
+    checked = [EgressTlsRule(host=h.host, methods=h.methods, path_prefixes=h.path_prefixes)
+               for h in hosts]  # fmt: skip
+    check_egress_tls(checked, list(rules))  # ValueError (pydantic's included) when they misfit
+    return hosts
 
 
 def _record(raw: object) -> PolicyRecord:
@@ -214,13 +279,12 @@ def _record(raw: object) -> PolicyRecord:
     rules = raw.get("rules")
     if not isinstance(rules, list) or not all(isinstance(rule, str) for rule in rules):
         raise ValueError("rules must be a list of strings")
-    return PolicyRecord(
-        sandbox_id=sandbox_id,
-        found=True,
-        generation=_whole_number(raw.get("generation")),
-        epoch=_whole_number(raw.get("epoch")),
-        rules=tuple(rules),
-    )
+    generation, epoch = _whole_number(raw.get("generation")), _whole_number(raw.get("epoch"))
+    try:
+        tls = _tls(raw.get("tls"), tuple(rules))
+    except ValueError:  # this sandbox only: the rest of the batch keeps its policy
+        return PolicyRecord(sandbox_id, True, generation, epoch, tuple(rules), malformed=True)
+    return PolicyRecord(sandbox_id, True, generation, epoch, tuple(rules), tls)
 
 
 def parse_policy_response(body: bytes) -> tuple[int, dict[str, PolicyRecord]]:
