@@ -14,8 +14,10 @@ network: ``--network none``, no remote. It checks three things on that git:
 4. (round 112, B118) a credentialed clone run as the service runs it, with
    ``GIT_COMMON_DIR`` pointing at a planted config that rewrites and proxies the bound url,
    sends the token only to the bound local server;
-5. (round 112, B118) the guard refuses a real listing with ``fetch.bundleURI``, and without
-   the guard the pinned pull sends the token to the bundle path on the bound host.
+5. (round 112, B118) the guard refuses a real listing with ``fetch.bundleURI``. Without the
+   guard the pinned pull sent the token to the bundle path on the bound host. Round 113 (B98)
+   changed that: the helper answers only the prompt for the bound path, so the same pull
+   gets no token at the bundle path.
 
 Cases 4 and 5 use two busybox ``nc`` servers on 127.0.0.1 inside the same container.
 
@@ -216,7 +218,10 @@ def test_the_guard_refuses_a_pull_whose_repository_sets_fetch_bundle_uri() -> No
     assert caught.value.details == {"field": "remote_url"}
 
 
-def test_premise_without_the_guard_the_pinned_pull_sends_the_token_to_the_bundle_path() -> None:
+def test_the_path_bound_helper_keeps_the_token_off_the_bundle_path_even_without_the_guard() -> None:
+    """Round 113 (B98): before ``credential.useHttpPath=true`` this pull sent the token to
+    ``/other/bundle`` (premise of the round 112 guard). The helper now answers only the
+    prompt for the bound path, so the guard is no longer the only thing in the way."""
     overrides = credential_overrides(BOUND, USERNAME)
     pull = ["git", "-C", "/r", *overrides, "pull", "--no-recurse-submodules", BOUND, "main"]
     command = f"{CREDENTIALED_ENV} {shlex.join(isolated(pull))}"
@@ -227,4 +232,4 @@ def test_premise_without_the_guard_the_pinned_pull_sends_the_token_to_the_bundle
     if not bundle:
         pytest.skip("the image's git does not fetch fetch.bundleURI before a pull")
     assert other == []
-    assert _with_token(bundle), "the refusal above is what keeps the token off this path"
+    assert _with_token(bundle) == [], "the helper must not answer for another path"

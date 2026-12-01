@@ -11,9 +11,11 @@ from typing import Any, Literal
 import httpx
 
 from sandfort_sdk._transport import AsyncTransport, Reply, SyncTransport, stream_read_error
+from sandfort_sdk.audit_continuation import MAX_LINE_CHARS
 from sandfort_sdk.audit_head import public_key_from_status
 from sandfort_sdk.audit_org import WHOAMI_PATH, org_from_whoami
 from sandfort_sdk.audit_verify import AsyncAuditVerifyMixin, AuditVerifyMixin
+from sandfort_sdk.exceptions import InvalidResponseError
 from sandfort_sdk.models import AuditEvent, AuditPage, AuditVerifyResult, _as_list
 
 STATUS_PATH = "/v1/status"
@@ -109,6 +111,19 @@ def split_lines(text: str) -> tuple[list[str], str]:
     return [f"{line}\n" for line in complete], rest
 
 
+def bounded_rest(rest: str) -> str:
+    """``rest`` (an unfinished export line), or ``InvalidResponseError`` when it is too long.
+
+    The export is read chunk by chunk, so without a bound a body with no newline would be held
+    whole. The same line limit as :data:`MAX_LINE_CHARS` applies (plus the line end).
+    """
+    if len(rest) > MAX_LINE_CHARS + 1:
+        raise InvalidResponseError(
+            f"an audit export line is longer than {MAX_LINE_CHARS} characters"
+        )
+    return rest
+
+
 def audit_page(reply: Reply) -> AuditPage:
     items = _as_list(reply.data, "audit events")
     return AuditPage(tuple(AuditEvent.from_payload(item) for item in items), reply.next_cursor)
@@ -195,8 +210,9 @@ class Audit(AuditVerifyMixin):
         try:
             pending = ""
             for chunk in response.iter_text():
-                lines, pending = split_lines(pending + chunk)
+                lines, rest = split_lines(pending + chunk)
                 yield from lines
+                pending = bounded_rest(rest)
             if pending:
                 yield pending
         except httpx.HTTPError as exc:
@@ -313,9 +329,10 @@ class AsyncAudit(AsyncAuditVerifyMixin):
         try:
             pending = ""
             async for chunk in response.aiter_text():
-                lines, pending = split_lines(pending + chunk)
+                lines, rest = split_lines(pending + chunk)
                 for line in lines:
                     yield line
+                pending = bounded_rest(rest)
             if pending:
                 yield pending
         except httpx.HTTPError as exc:

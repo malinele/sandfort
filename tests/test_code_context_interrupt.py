@@ -206,10 +206,19 @@ def test_an_interrupt_before_the_first_cell_is_a_no_op(live_kernel: Kernel) -> N
 
 
 def test_a_cell_can_catch_the_interrupt_and_the_kernel_goes_on(live_kernel: Kernel) -> None:
-    code = "try:\n    while True:\n        pass\nexcept KeyboardInterrupt:\n    print('caught')"
+    code = (
+        "try:\n    print('inside', flush=True)\n    while True:\n        pass\n"
+        "except KeyboardInterrupt:\n    print('caught')"
+    )
     cell = start_cell(live_kernel, code)
     try:
-        wait_until_busy(live_kernel)
+        # The busy marker is written before the cell's code starts, so an interrupt sent on
+        # the marker alone can land before the cell's ``try`` (exit 1, nothing caught). The
+        # cell's own line says it is inside the ``try``.
+        assert cell.stdout is not None
+        readable, _, _ = select.select([cell.stdout], [], [], READY_DEADLINE_S)
+        assert readable, "the cell never reported it entered its try"
+        assert cell.stdout.readline() == b"inside\n"
         interrupt(live_kernel)
         stdout, _ = cell.communicate(timeout=RUN_DEADLINE_S)
     finally:

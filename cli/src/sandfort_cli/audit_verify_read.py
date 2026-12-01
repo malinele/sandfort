@@ -14,6 +14,7 @@ from typing import TextIO
 
 from sandfort_sdk.audit_continuation import event_lines
 from sandfort_sdk.audit_export import ExportScan, bounded_lines, scan_export
+from sandfort_sdk.audit_since_head import SinceWatch
 from typer.core import TyperCommand, TyperOption
 
 try:  # typer 0.27+ vendors click; its classes are not the installed click's
@@ -74,12 +75,15 @@ class SingleValueCommand(TyperCommand):
 class LineFormat:
     """Notes, while an export is read, whether it has a BOM or CRLF line endings."""
 
-    def __init__(self) -> None:
+    def __init__(self, since: SinceWatch | None = None) -> None:
         self.bom = False
         self.crlf = False
+        self.since = since  # also looks for the --since-head row in the lines it passes on
 
     def watch(self, lines: Iterable[str]) -> Iterator[str]:
         for number, line in enumerate(lines):
+            if self.since is not None:
+                self.since.feed(line)
             self.bom = self.bom or (number == 0 and line.startswith(BOM))
             self.crlf = self.crlf or line.endswith("\r\n")
             yield line

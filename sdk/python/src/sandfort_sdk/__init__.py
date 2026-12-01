@@ -12,8 +12,9 @@ from sandfort_sdk.api_keys import (
 from sandfort_sdk.async_client import AsyncClient
 from sandfort_sdk.audit import AsyncAudit, Audit
 from sandfort_sdk.audit_export import ExportVerification, verify_export
-from sandfort_sdk.audit_head import HeadVerification, verify_head
+from sandfort_sdk.audit_head import HeadVerification
 from sandfort_sdk.audit_org import ANY_ORG, AnyOrg, UnboundOrgWarning
+from sandfort_sdk.audit_since_head import SinceHead, verify_head
 from sandfort_sdk.build_info import BuildInfo, build_info
 from sandfort_sdk.client import Client
 from sandfort_sdk.code_contexts import (
@@ -318,6 +319,7 @@ __all__ = [
     "ServiceUnavailable",
     "SessionExecResult",
     "SessionInfo",
+    "SinceHead",
     "SnapshotInfo",
     "Snapshots",
     "SortOrder",

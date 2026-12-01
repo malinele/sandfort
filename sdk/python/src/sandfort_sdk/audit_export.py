@@ -18,9 +18,28 @@ neighbouring rows. See :func:`verify_export` for what it does not prove.
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
 
 from sandfort_sdk.audit_continuation import HEAD_TYPE, MAX_LINE_CHARS, SUMMARY_TYPE, TRAILER_TYPES
+from sandfort_sdk.audit_export_checks import (
+    REASON_CHAIN_BREAK,
+    REASON_COMPLETENESS_UNKNOWN,
+    REASON_CONTENT_MISMATCH,
+    REASON_COUNT_MISMATCH,
+    REASON_FILTERED_EXPORT,
+    REASON_FIRST_ROW_MISMATCH,
+    REASON_HEAD_MISMATCH,
+    REASON_MALFORMED_ROW,
+    REASON_MISPLACED_TRAILER,
+    REASON_NO_TRAILER,
+    REASON_ORG_MISMATCH,
+    REASON_TRUNCATED,
+    REASON_UNCHAINED,
+    completeness_reason,
+    content_reason,
+    file_reason,
+    foreign_org_line,
+    signed_filters,
+)
 from sandfort_sdk.audit_head import (
     HeadVerification,
     check_head,
@@ -37,25 +56,35 @@ from sandfort_sdk.audit_scan import (
     scan_export,
     scan_export_async,
 )
+from sandfort_sdk.audit_since_head import (
+    REASON_NOT_A_CONTINUATION,
+    REASON_STALE_HEAD,
+    SinceHeadLike,
+    SinceWatch,
+    apply_max_age,
+    check_max_age,
+    coerce_since_head,
+)
 
-REASON_TRUNCATED = "truncated"
-REASON_HEAD_MISMATCH = "head_mismatch"
-REASON_CHAIN_BREAK = "chain_break"
-REASON_MALFORMED_ROW = "malformed_row"
-REASON_MISPLACED_TRAILER = "misplaced_trailer"
-REASON_UNCHAINED = "unchained_rows"
-REASON_NO_TRAILER = "no_trailer"
-REASON_CONTENT_MISMATCH = "content_mismatch"
-REASON_COUNT_MISMATCH = "count_mismatch"
-REASON_FIRST_ROW_MISMATCH = "first_row_mismatch"
-REASON_ORG_MISMATCH = "org_mismatch"
-REASON_NOT_A_CONTINUATION = "not_a_continuation"
-REASON_FILTERED_EXPORT = "filtered_export"
-REASON_COMPLETENESS_UNKNOWN = "completeness_unknown"
 __all__ = [
     "EMPTY_EXPORT",
     "HEAD_TYPE",
     "MAX_LINE_CHARS",
+    "REASON_CHAIN_BREAK",
+    "REASON_COMPLETENESS_UNKNOWN",
+    "REASON_CONTENT_MISMATCH",
+    "REASON_COUNT_MISMATCH",
+    "REASON_FILTERED_EXPORT",
+    "REASON_FIRST_ROW_MISMATCH",
+    "REASON_HEAD_MISMATCH",
+    "REASON_MALFORMED_ROW",
+    "REASON_MISPLACED_TRAILER",
+    "REASON_NOT_A_CONTINUATION",
+    "REASON_NO_TRAILER",
+    "REASON_ORG_MISMATCH",
+    "REASON_STALE_HEAD",
+    "REASON_TRUNCATED",
+    "REASON_UNCHAINED",
     "SUMMARY_TYPE",
     "TRAILER_TYPES",
     "ExportScan",
@@ -91,8 +120,13 @@ class ExportVerification(HeadVerification):
     SHA-256 over the exact bytes of every event line differs: a line was edited or reordered)
     and ``"first_row_mismatch"`` (the first event line's id differs). A last reason,
     ``"not_a_continuation"``, applies only with ``previous``: the earlier export's event lines
-    are not an exact byte prefix of this export's. ``rows`` counts the event rows with a ``hash``;
-    ``unchained`` counts rows that carry none. ``first_break`` is the id of the first row where
+    are not an exact byte prefix of this export's; the same reason covers ``since_head`` (the saved
+    head's row is not in this export with the same hash, this head is dated before the saved one,
+    or this head binds no content; ``since_ok`` is then false, true when it held, ``None`` when
+    not asked). ``"stale_head"`` is a head reason that applies only with ``max_age_s``: the head
+    was signed longer ago than that, and it comes right after the other head reasons, before the
+    file checks. ``rows`` counts the event rows with a ``hash``; ``unchained`` counts rows that
+    carry none. ``first_break`` is the id of the first row where
     the linkage breaks, set whenever there is one, even when another reason comes first (but
     ``None`` for ``"no_trailer"`` and for a filtered head: its rows are not a contiguous run, so
     ``filtered`` is true and neighbour linkage is not checked).
@@ -119,69 +153,7 @@ class ExportVerification(HeadVerification):
     new_rows: int | None = None
     filters: tuple[tuple[str, str], ...] | None = None
     unfiltered: bool = False
-
-
-def _content_reason(scan: ExportScan, head: dict[str, Any]) -> str | None:
-    """The content checks of a head that binds the export; ``None`` for a legacy head."""
-    binding = head_binding(head)
-    if binding is None:
-        return None
-    count, first, digest = binding
-    # The count first: the digest covers every line, so it differs whenever a row is cut or
-    # added, and checking it first would hide the more telling reason behind a general one.
-    if scan.line_count != count:
-        return REASON_COUNT_MISMATCH
-    if scan.lines_sha256 != digest:
-        return REASON_CONTENT_MISMATCH
-    if scan.first_line_id != first:
-        return REASON_FIRST_ROW_MISMATCH
-    return None
-
-
-def _foreign_org_line(scan: ExportScan, org_id: object) -> int | None:
-    """The line of the first row whose ``org_id`` is not the head's; ``None`` when none."""
-    for seen, line in scan.orgs:
-        if seen != org_id:
-            return line
-    return None
-
-
-def _file_reason(
-    scan: ExportScan, head: HeadVerification, allow_unchained: bool, record: dict[str, Any]
-) -> str | None:
-    if scan.malformed_line is not None:
-        return REASON_MALFORMED_ROW
-    if scan.misplaced_line is not None:
-        return REASON_MISPLACED_TRAILER
-    if _foreign_org_line(scan, record.get("org_id")) is not None:
-        return REASON_ORG_MISMATCH
-    if scan.last_row_id != head.row_id:  # also without any event row: the head names one
-        return REASON_TRUNCATED
-    if scan.last_hash != head.entry_hash:
-        return REASON_HEAD_MISMATCH
-    if scan.first_break is not None and not head_is_filtered(record):
-        return REASON_CHAIN_BREAK
-    if scan.unchained and not allow_unchained:
-        return REASON_UNCHAINED
-    if scan.previous_ok is False:
-        return REASON_NOT_A_CONTINUATION
-    return None
-
-
-def _signed_filters(head: dict[str, Any]) -> tuple[tuple[str, str], ...] | None:
-    """The ``filters`` of a filtered head as sorted pairs; ``None`` when it is not filtered."""
-    if not head_is_filtered(head):
-        return None
-    return tuple(sorted((head.get("filters") or {}).items()))
-
-
-def _completeness_reason(head: dict[str, Any]) -> str | None:
-    """Why ``require_unfiltered`` refuses ``head``: filtered, or no marker at all."""
-    if head_is_filtered(head):
-        return REASON_FILTERED_EXPORT
-    if not head_is_unfiltered(head):
-        return REASON_COMPLETENESS_UNKNOWN
-    return None
+    since_ok: bool | None = None
 
 
 def _no_trailer_result(scan: ExportScan, public_key: str | bytes) -> ExportVerification:
@@ -207,6 +179,8 @@ def export_result(
     expected_org_id: ExpectedOrg = None,
     require_unfiltered: bool = False,
     require_content_bound: bool = True,
+    since: SinceWatch | None = None,
+    max_age_s: float | None = None,
 ) -> ExportVerification:
     """The head signature of ``scan`` checked against ``public_key``, then the file checks.
 
@@ -218,10 +192,20 @@ def export_result(
     ``"filtered_export"``, and one without the ``unfiltered`` marker with
     ``"completeness_unknown"``, once every other check has passed. A head without a content
     binding fails with ``"not_content_bound"`` unless ``require_content_bound`` is false.
+    ``since`` (the watch that read the same lines) adds the continuation check of
+    ``since_head``, and ``max_age_s`` the ``"stale_head"`` check, which comes right after the other
+    head reasons.
     """
     org = org_or_warn(expected_org_id, "export_result", stacklevel=2)
     return _checked(
-        scan, public_key, allow_unchained, org, require_unfiltered, require_content_bound
+        scan,
+        public_key,
+        allow_unchained,
+        org,
+        require_unfiltered,
+        require_content_bound,
+        since,
+        max_age_s,
     )
 
 
@@ -232,28 +216,37 @@ def _checked(
     expected_org_id: str | AnyOrg,
     require_unfiltered: bool,
     require_content_bound: bool,
+    since: SinceWatch | None = None,
+    max_age_s: float | None = None,
 ) -> ExportVerification:
+    check_max_age(max_age_s)
     check_expected_org(expected_org_id)
     if scan.head is None:
         return _no_trailer_result(scan, public_key)
-    head = check_head(
-        scan.head,
-        public_key,
-        expected_org_id=expected_org_id,
-        require_content_bound=require_content_bound,
+    head = apply_max_age(
+        check_head(
+            scan.head,
+            public_key,
+            expected_org_id=expected_org_id,
+            require_content_bound=require_content_bound,
+        ),
+        max_age_s,
     )
     reason = head.reason
+    since_ok = None
+    if since is not None:
+        since_ok = since.continues(head.signed_at, head_binding(scan.head) is not None)
     if head.ok:
-        reason = _content_reason(scan, scan.head) or _file_reason(
-            scan, head, allow_unchained, scan.head
+        reason = content_reason(scan, scan.head) or file_reason(
+            scan, head, allow_unchained, scan.head, since_ok
         )
     if reason is None and require_unfiltered:
-        reason = _completeness_reason(scan.head)
+        reason = completeness_reason(scan.head)
     bad_line = {
         REASON_MALFORMED_ROW: scan.malformed_line,
         REASON_MISPLACED_TRAILER: scan.misplaced_line,
         REASON_UNCHAINED: scan.unchained_line,
-        REASON_ORG_MISMATCH: _foreign_org_line(scan, scan.head.get("org_id")),
+        REASON_ORG_MISMATCH: foreign_org_line(scan, scan.head.get("org_id")),
     }.get(reason or "")
     continued = scan.previous_ok is not None and reason is None
     return ExportVerification(
@@ -273,8 +266,9 @@ def _checked(
         filtered=head_is_filtered(scan.head),
         previous_rows=scan.previous_lines if continued else None,
         new_rows=scan.line_count - scan.previous_lines if continued else None,
-        filters=_signed_filters(scan.head),
+        filters=signed_filters(scan.head),
         unfiltered=head_is_unfiltered(scan.head),
+        since_ok=since_ok if head.ok else None,
     )
 
 
@@ -287,6 +281,8 @@ def verify_export(
     expected_org_id: ExpectedOrg = None,
     require_unfiltered: bool = False,
     require_content_bound: bool = True,
+    since_head: SinceHeadLike | None = None,
+    max_age_s: float | None = None,
 ) -> ExportVerification:
     """Check an export file against its signed ``audit_head`` trailer.
 
@@ -347,16 +343,31 @@ def verify_export(
     checked after the signature, the org and the file checks, so a tampered file keeps its own
     reason.
 
+    ``since_head`` is the head saved after an earlier successful check (a
+    :class:`~sandfort_sdk.audit_since_head.SinceHead`, a ``(row_id, entry_hash, signed_at)``
+    tuple or a mapping): this export must still hold the event row with that id and hash, and
+    its head must not be dated before the saved one, else ``"not_a_continuation"``
+    (``since_ok`` of the result tells whether it was checked). It pins that one row only and, unlike
+    ``previous``, does not bind the bytes of the earlier rows. A head that binds no content
+    (``require_content_bound=False``) leaves the lines unsigned, so it never counts as a
+    continuation. ``max_age_s`` fails a head signed longer than that many seconds ago as
+    ``"stale_head"``.
+
     Raises ``ValueError`` for an unusable file or key: an empty file, a file without any valid
     event row whose last line is no usable ``audit_head``, a malformed key (see
-    :func:`scan_export`), or an empty ``expected_org_id``.
+    :func:`scan_export`), an empty ``expected_org_id``, a malformed ``since_head`` or a
+    ``max_age_s`` that is not a positive finite number.
     """
     org = org_or_warn(expected_org_id, "verify_export", stacklevel=2)
+    check_max_age(max_age_s)
+    watch = None if since_head is None else SinceWatch(coerce_since_head(since_head))
     return _checked(
-        scan_export(lines, previous),
+        scan_export(lines if watch is None else watch.watch(lines), previous),
         public_key,
         allow_unchained,
         org,
         require_unfiltered,
         require_content_bound,
+        watch,
+        max_age_s,
     )

@@ -10,15 +10,7 @@ import {
   type ExportVerification,
   type VerifyExportOptions,
 } from "./audit-export-verify.js";
-import {
-  NO_STATUS_KEY,
-  STATUS_KEY,
-  checkHead,
-  parseHead,
-  type HeadRecord,
-  type HeadVerification,
-  type VerifyHeadOptions,
-} from "./audit-head.js";
+import { NO_STATUS_KEY, STATUS_KEY, checkHead, parseHead, type HeadRecord } from "./audit-head.js";
 import {
   ANY_ORG_CHECK,
   WHOAMI_PATH,
@@ -28,6 +20,14 @@ import {
   type OrgOptions,
 } from "./audit-org.js";
 import { scanExport } from "./audit-scan.js";
+import {
+  SinceWatch,
+  applyMaxAge,
+  checkMaxAge,
+  coerceSinceHead,
+  type HeadVerification,
+  type VerifyHeadOptions,
+} from "./audit-since-head.js";
 import {
   auditEventFromPayload,
   verifyResultFromPayload,
@@ -190,6 +190,7 @@ export class Audit {
    * empty `expectedOrgId`, or one with `anyOrg`, throws `ValidationError` before any request. A
    * server without the whoami route (before round 109) answers 404: pass the org or `anyOrg`.
    * `requireContentBound: false` accepts a head of beta.65 or beta.66 (`"not_content_bound"`).
+   * `maxAgeMs` fails a head signed longer ago as `"stale_head"`.
    */
   async verifyHead(
     headLine: string | HeadRecord,
@@ -197,10 +198,14 @@ export class Audit {
     options: VerifyHeadOptions & CallOptions = {},
   ): Promise<HeadVerification> {
     checkOrgOptions(options);
+    checkMaxAge(options.maxAgeMs);
     parseHead(headLine); // a bad line fails before any request
     const key = publicKey === STATUS_KEY ? await this.#statusKey(options) : publicKey;
     const org = await this.#expectedOrg(options, options);
-    return checkHead(headLine, key, org, options.requireContentBound ?? true);
+    return applyMaxAge(
+      checkHead(headLine, key, org, options.requireContentBound ?? true),
+      options.maxAgeMs,
+    );
   }
 
   /**
@@ -210,6 +215,7 @@ export class Audit {
    * caller's, as for `verifyHead`, and `anyOrg: true` accepts any org. `requireUnfiltered` fails a
    * filtered export with `"filtered_export"` and a head without the `unfiltered` marker with
    * `"completeness_unknown"`. `requireContentBound: false` accepts a head that binds no content.
+   * `sinceHead` and `maxAgeMs` as for `verifyExport`.
    */
   async verifyExport(
     lines: LineSource,
@@ -217,13 +223,18 @@ export class Audit {
     options: VerifyExportOptions & CallOptions = {},
   ): Promise<ExportVerification> {
     checkOrgOptions(options);
-    const scan = await scanExport(lines, options.previous ?? null);
+    checkMaxAge(options.maxAgeMs);
+    const since =
+      options.sinceHead === undefined ? null : new SinceWatch(coerceSinceHead(options.sinceHead));
+    const scan = await scanExport(since === null ? lines : since.watch(lines), options.previous ?? null);
     const key = publicKey === STATUS_KEY ? await this.#statusKey(options) : publicKey;
     return exportResult(scan, key, {
       allowUnchained: options.allowUnchained ?? false,
       expectedOrg: await this.#expectedOrg(options, options),
       requireUnfiltered: options.requireUnfiltered ?? false,
       requireContentBound: options.requireContentBound ?? true,
+      since,
+      maxAgeMs: options.maxAgeMs,
     });
   }
 

@@ -7,7 +7,6 @@ ending with the ``exit`` event; closing it early releases the HTTP response at o
 import dataclasses
 import json
 from collections.abc import AsyncGenerator, Generator, Iterator, Sequence
-from dataclasses import dataclass
 from types import TracebackType
 from typing import Self
 
@@ -27,6 +26,8 @@ from sandfort_sdk._requests import (
     session_path,
     toolbox_path,
 )
+from sandfort_sdk._sse import SseDecoder as SseDecoder
+from sandfort_sdk._sse import SseFrame as SseFrame
 from sandfort_sdk._transport import AsyncTransport, Reply, SyncTransport, stream_read_error
 from sandfort_sdk.background import (
     AsyncBackgroundCommand,
@@ -52,60 +53,6 @@ FOLLOW_IDLE_S = 15.0
 OUTPUT_STREAMS = frozenset({"stdout", "stderr"})
 _SSE_HEADERS = {"Accept": "text/event-stream"}
 _STREAM_ENDED = "log stream ended before the exit event"
-
-
-@dataclass(frozen=True, slots=True)
-class SseFrame:
-    event: str
-    data: str
-    id: str | None = None
-
-
-class SseDecoder:
-    """Incremental server-sent-events decoder over raw body bytes.
-
-    Lines are split on ``\\n`` only (a trailing ``\\r`` is dropped): JSON payloads may hold
-    U+2028 or U+0085, which a generic ``splitlines`` would wrongly treat as line breaks.
-    Comment lines (keepalives) are skipped; a blank line dispatches the pending frame.
-    """
-
-    def __init__(self) -> None:
-        self._buffer = b""
-        self._event: str | None = None
-        self._id: str | None = None
-        self._data: list[str] = []
-
-    def feed(self, chunk: bytes) -> list[SseFrame]:
-        lines = (self._buffer + chunk).split(b"\n")
-        self._buffer = lines.pop()  # the unterminated tail waits for the next chunk
-        frames: list[SseFrame] = []
-        for raw in lines:
-            frame = self._line(raw.removesuffix(b"\r").decode("utf-8", errors="replace"))
-            if frame is not None:
-                frames.append(frame)
-        return frames
-
-    def _line(self, line: str) -> SseFrame | None:
-        if not line:
-            return self._dispatch()
-        if line.startswith(":"):
-            return None
-        name, _, value = line.partition(":")
-        value = value.removeprefix(" ")
-        if name == "event":
-            self._event = value
-        elif name == "data":
-            self._data.append(value)
-        elif name == "id":
-            self._id = value
-        return None
-
-    def _dispatch(self) -> SseFrame | None:
-        frame: SseFrame | None = None
-        if self._data:
-            frame = SseFrame(self._event or "message", "\n".join(self._data), self._id)
-        self._event, self._id, self._data = None, None, []
-        return frame
 
 
 def _event_offset(event_id: str | None) -> int | None:

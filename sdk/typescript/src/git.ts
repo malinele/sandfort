@@ -74,7 +74,9 @@ export interface GitSyncOptions extends CallOptions {
    * refused), and it pushes or pulls against this url, not against whatever url the sandbox's own
    * git config names for `remote`. This is not a guarantee: any credential handed to a sandbox is
    * disclosed to the code running there, which can read it during the call, change the repository
-   * config after the check, or run a `filter.*` command during a pull.
+   * config after the check, or run a `filter.*` command during a pull. The helper answers only
+   * git's prompt for the bound path, so a promisor remote at another path gets no token. A
+   * submodule checkout cannot be pushed or pulled with a credential (422).
    */
   remoteUrl?: string;
 }

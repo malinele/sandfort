@@ -90,6 +90,11 @@ ISOLATE = [
             "GIT_NAMESPACE",
             "GIT_CEILING_DIRECTORIES",
             "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+            "GCONV_PATH",
+            "LOCPATH",
+            "NLSPATH",
+            "LD_DEBUG_OUTPUT",
+            "LD_BIND_NOW",
         )
         for arg in ("-u", name)
     ),
@@ -108,6 +113,8 @@ HARDENING = [
             "commit.gpgSign=false",
             "tag.gpgSign=false",
             "push.gpgSign=false",
+            "push.followTags=false",
+            "push.pushOption=",
             "merge.verifySignatures=false",
             "gpg.program=/dev/null",
             "gpg.openpgp.program=/dev/null",
@@ -123,6 +130,8 @@ HARDENING = [
 TARGET_PINS = [
     "-c",
     f"credential.username={USERNAME}",
+    "-c",
+    "credential.useHttpPath=true",
     "-c",
     f"url.{BASE_URL}.insteadOf={BASE_URL}",
     "-c",
@@ -563,6 +572,7 @@ async def test_helper_is_removed_when_the_git_exec_fails(
     assert [git_argv(argv)[0] for argv in handler.argvs()] == [
         "git",
         "git",
+        "git",  # B109: update-ref -d of the tracking ref, before the helper exists
         "mkdir",
         "sh",
         "git",
@@ -594,7 +604,8 @@ async def test_failed_install_runs_no_git_but_still_removes(
 
     await post_git(client, key, sandbox_id, "pull", payload, status=502)
 
-    assert [git_argv(argv)[0] for argv in handler.argvs()] == ["git", "git", "mkdir", "sh", "rm"]
+    programs = [git_argv(argv)[0] for argv in handler.argvs()]
+    assert programs == ["git", "git", "git", "mkdir", "sh", "rm"]
 
 
 async def test_cleanup_failure_after_success_is_reported(
@@ -755,8 +766,8 @@ def run_askpass(tmp_path: Path, credential: GitCredential, url: str, prompt: str
 @pytest.mark.parametrize(
     "prompt",
     [
-        "Password for 'https://git.example.test': ",
-        "Password for 'https://bot's@git.example.test': ",
+        "Password for 'https://git.example.test/acme/app.git': ",
+        "Password for 'https://bot's@git.example.test/acme/app.git': ",
     ],
 )
 def test_askpass_script_answers_the_expected_host_password_prompt_verbatim(
@@ -784,6 +795,9 @@ def test_askpass_script_answers_the_expected_host_password_prompt_verbatim(
         "",
         f"Password for 'https://{USERNAME}@git.example.test': x",
         "Password for 'https://git.example.test'@evil.example.test': ",
+        "Password for 'https://git.example.test': ",
+        f"Password for 'https://{USERNAME}@git.example.test/other.git': ",
+        "Password for 'https://git.example.test/acme': ",
     ],
 )
 def test_askpass_script_refuses_every_other_prompt(tmp_path: Path, prompt: str) -> None:
@@ -798,7 +812,7 @@ def test_askpass_script_refuses_every_other_prompt(tmp_path: Path, prompt: str) 
 def test_askpass_script_quotes_the_baked_host_literal_safely(tmp_path: Path) -> None:
     credential = GitCredential(username=USERNAME, token=TOKEN)
     hostile = "https://u@h'$(touch pwn).test:8443/r.git"
-    prompt = "Password for 'https://h'$(touch pwn).test:8443': "
+    prompt = "Password for 'https://h'$(touch pwn).test:8443/r.git': "
 
     completed = run_askpass(tmp_path, credential, hostile, prompt)
 
@@ -808,7 +822,7 @@ def test_askpass_script_quotes_the_baked_host_literal_safely(tmp_path: Path) -> 
 
 def test_askpass_script_quotes_a_hostile_username_safely(tmp_path: Path) -> None:
     credential = GitCredential(username="x'$(touch pwn)", token=TOKEN)
-    prompt = "Password for 'https://x'$(touch pwn)@git.example.test': "
+    prompt = "Password for 'https://x'$(touch pwn)@git.example.test/acme/app.git': "
 
     completed = run_askpass(tmp_path, credential, URL, prompt)
 

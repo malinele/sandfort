@@ -199,7 +199,9 @@ async def test_matching_remote_runs_git_against_the_callers_url(
 
     await post_git(client, key, sandbox_id, action, bound(branch="main"))
 
-    lookup, check, mkdir, write, run, remove, *after = handler.seen
+    # B120, B109: the tracking ref is deleted first, in an exec with no helper
+    lookup, check, dropped, mkdir, write, run, remove, *after = handler.seen
+    assert subcommand(dropped.argv) == "update-ref" and "GIT_ASKPASS" not in dropped.env
     push_flag = ["--push"] if action == "push" else []
     get_url = ["remote", "get-url", *push_flag, "origin"]
     assert list(lookup.argv) == [*ISOLATE, "git", "-C", REPO, *HARDENING, *get_url]

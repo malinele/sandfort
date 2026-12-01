@@ -64,9 +64,11 @@ REMOTE_URL_DESCRIPTION = (
     "git itself at another host or proxy. The credential can still leave the bound url: "
     "`filter.*` drivers are not refused, because Git LFS sets them, so a filter command in "
     "the repository config runs during a pull with the credential in reach and can send it "
-    "to any host the sandbox reaches; a partial clone's promisor remote at another path on "
-    "the same host can receive it; and code running in the sandbox during the call can read "
-    "it. A call with `remote_url` must also name `branch` (422 otherwise)."
+    "to any host the sandbox reaches; and code running in the sandbox during the call can read "
+    "it. The helper answers only git's prompt for the bound path, so a partial clone's "
+    "promisor remote at another path on the same host gets no token. A submodule checkout "
+    "cannot be pushed or pulled with a credential (422). A call with `remote_url` must also "
+    "name `branch` (422 otherwise)."
 )
 
 BRANCH_DESCRIPTION = (

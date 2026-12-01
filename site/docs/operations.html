@@ -1619,9 +1619,14 @@ cookie only from a query token. It also strips look-alikes that never authentica
 forwarding: the query parameter under another ASCII case or after a <code>;</code>, the cookie name with
 other case or spaces, a request header named like <code>Sandfort_Preview_Token</code> or
 <code>X-Sandfort-Preview-Token</code>, and the parameter inside a forwarded header such as an edge&#x27;s copy
-of <code>$args</code>, percent-encoded separators included. A header that holds Go-escaped JSON or a
-doubly encoded URL keeps it, so do not have the edge copy such values into request headers. On
-an https preview origin (<code>SANDFORT_PUBLIC_PREVIEW_URL</code>) the
+of <code>$args</code>, percent-encoded separators included. The same holds when a header holds Go-escaped
+JSON (<code>&amp;</code> written as <code>\u0026</code>) or a doubly encoded URL (<code>%253F</code>, <code>%2526</code>, <code>%253B</code>, <code>%253D</code>). Any
+other re-encoding of the header (for example base64, or a third round of percent encoding) keeps
+the look-alike, so do not have the edge copy such values into request headers. The proxy also
+drops a <code>Set-Cookie</code> from the app that uses the token cookie name <code>__Host-sandfort_preview_token</code>,
+in any ASCII letter case, so an app&#x27;s <code>Set-Cookie</code> header cannot plant or clear a viewer&#x27;s preview token cookie (script on
+the preview host can still set a cookie of that name for a viewer who has none, which at most
+logs that viewer out of the preview). On an https preview origin (<code>SANDFORT_PUBLIC_PREVIEW_URL</code>) the
 mint also returns <code>browser_url</code>, a link to <code>/__sandfort/preview</code> on the preview host with the
 token in the URL fragment. A browser never sends the fragment, so no request line or access log
 holds that token. The proxy answers that path itself, a page and then a POST that sets the
@@ -1635,7 +1640,14 @@ that a CDN reads instead of <code>Cache-Control</code> is dropped: any name that
 CDN-read headers. On every answer, public sandboxes included, the proxy drops the app&#x27;s
 <code>X-Accel-*</code> headers, so sandbox code cannot drive an nginx edge (<code>X-Accel-Redirect</code>,
 <code>X-Accel-Expires</code> and the rest). Only <code>X-Accel-Buffering: no</code> is relayed, so server-sent events
-still stream through nginx. Before any upstream connection the proxy answers 400
+still stream through nginx. The proxy is the first layer. On a self-hosted nginx edge in front
+of the preview host, add a second one so that a proxy bug or a deployment without this proxy
+version cannot let an app steer the edge. In the preview <code>server</code> or <code>location</code> block set:</p>
+<div class="slab"><div class="rail"><button class="tool" type="button" aria-label="Copy code: text block 20" data-copy>Copy</button></div><pre class="code"><code>proxy_ignore_headers X-Accel-Redirect X-Accel-Expires X-Accel-Limit-Rate X-Accel-Charset;</code></pre></div>
+<p>nginx then ignores those headers from the upstream. The list leaves out <code>X-Accel-Buffering</code> on
+purpose: the proxy relays <code>X-Accel-Buffering: no</code>, and nginx needs it to stop buffering
+server-sent events.</p>
+<p>Before any upstream connection the proxy answers 400
 <code>VALIDATION_ERROR</code> to a request target that is not a path starting with <code>/</code>, to a path with a
 <code>.</code> or <code>..</code> segment (percent-decoded, <code>;params</code> dropped, including a segment such as
 <code>..%2Fconfig</code>), and to a path under <code>/__sandfort/</code> other than the handoff path. A cache in front of the
@@ -1660,7 +1672,7 @@ only.</li>
 </ul>
 <p>If you run your own ingress-nginx, do not rely on these defaults. Pin them in the controller
 ConfigMap (by default <code>ingress-nginx-controller</code> in the <code>ingress-nginx</code> namespace):</p>
-<div class="slab"><div class="rail"><span class="tab static">yaml</span><button class="tool" type="button" aria-label="Copy code: yaml block 20" data-copy>Copy</button></div><pre class="code"><code>data:
+<div class="slab"><div class="rail"><span class="tab static">yaml</span><button class="tool" type="button" aria-label="Copy code: yaml block 21" data-copy>Copy</button></div><pre class="code"><code>data:
   ssl-protocols: &quot;TLSv1.2 TLSv1.3&quot;
   hsts: &quot;true&quot;
   hsts-max-age: &quot;31536000&quot;
@@ -1673,7 +1685,7 @@ subdomains. Set it only when all of them serve https.</p>
 <p>Check the policy after each controller upgrade and before each release (replace <code>&lt;host&gt;</code>).
 <code>curl -sI</code> on <code>/healthz</code> answers 405 because the route allows GET only, the headers are still
 the edge&#x27;s:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 21" data-copy>Copy</button></div><pre class="code"><code>curl -sI https://&lt;host&gt;/healthz | grep -i strict-transport-security
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 22" data-copy>Copy</button></div><pre class="code"><code>curl -sI https://&lt;host&gt;/healthz | grep -i strict-transport-security
 curl -sI http://&lt;host&gt;/healthz | head -n 1
 echo | openssl s_client -connect &lt;host&gt;:443 -servername &lt;host&gt; -tls1_1 \
   -cipher DEFAULT@SECLEVEL=0 2&gt;&amp;1 | grep -E &quot;Protocol|Cipher is|alert|no protocols&quot;
@@ -1795,14 +1807,14 @@ cause is hidden.</li>
 <code>stop_cause</code> value as a server-side filter (an enum in <code>openapi/sandfort.v1.json</code>; an unknown
 value answers 422). It combines with <code>state</code>, <code>label</code>, <code>order</code> and <code>cursor</code>, so no client-side
 filtering is needed:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 22" data-copy>Copy</button></div><pre class="code"><code>export SANDFORT_BASE_URL=https://api.sandfort.dev   # or your own base URL
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 23" data-copy>Copy</button></div><pre class="code"><code>export SANDFORT_BASE_URL=https://api.sandfort.dev   # or your own base URL
 curl -s &quot;$SANDFORT_BASE_URL/v1/sandboxes?stop_cause=container_exited&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot;</code></pre></div>
 <p>To find repeat container exits for one sandbox, list its <code>sandbox.drift_detected</code> audit rows
 (an org-wide key with <code>audit:read</code>). <code>sandbox.drift_detected</code> is also written for a container that
 is gone or was never started, so several rows alone do not mean repeat exits: count only the rows
 whose <code>details.stop_cause</code> equals <code>container_exited</code> (or that carry <code>details.stopped_unexpectedly</code>):</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 23" data-copy>Copy</button></div><pre class="code"><code>SANDBOX_ID=sbx_...
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 24" data-copy>Copy</button></div><pre class="code"><code>SANDBOX_ID=sbx_...
 curl -s &quot;$SANDFORT_BASE_URL/v1/audit-events?action=sandbox.drift_detected&amp;target_id=$SANDBOX_ID&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot;</code></pre></div>
 <p>When a toolbox call hits a sandbox without a container, the 409 <code>CONFLICT</code> with reason
@@ -1848,7 +1860,7 @@ so tell clients to use a fresh value per call, or leave it unset. In a multi-nod
 passes through the hop to the node that owns the sandbox, so one id spans both nodes.</p>
 <p>Each server log line is one JSON object, and every line logged while a request is served has a
 <code>request_id</code> field (<code>src/sandfort/logging.py</code>):</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 24" data-copy>Copy</button></div><pre class="code"><code># REQUEST_ID is the x-request-id header of the response (or error.request_id), whatever its form:
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 25" data-copy>Copy</button></div><pre class="code"><code># REQUEST_ID is the x-request-id header of the response (or error.request_id), whatever its form:
 # a plain 32-hex id as below, or a server-minted req_ + 32 hex.
 REQUEST_ID=0123456789abcdef0123456789abcdef
 kubectl -n sandfort logs deploy/sandfort-api \
@@ -1877,7 +1889,7 @@ shows the sentence, use the <code>x-request-id</code> of the call that showed th
 exposes it as <code>SandboxFailedError.request_id</code>); a failure that happened in a background job may
 have no <code>request_id</code> in its log line, because lines logged outside a request carry none. Then
 filter the logs as above, adding the logger name:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 25" data-copy>Copy</button></div><pre class="code"><code>kubectl -n sandfort logs deploy/sandfort-api \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 26" data-copy>Copy</button></div><pre class="code"><code>kubectl -n sandfort logs deploy/sandfort-api \
   | jq -R -c --arg id &quot;$REQUEST_ID&quot; \
       &#x27;fromjson? | select(.request_id == $id and (.logger | startswith(&quot;sandfort.drivers&quot;)))&#x27;</code></pre></div>
 <p>For a job without a <code>request_id</code>, search the worker logs by the <code>ref</code> (the container name or the
@@ -1947,7 +1959,7 @@ still set, empty it and clear the marker; each recovery is an audit row <code>vo
 start tries again. While a volume carries the marker, an export of it and a sandbox create that mounts it answer 409 <code>CONFLICT</code> with <code>details.reason</code> <code>restore_unrecovered</code>; a new restore of it is still accepted and replaces the contents. Recovery clears the marker only where it still holds the value it read, so it never erases the marker of a newer restore. The marker names no process, so a server that starts while another one is mid-restore on the same
 volume empties it: run one API process per node that holds volumes. A second process sharing the daemon would not only have its marked volumes emptied by the other&#x27;s recovery, it could also have its live exports and restores destroyed, because the orphan-helper sweep cannot see another process&#x27;s in-flight transfers.</p>
 <h3 id="examples">Examples<a class="anchor" href="#examples" aria-label="Link to section: Examples">#</a></h3>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 26" data-copy>Copy</button></div><pre class="code"><code># Export: scope volumes:read. The file name is &lt;volume name&gt;.tar.gz.
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 27" data-copy>Copy</button></div><pre class="code"><code># Export: scope volumes:read. The file name is &lt;volume name&gt;.tar.gz.
 curl -fsS -o dataset.tar.gz -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; \
   &quot;$SANDFORT_BASE_URL/v1/volumes/$VOLUME_ID/export&quot;
 sandfort volume export dataset -o dataset.tar.gz          # prints: exported vol_... to dataset.tar.gz: N bytes
@@ -2029,7 +2041,7 @@ body, for uptime probes; it is not listed in the OpenAPI document.</p>
 <li>A file that exists but cannot be read (for example a permission error) is logged as a warning
 and treated as no notice.</li>
 </ul>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 27" data-copy>Copy</button></div><pre class="code"><code>echo &quot;degraded: upgrading the node, sandboxes restart between 14:00 and 14:30 UTC&quot; \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 28" data-copy>Copy</button></div><pre class="code"><code>echo &quot;degraded: upgrading the node, sandboxes restart between 14:00 and 14:30 UTC&quot; \
   &gt; /etc/sandfort/notice/notice.txt        # post
 : &gt; /etc/sandfort/notice/notice.txt        # clear (or delete the file)</code></pre></div>
 <p>The path is the container path used on the hosted beta (next paragraphs); set
@@ -2104,7 +2116,7 @@ extra) and two environment variables:</p>
 </ul>
 <p>The server exits with an error on stderr if either is missing. Register it with a client
 using the command line below (adjust paths), for example in an <code>mcpServers</code> entry:</p>
-<div class="slab"><div class="rail"><span class="tab static">json</span><button class="tool" type="button" aria-label="Copy code: json block 28" data-copy>Copy</button></div><pre class="code"><code>{
+<div class="slab"><div class="rail"><span class="tab static">json</span><button class="tool" type="button" aria-label="Copy code: json block 29" data-copy>Copy</button></div><pre class="code"><code>{
   &quot;mcpServers&quot;: {
     &quot;sandfort&quot;: {
       &quot;command&quot;: &quot;/path/to/sandfort/.venv/bin/python&quot;,

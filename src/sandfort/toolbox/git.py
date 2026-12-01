@@ -525,6 +525,9 @@ class GitToolbox:
             flags = ["--no-recurse-submodules"] if target.credential is not None else []
             return [GIT, "-C", repo, *overrides, action, *flags, where, *target.refspecs(action)]
 
+        dropped = target.tracking_delete_argv(action, repo)  # no update via a symref (B120, B109)
+        if dropped is not None:
+            await self._run(sandbox, dropped, action="update-ref", env=_LISTING_ENV)
         output = await self._remote(
             sandbox, argv_for, action=action, credential=target.credential, url=bound or ""
         )

@@ -24,11 +24,18 @@ section, ``pull.twohead`` and ``pull.octopus`` (a strategy name runs
 ``git-merge-<name>`` from ``PATH``), ``branch.<x>.mergeOptions`` (``-s <name>`` does the
 same) and ``remote.<x>.vcs``. A bundle uri is refused as well (``fetch.bundleURI`` and the
 whole ``bundle`` section): git fetches the bundle first, from a path of the sandbox's choice
-on the bound host, and the askpass helper is bound to the host and not the path.
+on the bound host. Since round 113 the askpass helper is bound to the path as well (B98), so
+the refusal is a second barrier there.
 ``toolbox.git_hardening`` also pins most of them on the command line, and runs this listing
 under its ``env -u`` prefix, so ``GIT_CONFIG`` or ``GIT_COMMON_DIR`` in the container env
 cannot point it at another file or repository and env-provided config is neither listed nor
 used.
+
+``core.worktree`` is refused because it can point git at a work tree of the sandbox's
+choice and the listing drops values, so the guard cannot tell an in-repo path from another
+one. A submodule checkout's git dir (``.git/modules/<name>``) always sets it, so ``path`` set
+to a submodule checkout cannot be pushed or pulled with a credential (round 113, B116); the
+superproject can, and the 422 message says so.
 
 Limits, stated plainly: a process running in the sandbox can change the config after the
 check (the live-process class, B13), and ``filter.*`` is not refused because Git LFS repos
@@ -68,8 +75,9 @@ UNSAFE_CONFIG_MESSAGE = (
     "the repository's git config sets keys that can redirect a credentialed push or pull "
     "or run a program during it (url, http, protocol, credential, include, gpg, hook or "
     "bundle settings, core.alternateRefsCommand, fetch.bundleURI, a merge strategy or merge "
-    "options, or a remote named like a url). Remove them, or run the call without a "
-    "credential."
+    "options, a work tree setting, or a remote named like a url). A submodule checkout always "
+    "sets a work tree in its git dir, so it cannot be pushed or pulled with a credential. "
+    "Remove the keys, or run the call without a credential."
 )
 
 

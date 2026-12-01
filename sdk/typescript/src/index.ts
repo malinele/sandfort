@@ -71,6 +71,7 @@ export type {
 // Type-only: the runtime export list is pinned by tests/scaffold.test.ts.
 export type { CodeLanguage, CodeRunOptions, ExecOptions, ExecResult } from "./process.js";
 export type {
+  DownloadOptions,
   Fs,
   MkdirOptions,
   MoveOptions,
@@ -160,14 +161,20 @@ export type {
   TrustedKey,
   VerifyAuditOptions,
 } from "./audit.js";
-export { verifyHead } from "./audit-head.js";
+export {
+  sinceHeadFromJson,
+  sinceHeadFromVerification,
+  sinceHeadToJson,
+  verifyHead,
+} from "./audit-since-head.js";
 export type {
-  HeadBinding,
   HeadReason,
-  HeadRecord,
   HeadVerification,
+  SinceHead,
+  SinceHeadLike,
   VerifyHeadOptions,
-} from "./audit-head.js";
+} from "./audit-since-head.js";
+export type { HeadBinding, HeadRecord } from "./audit-head.js";
 export type { OrgOptions } from "./audit-org.js";
 export { verifyExport } from "./audit-export-verify.js";
 export type {

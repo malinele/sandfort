@@ -26,6 +26,7 @@ from fastapi import FastAPI
 
 import git_redteam_support as support
 from git_redteam_support import World, call_git, git, sync_payload
+from sandfort.drivers.base import ExecRequest, ExecResult
 from sandfort.drivers.fake import FakeDriver
 from test_toolbox_git import (
     CREDENTIAL,
@@ -48,6 +49,7 @@ app, client, key, world = support.app, support.client, support.key, support.worl
 ACTIONS = ["push", "pull"]
 PUSH_REFSPEC = "refs/heads/main:refs/heads/main"
 PULL_REFSPEC = "+refs/heads/main:refs/remotes/origin/main"
+TRACKING = "refs/remotes/origin/main"
 UPDATE_REF = ["update-ref", "--no-deref", "refs/remotes/origin/main", "refs/heads/main"]
 NOT_BRANCH_NAMES = [
     "HEAD:main",
@@ -174,13 +176,15 @@ async def test_push_names_the_branch_and_updates_tracking_after_the_helper_is_go
     head = [*ISOLATE, "git", "-C", REPO, *HARDENING]
     pushed = [*head, *TARGET_PINS, "push", "--no-recurse-submodules", URL, PUSH_REFSPEC]
     programs = [argv[0] if argv[0] != "env" else "git" for argv in handler.argvs()]
-    assert programs == ["git", "git", "mkdir", "sh", "git", "rm", "git"]
-    assert handler.argvs()[4] == pushed
+    assert programs == ["git", "git", "git", "mkdir", "sh", "git", "rm", "git"]
+    # git 2.56+ updates the tracking ref during the push, through a symref (B109)
+    assert handler.argvs()[2] == [*head, "update-ref", "--no-deref", "-d", TRACKING]
+    assert handler.argvs()[5] == pushed
     assert handler.argvs()[-1] == [*head, *UPDATE_REF]
     assert handler.seen[-1].env == {**NO_PROMPT, **NULL_CONFIG, **PINNED_EXEC}
 
 
-async def test_pull_fetches_into_the_tracking_ref_and_runs_no_update_ref(
+async def test_pull_deletes_the_tracking_ref_then_fetches_into_it(
     app: FastAPI, client: httpx.AsyncClient, key: str
 ) -> None:
     sandbox_id = await create_sandbox(client, key)
@@ -188,10 +192,12 @@ async def test_pull_fetches_into_the_tracking_ref_and_runs_no_update_ref(
 
     await post_git(client, key, sandbox_id, "pull", bound())
 
-    pulled = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, "pull"]
-    assert handler.argvs()[4] == [*pulled, "--no-recurse-submodules", URL, PULL_REFSPEC]
+    head = [*ISOLATE, "git", "-C", REPO, *HARDENING]
+    pulled = [*head, *TARGET_PINS, "pull"]
+    assert handler.argvs()[2] == [*head, "update-ref", "--no-deref", "-d", TRACKING]  # B120
+    assert handler.argvs()[5] == [*pulled, "--no-recurse-submodules", URL, PULL_REFSPEC]
     gits = [subcommand(request.argv) for request in handler.git_requests()]
-    assert gits == ["remote", "config", "pull"]
+    assert gits == ["remote", "config", "update-ref", "pull"]
 
 
 @pytest.mark.parametrize(
@@ -214,7 +220,13 @@ async def test_failed_tracking_update_answers_409_after_the_push(
     app: FastAPI, client: httpx.AsyncClient, key: str
 ) -> None:
     sandbox_id = await create_sandbox(client, key)
-    handler = script(fake(app), git={"update-ref": failed("fatal: cannot lock ref")})
+
+    def update_fails(request: ExecRequest) -> ExecResult:
+        if "-d" in request.argv:  # the delete before the push succeeds
+            return ExecResult(exit_code=0)
+        return failed("fatal: cannot lock ref")
+
+    handler = script(fake(app), git={"update-ref": update_fails})
 
     response = await post_git(client, key, sandbox_id, "push", bound(), status=409)
 

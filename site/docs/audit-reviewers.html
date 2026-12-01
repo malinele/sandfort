@@ -220,13 +220,13 @@ id, a timestamp, an action and the head&#x27;s org, that the last row is the row
 each row&#x27;s <code>prev_hash</code> is the <code>hash</code> of the row before it. A file name of <code>-</code> reads standard input.</p>
 <p>Options:</p>
 <p><strong>Options of verify-head</strong></p>
-<div class="tbl-wrap" role="region" aria-label="Table: Options of verify-head" tabindex="0"><table><caption>Options of verify-head</caption><thead><tr><th scope="col">Option</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>--public-key</code></td><td>A 32-byte Ed25519 key, urlsafe or standard base64.</td></tr><tr><td><code>--expect-org</code></td><td>The head must name this org id, or the check fails with <code>expected_org_mismatch</code>. The server signs the heads of every org with one key, so without it a genuine export of another org verifies. The command then prints a note on stderr: from sandfort-sdk 0.2.0 it requires <code>--expect-org</code> or <code>--any-org</code>.</td></tr><tr><td><code>--any-org</code></td><td>Accept a signed head of any org on purpose, for example to check another org&#x27;s file. No note is printed. It cannot be combined with <code>--expect-org</code>.</td></tr><tr><td><code>--allow-legacy-head</code></td><td>Accept a signed head that binds no content (an archived beta.65 or beta.66 export). Such a head binds only the last row, and the command notes that on stderr.</td></tr><tr><td><code>--previous</code></td><td>An earlier export. Its rows must be an exact byte prefix of this file&#x27;s rows. The command reports the count of new rows.</td></tr><tr><td><code>--head-only</code></td><td>Check the signature alone.</td></tr><tr><td><code>--require-complete</code></td><td>Pass only a head marked <code>unfiltered</code>. An export marked <code>filtered</code> fails with <code>filtered_export</code>, and a head with neither marker (an older server) fails with <code>completeness_unknown</code>. Use it when you need the complete log.</td></tr><tr><td><code>--allow-unchained</code></td><td>Accept rows without hashes.</td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: Options of verify-head" tabindex="0"><table><caption>Options of verify-head</caption><thead><tr><th scope="col">Option</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>--public-key</code></td><td>A 32-byte Ed25519 key, urlsafe or standard base64.</td></tr><tr><td><code>--expect-org</code></td><td>The head must name this org id, or the check fails with <code>expected_org_mismatch</code>. The server signs the heads of every org with one key, so without it a genuine export of another org verifies. The command then prints a note on stderr: from sandfort-sdk 0.2.0 it requires <code>--expect-org</code> or <code>--any-org</code>.</td></tr><tr><td><code>--any-org</code></td><td>Accept a signed head of any org on purpose, for example to check another org&#x27;s file. No note is printed. It cannot be combined with <code>--expect-org</code>.</td></tr><tr><td><code>--allow-legacy-head</code></td><td>Accept a signed head that binds no content (an archived beta.65 or beta.66 export). Such a head binds only the last row, and the command notes that on stderr.</td></tr><tr><td><code>--previous</code></td><td>An earlier export. Its rows must be an exact byte prefix of this file&#x27;s rows. The command reports the count of new rows.</td></tr><tr><td><code>--since-head</code></td><td>A head saved by <code>--save-head</code>. This export must still hold the event row that head names, with the same hash, its own head must not be dated before the saved one, and its head must bind the content. Otherwise the check fails with <code>not_a_continuation</code>. It needs the saved file, not the earlier export. It pins that one row only. Unlike <code>--previous</code> it does not bind the bytes of the earlier rows.</td></tr><tr><td><code>--save-head</code></td><td>After a passing check, write the head (row id, entry hash, <code>signed_at</code>, org) to this file for the next <code>--since-head</code>. The file is replaced, and nothing is written when a check fails.</td></tr><tr><td><code>--max-age</code></td><td>Fail a head signed longer ago as <code>stale_head</code>. A duration: seconds, or a number with <code>s</code>, <code>m</code>, <code>h</code> or <code>d</code> (<code>90</code>, <code>15m</code>, <code>6h</code>, <code>2d</code>).</td></tr><tr><td><code>--head-only</code></td><td>Check the signature alone. <code>--since-head</code> needs the rows and cannot be combined with it.</td></tr><tr><td><code>--require-complete</code></td><td>Pass only a head marked <code>unfiltered</code>. An export marked <code>filtered</code> fails with <code>filtered_export</code>, and a head with neither marker (an older server) fails with <code>completeness_unknown</code>. Use it when you need the complete log.</td></tr><tr><td><code>--allow-unchained</code></td><td>Accept rows without hashes.</td></tr></tbody></table></div>
 <p>Verify the file byte for byte as downloaded. A copy with changed line endings fails with
 <code>content_mismatch</code>.</p>
 <p><strong>Exit codes of verify-head</strong></p>
 <div class="tbl-wrap" role="region" aria-label="Table: Exit codes of verify-head" tabindex="0"><table><caption>Exit codes of verify-head</caption><thead><tr><th scope="col">Exit code</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td>0</td><td>Every check passed.</td></tr><tr><td>3</td><td>A check failed. The reason is printed, and <code>--json</code> carries it as <code>reason</code>.</td></tr><tr><td>2</td><td>The check could not run: the file or <code>--previous</code> is unreadable or empty, the file ends in an unsigned <code>export_summary</code>, or it has neither a usable trailer nor any valid row, <code>--public-key</code> is not 32 bytes, or no key is available.</td></tr><tr><td>1</td><td>Another CLI failure, for example a request that failed.</td></tr></tbody></table></div>
 <p>Reasons that exit 3 can name: <code>unsigned</code>, <code>signature</code>, <code>key_mismatch</code>, <code>undated</code>,
-<code>future_signed_at</code>, <code>expected_org_mismatch</code>, <code>not_content_bound</code> (a signed head that binds no
+<code>future_signed_at</code>, <code>stale_head</code>, <code>expected_org_mismatch</code>, <code>not_content_bound</code> (a signed head that binds no
 content, without <code>--allow-legacy-head</code>), <code>truncated</code>, <code>head_mismatch</code>, <code>chain_break</code>,
 <code>content_mismatch</code>, <code>count_mismatch</code>, <code>first_row_mismatch</code>, <code>org_mismatch</code>, <code>not_a_continuation</code>,
 <code>malformed_row</code>, <code>misplaced_trailer</code>, <code>unchained_rows</code>, <code>no_trailer</code> (event rows with no trailer
@@ -276,7 +276,14 @@ holds both keys can sign a fabricated export, and <code>verify-head</code> accep
 <li><strong>That the export is the newest.</strong> An older genuine export still verifies. Read <code>signed_at</code>, ask
 for a fresh export, and use <code>--previous</code> to show that a later export extends an earlier one. A
 <code>to</code> in the past gives a fresh <code>signed_at</code> over an older window, so also check that the head is
-marked <code>unfiltered</code>.</li>
+marked <code>unfiltered</code>. Two options make this one call each. <code>--max-age 1h</code> fails a head signed
+longer ago as <code>stale_head</code>, so an old genuine export cannot pass as a fresh one. <code>--save-head head.json</code> after a passing check and <code>--since-head head.json</code> on the next export fail with
+<code>not_a_continuation</code> when the saved head row is missing, its hash differs, the new head is dated
+before the saved one, or the new head binds no content. <code>--since-head</code> is the lighter pin. It
+binds the literal id and hash of one row and not the bytes of the earlier rows, so a rewrite of
+earlier rows that keeps those two fields passes it. <code>--previous</code> catches that rewrite with its
+byte-prefix check, so keep <code>--previous</code> as the stronger evidence. Neither option proves the keyed
+row hashes, and the clock of the machine that runs the check decides the age.</li>
 <li><strong>Completeness of a filtered export.</strong> Any of <code>from</code>, <code>to</code>, <code>request_id</code> or <code>outcome</code> marks the
 export <code>filtered</code>, and the CLI then prints the bounds and says that the file is not the complete
 log. Run <code>verify-head --require-complete</code> to fail such a file with reason <code>filtered_export</code>. A
@@ -375,7 +382,9 @@ per hour.</p>
 a row you already read, so keep the set of ids seen in the overlap instead of a single last id.
 Use the same filters and <code>order</code> on every page.</li>
 <li>For evidence, take a full <code>sandfort audit export</code> on a schedule, run <code>verify-head</code> with your
-pinned key and <code>--previous</code> on the earlier file, and keep both. The export has no pagination, and
+pinned key and <code>--previous</code> on the earlier file (or the lighter <code>--since-head</code> on the head you
+saved with <code>--save-head</code>, which needs no earlier file), and keep both. The export has no
+pagination, and
 the server reads the whole chain of the organization on each call (the <code>from</code> and <code>to</code> filters are
 applied after the read). This page has no measured timing, so test one export at a quiet time
 before you schedule them.</li>
@@ -398,6 +407,24 @@ result = verify_export(body, &quot;&lt;pinned public key&gt;&quot;, expected_org
 print(result.ok, result.reason)</code></pre></div>
 <p><code>result.ok</code> is true when every check passed. Otherwise <code>result.reason</code> carries one of the reasons
 listed above. Pass <code>previous=</code> with an earlier export to check that this one extends it.</p>
+<p>To check against a saved head instead of the whole earlier file, build it from a passing result and
+pass it next time. <code>max_age_s</code> fails an old head as <code>stale_head</code>. <code>since_head</code> pins one row, so
+<code>previous=</code> stays the stronger evidence:</p>
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 10" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import SinceHead, verify_export
+
+first = verify_export(body, &quot;&lt;pinned public key&gt;&quot;, expected_org_id=&quot;&lt;org id&gt;&quot;)
+saved = SinceHead.from_verification(first).to_dict()  # JSON-ready: keep it
+
+later = verify_export(
+    new_body,
+    &quot;&lt;pinned public key&gt;&quot;,
+    expected_org_id=&quot;&lt;org id&gt;&quot;,
+    since_head=SinceHead.from_dict(saved),
+    max_age_s=3600,
+)</code></pre></div>
+<p>The TypeScript SDK has the same options as <code>sinceHead</code> and <code>maxAgeMs</code> (milliseconds) on
+<code>verifyExport</code>, with <code>sinceHeadFromVerification(result)</code> and <code>sinceHeadToJson</code>. The JSON has the
+same keys (<code>row_id</code>, <code>entry_hash</code>, <code>signed_at</code>) in both SDKs and in the file of <code>--save-head</code>.</p>
 <p>Without <code>expected_org_id</code> the function still checks no org, but it emits an <code>UnboundOrgWarning</code>.
 From sandfort-sdk 0.2.0 the argument is required. Pass <code>expected_org_id=ANY_ORG</code> (from
 <code>sandfort_sdk</code>) to check another org&#x27;s file on purpose. <code>client.audit.verify_export</code> and
@@ -433,7 +460,9 @@ set, because without it anyone who can write the database can rewrite the chain.
 <li>[ ] For the complete log, the export was taken without <code>--from</code>, <code>--to</code>, <code>--request-id</code> or
 <code>--outcome</code> and <code>verify-head --require-complete</code> exited 0. A file from an older server fails
 with <code>completeness_unknown</code>, so take a new export.</li>
-<li>[ ] A later export verifies with <code>--previous</code> against an earlier one.</li>
+<li>[ ] A later export verifies with <code>--previous</code> against an earlier one (the stronger evidence), or
+with <code>--since-head</code> against the head saved by <code>--save-head</code> (a lighter pin of one row), and
+<code>--max-age</code> is set to the age you accept.</li>
 <li>[ ] The operator showed you a <code>sandfort audit verify</code> run on the server and the chain is not
 broken, or each finding is explained. Count this as the operator&#x27;s statement, not your own
 proof.</li>

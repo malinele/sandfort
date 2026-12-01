@@ -48,9 +48,11 @@ _LOG_PIECE: Final = re.compile(r"([&;])")  # a capturing split keeps each separa
 
 
 def _char_forms(char: str) -> str:
-    """``char`` literally or as the percent escape of its lower or upper case letter."""
+    """``char`` literally or as the percent escape of its lower or upper case letter, also
+    when that escape is percent encoded again (``%255F`` for ``_``)."""
     escapes = sorted({f"%{ord(form):02x}" for form in (char, char.upper())})
-    return "(?:" + "|".join([re.escape(char), *escapes]) + ")"
+    encoded_again = [f"%25{escape[1:]}" for escape in escapes]
+    return "(?:" + "|".join([re.escape(char), *escapes, *encoded_again]) + ")"
 
 
 # Like split_query_token, a header strips every name that decodes to TOKEN_PARAM in any ASCII
@@ -59,25 +61,32 @@ def _char_forms(char: str) -> str:
 # sign, to an ASCII one, which the query side does not do either. A parameter starts where no
 # name character (_NAME_CHAR) comes right before it, so at the start of the value and after
 # ? & ; , whitespace, a quote, a brace, a bracket, a parenthesis or |, and it starts after a
-# percent encoded ?, & or ; (%3F %26 %3B). The name is followed by = or %3D. Its value stops at
+# percent encoded ?, & or ; (%3F %26 %3B, or %253F %2526 %253B or the six characters of a Go
+# JSON ``&``). The name is followed by = or %3D (or %253D). Its value stops at
 # & ; # whitespace , " and ', and also at %26 and %3B when the parameter was reached through an
 # encoded separator, the way a percent encoded URL separates its parameters.
 _NAME_CHAR: Final = r"A-Za-z0-9_.~%-"
 _HEADER_TOKEN_NAME: Final = "".join(_char_forms(char) for char in TOKEN_PARAM)
-_VALUE_CHAR: Final = r"[^&;#\s,\"']"
+# B50: a Go ``encoding/json`` string writes ``&`` as the six characters ``\u0026``, and a URL that
+# was percent encoded twice writes ``?``, ``&``, ``;`` and ``=`` as %253F, %2526, %253B and
+# %253D, and its name characters may be encoded twice too (%255F). Both count as separators
+# like the single encoded ones, and a value stops at either kind of encoded ``&``.
+_JSON_AMP: Final = r"\\u0026"
+_VALUE_CHAR: Final = rf"(?:(?!{_JSON_AMP})[^&;#\s,\"'])"
 _HEADER_TOKEN: Final[re.Pattern[str]] = re.compile(
-    rf"(?:(?P<enc>%3f|%26|%3b)|(?P<sep>[?&;,\s]?)(?<![{_NAME_CHAR}]))"
+    rf"(?:(?P<enc>%3f|%26|%3b|%253f|%2526|%253b|{_JSON_AMP})"
+    rf"|(?P<sep>[?&;,\s]?)(?<![{_NAME_CHAR}]))"
     + _HEADER_TOKEN_NAME
-    + rf"(?:=|%3d)(?(enc)(?:(?!%26|%3b){_VALUE_CHAR})*|{_VALUE_CHAR}*)",
+    + rf"(?:=|%3d|%253d)(?(enc)(?:(?!%26|%3b|%2526|%253b){_VALUE_CHAR})*|{_VALUE_CHAR}*)",
     re.IGNORECASE | re.ASCII,
 )
-_ENCODED_EQUALS: Final = "%3d"
+_ENCODED_EQUALS: Final = ("%3d", "%253d")
 # A separator that keeps its place when the parameter after it goes: the start of the value
 # (or any other place with no separator, such as after a quote) and a literal or encoded ``?``.
 # The joiner that followed the parameter goes instead: a literal ``&`` or ``;``, or an encoded
 # one, which only a parameter reached through an encoded separator leaves in front.
-_QUERY_STARTS: Final = frozenset({"", "?", "%3f"})
-_JOINER: Final = re.compile(r"[&;]|%26|%3b", re.IGNORECASE)
+_QUERY_STARTS: Final = frozenset({"", "?", "%3f", "%253f"})
+_JOINER: Final = re.compile(rf"[&;]|%26|%3b|%2526|%253b|{_JSON_AMP}", re.IGNORECASE)
 
 type Headers = list[tuple[bytes, bytes]]
 
@@ -152,7 +161,8 @@ def strip_header_token(value: str) -> str:
     percent encoded, with ``=`` or ``%3D`` after the name, wherever no name character comes
     right before it (the start of the value, any ``?``, ``&``, ``;``, ``,``, whitespace, quote,
     brace, bracket, parenthesis or ``|``, including after a ``#``), or after a percent encoded
-    ``?``, ``&`` or ``;``. So an edge's ``X-Url``, a bare ``$args`` copy, a percent encoded URL
+    ``?``, ``&`` or ``;`` (also encoded twice, or ``&`` written as a Go JSON escape). So an edge's
+    ``X-Url``, a bare ``$args`` copy, a percent encoded URL
     or a JSON value loses every look-alike name the forwarded query loses, with its value up to
     the first stop character (a token-shaped value has none). An encoded ``&`` or ``;`` stops
     the value only of a parameter reached through an encoded separator. Elsewhere it is no
@@ -161,7 +171,7 @@ def strip_header_token(value: str) -> str:
     ones. Every pass shortens the value, so the loop ends, and a header value is a few KiB at
     most.
     """
-    if "=" not in value and _ENCODED_EQUALS not in value.lower():
+    if "=" not in value and not any(form in value.lower() for form in _ENCODED_EQUALS):
         return value
     while (stripped := _drop_one(value)) is not None:
         value = stripped

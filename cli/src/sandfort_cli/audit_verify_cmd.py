@@ -24,7 +24,9 @@ from sandfort_sdk.audit_export import (
     export_result,
 )
 from sandfort_sdk.audit_head import HeadVerification, check_head
+from sandfort_sdk.audit_since_head import SinceWatch, apply_max_age
 
+from sandfort_cli.audit_head_state import load_since_head, max_age_option, save_head, saved_line
 from sandfort_cli.audit_verify_read import (
     NO_TRAILER,
     LineFormat,
@@ -120,6 +122,8 @@ def head_payload(result: HeadVerification) -> dict[str, Any]:
         if result.new_rows is not None:
             payload["previous_rows"] = result.previous_rows
             payload["new_rows"] = result.new_rows
+        if result.since_ok is not None:
+            payload["continues_since_head"] = result.since_ok
     cleaned: dict[str, Any] = clean_strings(payload, caller_key())
     return cleaned
 
@@ -132,7 +136,7 @@ def head_fields(result: HeadVerification) -> dict[str, str]:
         name: cell(value) for name, value in payload.items() if name not in {"unchained", "filters"}
     }
     fields["ok"] = str(result.ok).lower()
-    for name in ("content_bound", "filtered", "unfiltered"):
+    for name in ("content_bound", "filtered", "unfiltered", "continues_since_head"):
         if name in payload:
             fields[name] = str(payload[name]).lower()
     if payload.get("first_break") is None:
@@ -246,6 +250,32 @@ def verify_head_command(
             "note). Without --expect-org or --any-org the next minor refuses to run.",
         ),
     ] = False,
+    since_head: Annotated[
+        Path | None,
+        typer.Option(
+            "--since-head",
+            metavar="<file>",
+            help="A head saved by --save-head: this export must still hold its row with the "
+            "same hash, be dated no earlier and bind its content (not_a_continuation otherwise).",
+        ),
+    ] = None,
+    save_head_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--save-head",
+            metavar="<file>",
+            help="After a passing check, save the head (row id, entry hash, signed_at, org) "
+            "for a later --since-head; replaces the file.",
+        ),
+    ] = None,
+    max_age: Annotated[
+        str | None,
+        typer.Option(
+            "--max-age",
+            metavar="<duration>",
+            help="Fail a head signed longer ago (stale_head): seconds, or 90s, 15m, 6h, 2d.",
+        ),
+    ] = None,
     allow_legacy_head: Annotated[
         bool,
         typer.Option(
@@ -265,7 +295,13 @@ def verify_head_command(
     row's prev_hash is the hash of the row before it, and that every row carries a hash
     (--head-only checks the signature alone). With --previous, the earlier export's event
     lines must be an exact prefix of this file's, and the new rows are counted. With
-    --expect-org <org_id>, the signed head must name that org (expected_org_mismatch otherwise).
+    --since-head <file> (saved by an earlier --save-head <file>), the head row saved there must
+    still be in this file with the same hash, and this head not dated before it: that pins one
+    row and, unlike --previous, does not bind the bytes of the earlier rows, so --previous is the
+    stronger evidence. A legacy head (--allow-legacy-head) never counts: its lines are unsigned.
+    With --max-age <duration>, a head signed longer ago fails as stale_head. With --save-head
+    <file>, a passing check saves its head there. With --expect-org <org_id>, the signed head
+    must name that org (expected_org_mismatch otherwise).
     The server signs every org's heads with one key, so without it a genuine export of another
     org verifies, org_id in the output says whose, and a note on stderr says that the next minor
     requires --expect-org or --any-org (--any-org accepts any org on purpose, without the note).
@@ -300,15 +336,18 @@ def verify_head_command(
     expected_org = None if expect_org is None else expect_org.strip()
     with cli_errors(EXIT_USAGE):
         org = org_policy(expected_org, any_org)
+        max_age_s = max_age_option(max_age)
+        since = None if since_head is None else SinceWatch(load_since_head(since_head))
         for flag, given in (
             ("--previous", previous is not None),
+            ("--since-head", since_head is not None),
             ("--require-complete", require_complete),
         ):
             if head_only and given:
                 raise CliError(
                     f"{flag} needs the rows: do not combine it with --head-only", client=True
                 )
-        line_format = LineFormat()
+        line_format = LineFormat(since)
         scan = read_export(file, previous, line_format)
         if public_key is not None and key_fingerprint(public_key) is None:
             raise CliError("--public-key must be 32 bytes in urlsafe base64", client=True)
@@ -320,11 +359,14 @@ def verify_head_command(
                     name = NO_TRAILER.format(name=shown(str(file), caller_key()))
                     detail = shown(scan.trailer_error or "", caller_key())
                     raise CliError(f"{name} ({detail})", client=True)
-                result: HeadVerification = check_head(
-                    scan.head,
-                    key,
-                    expected_org_id=org,
-                    require_content_bound=not allow_legacy_head,
+                result: HeadVerification = apply_max_age(
+                    check_head(
+                        scan.head,
+                        key,
+                        expected_org_id=org,
+                        require_content_bound=not allow_legacy_head,
+                    ),
+                    max_age_s,
                 )
             else:
                 result = export_result(
@@ -334,6 +376,8 @@ def verify_head_command(
                     expected_org_id=org,
                     require_unfiltered=require_complete,
                     require_content_bound=not allow_legacy_head,
+                    since=since,
+                    max_age_s=max_age_s,
                 )
         except ValueError as exc:
             raise CliError(shown(str(exc), caller_key()), client=True) from None
@@ -342,6 +386,10 @@ def verify_head_command(
     render_head(state, result, line_format, expected_org)
     if not result.ok:
         raise typer.Exit(EXIT_BROKEN_CHAIN)
+    if save_head_file is not None:
+        with cli_errors(EXIT_USAGE):
+            save_head(save_head_file, result)
+        typer.echo(saved_line(save_head_file, result), err=True)
 
 
 def register_verify_head(app: typer.Typer) -> None:

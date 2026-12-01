@@ -244,14 +244,21 @@ async def server_run(
 
 
 def run_for_real(
-    run: ExecRequest, repo: Path, tmp_path: Path, remote_url: str, *, drop: str = ""
+    run: ExecRequest,
+    repo: Path,
+    tmp_path: Path,
+    remote_url: str,
+    *,
+    drop: str = "",
+    helper_url: str | None = None,
 ) -> None:
     argv = [arg for arg in run.argv if arg != drop]
     at = argv.index("git")
     assert argv[at + 1 : at + 3] == ["-C", REPO]
     argv[at + 2] = str(repo)
     helper = tmp_path / "askpass"
-    helper.write_bytes(render_askpass(GitCredential(username=USERNAME, token=TOKEN), remote_url))
+    credential = GitCredential(username=USERNAME, token=TOKEN)
+    helper.write_bytes(render_askpass(credential, helper_url or remote_url))
     helper.chmod(0o700)
     env = {**run.env, "PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_ASKPASS": str(helper)}
     subprocess.run(argv, env=env, capture_output=True, timeout=60, check=False)
@@ -271,7 +278,10 @@ async def test_real_git_credentialed_pull_does_not_fetch_a_submodule_through_its
     run_for_real(run, repo, tmp_path, remote_url)
 
     assert served.proxied == []
-    run_for_real(run, repo, tmp_path, remote_url, drop="--no-recurse-submodules")
+    sub_url = f"{served.base}/acme/sub.git"  # B98: the helper is path-bound, premise needs this
+    run_for_real(
+        run, repo, tmp_path, remote_url, drop="--no-recurse-submodules", helper_url=sub_url
+    )
     assert (None if not served.proxied else served.proxied[-1][1]) == f"{USERNAME}:{TOKEN}"
 
 
@@ -297,5 +307,8 @@ async def test_real_git_credentialed_push_does_not_push_a_submodule_through_its_
     run_for_real(run, repo, tmp_path, remote_url)
 
     assert served.proxied == []
-    run_for_real(run, repo, tmp_path, remote_url, drop="--no-recurse-submodules")
+    sub_url = f"{served.base}/acme/sub.git"  # B98: the helper is path-bound, premise needs this
+    run_for_real(
+        run, repo, tmp_path, remote_url, drop="--no-recurse-submodules", helper_url=sub_url
+    )
     assert (None if not served.proxied else served.proxied[-1][1]) == f"{USERNAME}:{TOKEN}"

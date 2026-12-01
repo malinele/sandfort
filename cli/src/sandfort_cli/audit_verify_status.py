@@ -9,6 +9,7 @@ import httpx
 from sandfort_sdk.audit_export import ExportVerification
 from sandfort_sdk.audit_head import HeadVerification, public_key_from_status
 from sandfort_sdk.audit_org import ANY_ORG, AnyOrg
+from sandfort_sdk.exceptions import SandfortSDKError
 
 from sandfort_cli.config import BASE_URL_ENV, read_profile, stored_base_url, validate_base_url
 from sandfort_cli.output import CliError, cli_errors, shown
@@ -73,16 +74,18 @@ def server_public_key() -> str:
     when the server has none."""
     with cli_errors(EXIT_USAGE):
         url = status_url()
-    with cli_errors():
-        try:
-            reply = httpx.get(url, timeout=STATUS_TIMEOUT_S, headers={"Accept": "application/json"})
-            reply.raise_for_status()
-            body = reply.json()
-            key = public_key_from_status(body.get("data") if isinstance(body, dict) else None)
-        except (httpx.HTTPError, ValueError) as exc:
-            raise CliError(
-                f"cannot read the public key from {STATUS_PATH}: {type(exc).__name__}"
-            ) from None
+    failed: str | None = None
+    key = None
+    try:
+        reply = httpx.get(url, timeout=STATUS_TIMEOUT_S, headers={"Accept": "application/json"})
+        reply.raise_for_status()
+        body = reply.json()
+        key = public_key_from_status(body.get("data") if isinstance(body, dict) else None)
+    except (httpx.HTTPError, ValueError, SandfortSDKError) as exc:
+        failed = type(exc).__name__
+    if failed is not None:
+        with cli_errors():  # raised outside the except block: no httpx request in __context__
+            raise CliError(f"cannot read the public key from {STATUS_PATH}: {failed}")
     if key is None:
         with cli_errors(EXIT_USAGE):
             raise CliError(
@@ -143,6 +146,8 @@ def proof_line(result: HeadVerification, expected_org: str | None = None) -> str
         parts.append(UNFILTERED_PROVEN)
     if result.new_rows is not None:
         parts.append(f"the earlier export as a prefix ({result.new_rows} new rows)")
+    if result.since_ok:
+        parts.append("the saved head's row, with its hash, in this export (--since-head)")
     unproven = NOT_PROVEN
     if result.filtered:
         unproven += (

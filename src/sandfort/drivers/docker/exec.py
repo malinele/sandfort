@@ -31,6 +31,7 @@ from sandfort.drivers.docker.client import run_blocking, translate_errors
 from sandfort.drivers.docker.demux import STDERR, STDOUT, FrameDemuxer, OutputCaps
 from sandfort.drivers.docker.exec_liveness import ContainerLiveness
 from sandfort.drivers.docker.hardening import GVISOR_RUNTIME
+from sandfort.drivers.docker.kill_env import KILL_ENV, KILL_SHELLS
 from sandfort.drivers.docker.lanes import run_bulk
 from sandfort.drivers.docker.oom import OomCounter
 from sandfort.drivers.errors import DriverError, DriverNotFound
@@ -204,15 +205,20 @@ def _open_pump(client: Any, ref: str, exec_id: str, stdin: bytes | None) -> _Pum
 
 
 def _kill_blocking(client: Any, ref: str, user: str | None, pid_file: str) -> None:
-    kwargs: dict[str, Any] = {"cmd": ["sh", "-c", _KILL_SCRIPT, "sh", pid_file]}
-    if user:
-        kwargs["user"] = user  # same uid as the target; the sandbox drops CAP_KILL
-    try:
-        with translate_errors(ref, "exec.kill"):
-            kill_id = client.api.exec_create(ref, **kwargs)["Id"]
-            client.api.exec_start(kill_id, detach=True)
-    except DriverError:
-        logger.warning("failed to kill exec process in %s", ref, exc_info=True)
+    for shell in KILL_SHELLS:  # /bin/sh first, then sh on the fixed PATH when the image lacks it
+        kwargs: dict[str, Any] = {
+            "cmd": [shell, "-c", _KILL_SCRIPT, "sh", pid_file],
+            "environment": dict(KILL_ENV),  # fixed PATH and loader names, not the image's
+        }
+        if user:
+            kwargs["user"] = user  # same uid as the target; the sandbox drops CAP_KILL
+        try:
+            with translate_errors(ref, "exec.kill"):
+                kill_id = client.api.exec_create(ref, **kwargs)["Id"]
+                client.api.exec_start(kill_id, detach=True)
+            return
+        except DriverError:
+            logger.warning("failed to kill exec process in %s with %s", ref, shell, exc_info=True)
 
 
 def _wait_exit_blocking(client: Any, ref: str, exec_id: str) -> int:

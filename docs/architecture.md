@@ -237,18 +237,29 @@ src/sandfort/
     repositories/
       ports.py                 repository Protocols (seed; frozen)
       orgs.py api_keys.py quotas.py sandboxes.py snapshots.py volumes.py jobs.py exec.py
-      events.py webhooks.py audit.py usage.py idempotency.py     (one impl each)
+      events.py webhooks.py audit.py usage.py idempotency.py nodes.py pty.py
+      scim_tokens.py users.py                                    (one impl each)
   migrations/                  alembic env.py (render_as_batch for sqlite) + versions/
-  services/
+  services/                    (main modules; not every file is listed)
     sandboxes.py               create/start/stop/delete/update orchestration (UoW + jobs)
     sandbox_jobs.py            job handlers: create/start/stop/destroy sandbox
     quota.py                   reserve/release/recount against ledger under lock
+                               (orgs are created only by `admin_cli.py` (`create-org`, `bootstrap`) over
+                               db/repositories/orgs.py, there is no org CRUD HTTP route; quota admin is
+                               `QuotaService.set_limits` and `recount` here, served by api/routes/orgs.py
+                               (`/v1/org/quota`) over db/repositories/quotas.py)
     snapshots.py               register/build/commit/delete snapshot orchestration
     snapshot_jobs.py           job handlers: pull, commit, build, delete image
     volumes.py                 volume CRUD + mount validation
-    orgs.py                    org CRUD, quota admin
+    sso.py                     OIDC identity-token exchange for a session
+    admission.py               create admission checks
+    warm_pool.py               standby sandbox pool
+    egress_policy.py egress_update.py  egress allowlist validation and runtime update
+    audit_chain.py             per-org hash chain
+    sandbox_reset.py           reset a sandbox onto a fresh container
+    scim_tokens.py             SCIM token issue/revoke
+    user_admin.py              member administration (users, roles)
     api_key_admin.py           create/list/revoke keys
-    webhooks.py                endpoint CRUD, secret issue, redeliver
     audit.py                   AuditRecorder + redaction rules
     events.py                  EventPublisher (outbox insert)
     usage.py                   open/close intervals, usage queries
@@ -366,8 +377,8 @@ openapi/sandfort.v1.json       committed spec; CI fails on drift
 | GET | `/v1/jobs/{id}` | → `{id, type, state, attempts, error?, target}` |
 | POST | `/v1/webhooks` | `{url, event_types[], description?}` → `{id, secret (once), ...}` |
 | GET / PATCH / DELETE | `/v1/webhooks[/{id}]` | CRUD (`enabled`, `event_types`, `url`) |
-| POST | `/v1/webhooks/{id}/test` | → Delivery |
 | GET | `/v1/webhooks/{id}/deliveries` | → Delivery[] |
+| GET | `/v1/webhooks/{id}/deliveries/{did}` | → Delivery |
 | POST | `/v1/webhooks/{id}/deliveries/{did}/redeliver` | → Delivery |
 | GET | `/v1/usage` | `?from&to&granularity=day&group_by=sandbox\|none` → `[{day, sandbox_id?, vcpu_seconds, memory_gib_seconds, disk_gib_hours, snapshot_gib_hours, volume_gib_hours}]` |
 | GET | `/v1/audit-events` | `?actor_id&action&target_id&from&to&cursor` → AuditEvent[] |
@@ -543,7 +554,7 @@ Snapshotting is a job flag, not a state. The sandbox stays `started`; the contai
 | WP | Goal | Files owned | Acceptance checks |
 |---|---|---|---|
 | 4.1 Quotas | Ledger reservation under lock, release on failure or stop, recount; org quota routes; host capacity guard | `services/quota.py`, `db/repositories/quotas.py`, `api/routes/orgs.py`, `api/schemas/orgs.py` | 50 concurrent creates with a 10 vCPU quota at 1 vCPU each → exactly 10 succeed and the rest get 429 `QUOTA_EXCEEDED`; a failed driver create releases; recount equals the ledger |
-| 4.2 Events and webhooks | Outbox publisher, endpoint CRUD, signing, SSRF guard, dispatcher, redelivery | `services/{events,webhooks}.py`, `webhooks/{signing,ssrf,delivery}.py`, `workers/webhook_dispatcher.py`, `db/repositories/{events,webhooks}.py`, `api/routes/webhooks.py` | signatures verify with a reference Standard-Webhooks verifier; `http://127.0.0.1`, `169.254.169.254`, and a DNS-rebinding host are rejected; no redirect follow; backoff schedule; auto-disable after 50 failures |
+| 4.2 Events and webhooks | Outbox publisher, endpoint CRUD, signing, SSRF guard, dispatcher, redelivery | `services/events.py`, `webhooks/{signing,ssrf,delivery}.py`, `workers/webhook_dispatcher.py`, `db/repositories/{events,webhooks}.py`, `api/routes/webhooks.py` (endpoint CRUD, the one-time secret on create, delivery history and redelivery are in this route module and `db/repositories/webhooks.py`; there is no webhooks module under services/) | signatures verify with a reference Standard-Webhooks verifier; `http://127.0.0.1`, `169.254.169.254`, and a DNS-rebinding host are rejected; no redirect follow; backoff schedule; auto-disable after 50 failures |
 | 4.3 Metering | Intervals on transitions, rollups, storage sampler, usage API | `services/usage.py`, `workers/metering.py`, `db/repositories/usage.py`, `api/routes/usage.py` | FrozenClock: 2 vCPU running 1 h → 7200 vcpu_seconds; stop/start splits intervals; rollup is idempotent on rerun |
 | 4.4 API keys and rate limits | Key management routes, scopes per route, token-bucket middleware behind an interface | `services/api_key_admin.py`, `api/routes/api_keys.py`, `api/middleware/rate_limit.py` | a key cannot grant scopes it lacks; burst over rps → 429 with `Retry-After` |
 | 4.5 Observability | OTel tracing (API plus driver spans), metric catalog, `/metrics`, log correlation | `observability/{tracing,metrics}.py`, `logging.py`, `api/middleware/request_id.py` | an in-memory span exporter test shows the `sandbox.create` trace across API → job → driver; metrics names are stable (snapshot test) |

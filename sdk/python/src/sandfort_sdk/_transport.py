@@ -61,7 +61,7 @@ class Reply(NamedTuple):
 
 
 def _is_header_unsafe(api_key: str) -> bool:
-    return any(ch.isspace() or not ch.isprintable() for ch in api_key)
+    return any(ch.isspace() or not ch.isprintable() or not ch.isascii() for ch in api_key)
 
 
 def client_kwargs(base_url: str, api_key: str, timeout: float) -> dict[str, Any]:
@@ -73,7 +73,7 @@ def client_kwargs(base_url: str, api_key: str, timeout: float) -> dict[str, Any]
         raise ValueError("api_key must not be empty")
     if _is_header_unsafe(api_key):
         # Fixed text only: the key must never be echoed, even when it is malformed.
-        raise ValueError("api_key is malformed: it contains whitespace or control characters")
+        raise ValueError("api_key is malformed: whitespace, control or non-ASCII characters")
     return {
         "base_url": base_url,
         "headers": {

@@ -29,10 +29,19 @@ import {
 } from "./audit-head.js";
 import { orgOrWarn, type OrgCheck, type OrgOptions } from "./audit-org.js";
 import { scanExport, type ExportScan } from "./audit-scan.js";
+import {
+  SinceWatch,
+  applyMaxAge,
+  checkMaxAge,
+  coerceSinceHead,
+  type HeadReason as SinceHeadReason,
+  type SinceHeadLike,
+} from "./audit-since-head.js";
 
 /** Why an export did not verify, besides the head reasons. */
 export type ExportReason =
   | HeadReason
+  | SinceHeadReason
   | "count_mismatch"
   | "content_mismatch"
   | "first_row_mismatch"
@@ -64,7 +73,11 @@ export type ExportReason =
  * `"chain_break"` (a row's `prev_hash` is not the previous row's `hash`; not checked for a
  * filtered head), `"unchained_rows"` (a row carries no `hash` and `allowUnchained` is false) or,
  * only with `previous`, `"not_a_continuation"` (the earlier export's event lines are not an
- * exact byte prefix of this export's). `"no_trailer"` replaces all of these when the file has
+ * exact byte prefix of this export's); the same reason covers `sinceHead` (the saved head's row
+ * is not in this export with the same hash, this head is dated before the saved one, or it binds
+ * no content). `"stale_head"` is a head reason that applies only with `maxAgeMs`: the head was
+ * signed longer ago than that; it comes right after the other head reasons, before the file
+ * checks. `"no_trailer"` replaces all of these when the file has
  * valid event rows but its last non-blank line is not a usable `audit_head` (`rowId` and
  * `entryHash` are then empty). `"filtered_export"` and `"completeness_unknown"` (the head carries
  * neither the `filtered` nor the `unfiltered` marker) are reasons only with `requireUnfiltered`,
@@ -103,6 +116,11 @@ export interface ExportVerification extends Omit<HeadVerification, "reason"> {
   previousRows: number | null;
   /** With `previous` and a passing check: the number of event lines added since. */
   newRows: number | null;
+  /**
+   * With `sinceHead` and a passing head: whether this export continues the saved head (`false`
+   * gives reason `"not_a_continuation"`); `null` when not asked or the head failed.
+   */
+  sinceOk: boolean | null;
 }
 
 export interface VerifyExportOptions extends OrgOptions {
@@ -133,6 +151,20 @@ export interface VerifyExportOptions extends OrgOptions {
    * both checked after the signature, the org and the file checks.
    */
   requireUnfiltered?: boolean;
+  /**
+   * The head saved after an earlier successful check (`sinceHeadFromVerification(result)`, a
+   * `[rowId, entryHash, signedAt]` tuple, or the JSON of `sinceHeadToJson`): this export must
+   * still hold the event row with that id and hash, its head must not be dated before the saved
+   * one and it must bind its content, else `"not_a_continuation"`. It pins that one row; unlike
+   * `previous` it does not bind the bytes of the earlier rows. A malformed one:
+   * `ValidationError`.
+   */
+  sinceHead?: SinceHeadLike;
+  /**
+   * Fail a head signed longer than this many milliseconds ago as `"stale_head"`. A positive
+   * finite number, else `ValidationError`.
+   */
+  maxAgeMs?: number;
 }
 
 /** Why `requireUnfiltered` refuses `head`: filtered, or no completeness marker at all. */
@@ -171,6 +203,7 @@ function fileReason(
   head: HeadVerification,
   record: HeadRecord,
   allowUnchained: boolean,
+  sinceOk: boolean | null,
 ): ExportReason | null {
   if (scan.malformedLine !== null) return "malformed_row";
   if (scan.misplacedLine !== null) return "misplaced_trailer";
@@ -179,7 +212,7 @@ function fileReason(
   if (scan.lastHash !== head.entryHash) return "head_mismatch";
   if (scan.firstBreak !== null && !headIsFiltered(record)) return "chain_break";
   if (scan.unchained > 0 && !allowUnchained) return "unchained_rows";
-  if (scan.previousOk === false) return "not_a_continuation";
+  if (scan.previousOk === false || sinceOk === false) return "not_a_continuation";
   return null;
 }
 
@@ -203,6 +236,7 @@ function noTrailerResult(scan: ExportScan, publicKey: string | Uint8Array): Expo
     unfiltered: false,
     previousRows: null,
     newRows: null,
+    sinceOk: null,
   };
 }
 
@@ -227,6 +261,10 @@ export interface ExportChecks {
   expectedOrg: OrgCheck;
   requireUnfiltered: boolean;
   requireContentBound: boolean;
+  /** The watch that read the same lines, for `sinceHead`. */
+  since?: SinceWatch | null;
+  /** Fail a head signed longer ago than this many milliseconds as `"stale_head"`. */
+  maxAgeMs?: number | undefined;
 }
 
 /**
@@ -243,11 +281,18 @@ export function exportResult(
   checks: ExportChecks,
 ): ExportVerification {
   const { allowUnchained, expectedOrg, requireUnfiltered, requireContentBound } = checks;
+  checkMaxAge(checks.maxAgeMs);
   const record = scan.head;
   if (record === null) return noTrailerResult(scan, publicKey);
-  const head = checkHead(record, publicKey, expectedOrg, requireContentBound);
+  const head = applyMaxAge(
+    checkHead(record, publicKey, expectedOrg, requireContentBound),
+    checks.maxAgeMs,
+  );
+  const sinceOk = checks.since ? checks.since.continues(head.signedAt, headBinding(record) !== null) : null;
   let reason: ExportReason | null = head.reason;
-  if (head.ok) reason = contentReason(scan, record) ?? fileReason(scan, head, record, allowUnchained);
+  if (head.ok) {
+    reason = contentReason(scan, record) ?? fileReason(scan, head, record, allowUnchained, sinceOk);
+  }
   const filtered = headIsFiltered(record);
   if (reason === null && requireUnfiltered) reason = completenessReason(record);
   const continued = scan.previousOk !== null && reason === null;
@@ -270,6 +315,7 @@ export function exportResult(
     unfiltered: headIsUnfiltered(record),
     previousRows: continued ? scan.previousLines : null,
     newRows: continued ? scan.lineCount - scan.previousLines : null,
+    sinceOk: head.ok ? sinceOk : null,
   };
 }
 
@@ -315,11 +361,16 @@ export async function verifyExport(
   options: VerifyExportOptions = {},
 ): Promise<ExportVerification> {
   const expectedOrg = orgOrWarn(options, "verifyExport");
-  const scan = await scanExport(lines, options.previous ?? null);
+  checkMaxAge(options.maxAgeMs);
+  const since =
+    options.sinceHead === undefined ? null : new SinceWatch(coerceSinceHead(options.sinceHead));
+  const scan = await scanExport(since === null ? lines : since.watch(lines), options.previous ?? null);
   return exportResult(scan, publicKey, {
     allowUnchained: options.allowUnchained ?? false,
     expectedOrg,
     requireUnfiltered: options.requireUnfiltered ?? false,
     requireContentBound: options.requireContentBound ?? true,
+    since,
+    maxAgeMs: options.maxAgeMs,
   });
 }

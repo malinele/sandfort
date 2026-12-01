@@ -2371,8 +2371,12 @@ read-only (read-write is a 403; a delete is a 403 too, &quot;volume &lt;id&gt; i
 a volume the key cannot see at all is a 404). See &quot;Sharing a class dataset
 read-only&quot; under &quot;Course and grader walkthrough&quot;.</p>
 <p><strong>Mount it read-write or read-only.</strong> A sandbox takes up to 16 mounts at create time. Each is a
-<code>volume_id</code>, a <code>mount_path</code> and an optional <code>read_only</code> flag (default <code>false</code>). The sandbox view
-lists them under <code>volumes</code>, with <code>read_only</code> on each:</p>
+<code>volume_id</code>, a <code>mount_path</code> and an optional <code>read_only</code> flag (default <code>false</code>). A sandbox mounts
+each volume at most once and each path at most once. A create that names the same <code>volume_id</code>
+at two paths, in one mode or in two, answers 422 <code>UNPROCESSABLE</code> with the message <code>a volume can be mounted only once per sandbox</code> and the repeated ids in <code>details.volume_ids</code>. A repeated
+<code>mount_path</code> answers 422 with <code>details.mount_paths</code>, also when it repeats one volume, because the
+path check runs first. The sandbox view lists the mounts under
+<code>volumes</code>, with <code>read_only</code> on each:</p>
 <div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 53" data-copy>Copy</button></div><pre class="code"><code>sandfort sandbox create analysis --wait --mount &lt;volume-id&gt;:/data:ro --mount &lt;out-id&gt;:/out</code></pre></div>
 <div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 54" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import VolumeMount
 
@@ -3069,7 +3073,7 @@ names of a sandbox create. Another is the environment variable names of the tool
 take an environment: process exec, code run, sessions and PTY. The last is the reserved label
 names of a create, with the message <code>label names starting with ... are reserved</code>. Other
 <code>UNPROCESSABLE</code> answers use their own keys, for example <code>field</code>, <code>path</code>, <code>requested</code> and
-<code>available</code> (an isolation tier), <code>mount_paths</code> or <code>supported</code>.</li>
+<code>available</code> (an isolation tier), <code>mount_paths</code>, <code>volume_ids</code> or <code>supported</code>.</li>
 </ul>
 <p>Other answers that a client meets:</p>
 <ul>

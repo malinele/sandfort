@@ -15,7 +15,6 @@ from sandfort_sdk.audit_export import (
     REASON_MALFORMED_ROW,
     REASON_MISPLACED_TRAILER,
     REASON_NO_TRAILER,
-    REASON_NOT_A_CONTINUATION,
     REASON_ORG_MISMATCH,
     REASON_TRUNCATED,
     REASON_UNCHAINED,
@@ -25,6 +24,7 @@ from sandfort_sdk.audit_head import (
     REASON_FUTURE,
     REASON_NOT_CONTENT_BOUND,
 )
+from sandfort_sdk.audit_since_head import REASON_NOT_A_CONTINUATION, REASON_STALE_HEAD
 
 REASONS = {
     "unsigned": "the head carries no Ed25519 signature",
@@ -47,7 +47,11 @@ REASONS = {
     REASON_FIRST_ROW_MISMATCH: "the first event line is not the first_row_id the signed head binds",
     REASON_ORG_MISMATCH: "a row's org_id is not the org_id of the signed head",
     REASON_NOT_A_CONTINUATION: "the event lines of the --previous export are not an exact "
-    "prefix of this export's event lines",
+    "prefix of this export's event lines, or the row saved for --since-head is not in this "
+    "export with the same hash, this head is dated earlier than the saved one, or it binds "
+    "no content",
+    REASON_STALE_HEAD: "the signature and signed_at verify, but the head was signed longer ago "
+    "than --max-age",
     REASON_MALFORMED_ROW: "a line is not a JSON object with a text id, occurred_at, org_id and "
     "action, the hash and prev_hash keys (text or null), is not valid UTF-8, is nested too "
     "deeply, or is longer than 1 MiB",

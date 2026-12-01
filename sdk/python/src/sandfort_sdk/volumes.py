@@ -253,9 +253,10 @@ class Volumes:
     def export(self, volume_id: str, path: PathArg) -> int:
         """Stream a volume to ``path`` as a gzipped tar; returns the bytes written.
 
-        The body is written in chunks, never held in memory; a failed download removes the
-        partial file. A volume a running sandbox mounts can be exported, but it is read while
-        the sandbox may still write, so the archive is not a point-in-time copy.
+        Chunks go to a 0600 temp file beside ``path``, renamed over it when complete: a failed
+        download keeps an existing file, a symlink at ``path`` is replaced (not written through),
+        and a device or FIFO is written in place. A volume a running sandbox mounts can be
+        exported, but it is read while the sandbox may still write: not a point-in-time copy.
         """
         response = self._transport.open_stream(
             "GET", export_path(volume_id), headers=_ARCHIVE_HEADERS,

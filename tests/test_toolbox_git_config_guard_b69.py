@@ -187,7 +187,8 @@ async def test_clean_repo_pushes_with_the_preflight_first(
 
     await post_git(client, key, sandbox_id, "push", bound(branch="main"))
 
-    lookup, check, mkdir, write, run, remove, update = handler.seen
+    lookup, check, dropped, mkdir, write, run, remove, update = handler.seen
+    assert subcommand(dropped.argv) == "update-ref"  # B109: tracking ref deleted first
     assert subcommand(lookup.argv) == "remote"
     listing = ["git", "-C", REPO, "config", "--list", "--no-includes", "-z"]
     assert list(check.argv) == [*ISOLATE, *listing]

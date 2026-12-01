@@ -7,7 +7,13 @@ without a ref sends whatever the repository's ``push.default`` picks, and neithe
 plain branch name, and the refspecs are explicit: a push sends
 ``refs/heads/<b>:refs/heads/<b>`` and is followed, after the askpass helper is gone, by
 ``git update-ref --no-deref refs/remotes/<remote>/<b> refs/heads/<b>``. A pull fetches
-``+refs/heads/<b>:refs/remotes/<remote>/<b>``. A remote given as a url has no tracking ref.
+``+refs/heads/<b>:refs/remotes/<remote>/<b>``. Before either one the tracking ref is deleted
+without following it (``git update-ref --no-deref -d``, B120 for the pull, B109 for the push:
+git 2.56 and newer update the tracking ref of the one configured remote whose push url equals
+the pushed url, through a symref), so a symbolic ref planted there before the call cannot make
+the fetch or push move another branch (a process still running in the sandbox can plant it
+again between the delete and the call, the live-process class, B13). A remote given as a url
+has no tracking ref.
 Calls without ``remote_url`` keep handing git the remote name and the branch as given.
 """
 
@@ -113,3 +119,15 @@ class SyncTarget:
             return None
         update = ["update-ref", "--no-deref", tracking, f"refs/heads/{self.branch}"]
         return isolated([GIT, "-C", repo, *HARDENING_OVERRIDES, *update])
+
+    def tracking_delete_argv(self, action: str, repo: str) -> list[str] | None:
+        """Before a push or pull, delete the tracking ref (never through a symref).
+
+        A pull fetches into it. Git 2.56 and newer also update it during a push to a url that
+        is the push url of exactly one configured remote, through a symref (B109).
+        """
+        tracking = self._tracking_ref()
+        if tracking is None:
+            return None
+        delete = ["update-ref", "--no-deref", "-d", tracking]
+        return isolated([GIT, "-C", repo, *HARDENING_OVERRIDES, *delete])

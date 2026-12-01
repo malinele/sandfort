@@ -24,6 +24,13 @@ from sandfort_sdk.audit_head import (
     parse_head,
 )
 from sandfort_sdk.audit_org import AnyOrg, ExpectedOrg, check_expected_org
+from sandfort_sdk.audit_since_head import (
+    SinceHeadLike,
+    SinceWatch,
+    apply_max_age,
+    check_max_age,
+    coerce_since_head,
+)
 
 
 class AuditVerifyMixin:
@@ -55,6 +62,7 @@ class AuditVerifyMixin:
         *,
         expected_org_id: ExpectedOrg = None,
         require_content_bound: bool = True,
+        max_age_s: float | None = None,
     ) -> HeadVerification:
         """Check the Ed25519 signature of an export's ``audit_head`` line.
 
@@ -79,18 +87,23 @@ class AuditVerifyMixin:
         A signed, dated head without a content binding (beta.65 and beta.66) returns
         ``ok=False`` with reason ``"not_content_bound"`` unless ``require_content_bound=False``.
 
+        ``max_age_s`` (a positive finite number of seconds) fails a head signed longer ago as
+        ``"stale_head"``; it is checked after the other head reasons.
+
         Contract change: ``public_key`` has no default and is required (a call without it is a
         ``TypeError``), so the caller always names the trust anchor.
         """
+        check_max_age(max_age_s)
         check_expected_org(expected_org_id)
         parse_head(head_line)
         key = self._trusted(public_key)
-        return check_head(
+        result = check_head(
             head_line,
             key,
             expected_org_id=self._org(expected_org_id),
             require_content_bound=require_content_bound,
         )
+        return apply_max_age(result, max_age_s)
 
     def verify_export(
         self,
@@ -102,6 +115,8 @@ class AuditVerifyMixin:
         expected_org_id: ExpectedOrg = None,
         require_unfiltered: bool = False,
         require_content_bound: bool = True,
+        since_head: SinceHeadLike | None = None,
+        max_age_s: float | None = None,
     ) -> ExportVerification:
         """:func:`~sandfort_sdk.audit_export.verify_export`; ``public_key`` as for
         :meth:`verify_head` (``"status"`` is read after the file was scanned), and so are
@@ -125,9 +140,18 @@ class AuditVerifyMixin:
         ``request_id`` or ``outcome``) fails with ``"filtered_export"``, and a head without the
         ``unfiltered`` marker (signed before round 109) with ``"completeness_unknown"``, after
         the other checks.
+
+        ``since_head`` is the head saved after an earlier successful check (a
+        :class:`~sandfort_sdk.audit_since_head.SinceHead`, a ``(row_id, entry_hash, signed_at)``
+        tuple or a mapping): this export must still hold that row with that hash, be dated no
+        earlier and bind its content (``"not_a_continuation"`` otherwise). It pins one row; unlike
+        ``previous`` it does not bind the bytes of the earlier rows. ``max_age_s`` fails a head
+        signed longer ago as ``"stale_head"``.
         """
+        check_max_age(max_age_s)
         check_expected_org(expected_org_id)
-        scan = scan_export(lines, previous)
+        watch = None if since_head is None else SinceWatch(coerce_since_head(since_head))
+        scan = scan_export(lines if watch is None else watch.watch(lines), previous)
         key = self._trusted(public_key)
         return export_result(
             scan,
@@ -136,6 +160,8 @@ class AuditVerifyMixin:
             expected_org_id=self._org(expected_org_id),
             require_unfiltered=require_unfiltered,
             require_content_bound=require_content_bound,
+            since=watch,
+            max_age_s=max_age_s,
         )
 
 
@@ -168,6 +194,7 @@ class AsyncAuditVerifyMixin:
         *,
         expected_org_id: ExpectedOrg = None,
         require_content_bound: bool = True,
+        max_age_s: float | None = None,
     ) -> HeadVerification:
         """Check the Ed25519 signature of an export's ``audit_head`` line.
 
@@ -175,17 +202,19 @@ class AsyncAuditVerifyMixin:
         coroutine (``await`` it), because ``public_key="status"`` reads the key from
         ``GET /v1/status`` and the default org comes from ``GET /v1/auth/whoami``; an explicit
         key and an explicit org (or ``ANY_ORG``) make no request. ``public_key`` has no default
-        and is required, as on the sync facade.
+        and is required, as on the sync facade; so is ``max_age_s``.
         """
+        check_max_age(max_age_s)
         check_expected_org(expected_org_id)
         parse_head(head_line)
         key = await self._trusted(public_key)
-        return check_head(
+        result = check_head(
             head_line,
             key,
             expected_org_id=await self._org(expected_org_id),
             require_content_bound=require_content_bound,
         )
+        return apply_max_age(result, max_age_s)
 
     async def verify_export(
         self,
@@ -197,6 +226,8 @@ class AsyncAuditVerifyMixin:
         expected_org_id: ExpectedOrg = None,
         require_unfiltered: bool = False,
         require_content_bound: bool = True,
+        since_head: SinceHeadLike | None = None,
+        max_age_s: float | None = None,
     ) -> ExportVerification:
         """Same as :meth:`Audit.verify_export`, as a coroutine (``"status"`` reads the key from
         the server, and the default org comes from ``GET /v1/auth/whoami``). ``lines`` may also
@@ -208,13 +239,17 @@ class AsyncAuditVerifyMixin:
         last can be replaced by someone who rewrites ``prev_hash`` and ``hash``; check
         ``signed_at`` for an older export); a head that binds the content also fixes every event
         line. The row hashes are keyed: only ``sandfort audit verify`` or ``audit-verify``
-        proves them, and the full chain.
+        proves them, and the full chain. ``since_head`` and ``max_age_s`` as on the sync facade.
         """
+        check_max_age(max_age_s)
         check_expected_org(expected_org_id)
+        watch = None if since_head is None else SinceWatch(coerce_since_head(since_head))
         if isinstance(lines, AsyncIterable):
-            scan = await scan_export_async(lines, previous)
+            scan = await scan_export_async(
+                lines if watch is None else watch.watch_async(lines), previous
+            )
         else:
-            scan = scan_export(lines, previous)
+            scan = scan_export(lines if watch is None else watch.watch(lines), previous)
         key = await self._trusted(public_key)
         return export_result(
             scan,
@@ -223,4 +258,6 @@ class AsyncAuditVerifyMixin:
             expected_org_id=await self._org(expected_org_id),
             require_unfiltered=require_unfiltered,
             require_content_bound=require_content_bound,
+            since=watch,
+            max_age_s=max_age_s,
         )

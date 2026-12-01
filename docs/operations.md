@@ -1929,9 +1929,14 @@ cookie only from a query token. It also strips look-alikes that never authentica
 forwarding: the query parameter under another ASCII case or after a `;`, the cookie name with
 other case or spaces, a request header named like `Sandfort_Preview_Token` or
 `X-Sandfort-Preview-Token`, and the parameter inside a forwarded header such as an edge's copy
-of `$args`, percent-encoded separators included. A header that holds Go-escaped JSON or a
-doubly encoded URL keeps it, so do not have the edge copy such values into request headers. On
-an https preview origin (`SANDFORT_PUBLIC_PREVIEW_URL`) the
+of `$args`, percent-encoded separators included. The same holds when a header holds Go-escaped
+JSON (`&` written as `\u0026`) or a doubly encoded URL (`%253F`, `%2526`, `%253B`, `%253D`). Any
+other re-encoding of the header (for example base64, or a third round of percent encoding) keeps
+the look-alike, so do not have the edge copy such values into request headers. The proxy also
+drops a `Set-Cookie` from the app that uses the token cookie name `__Host-sandfort_preview_token`,
+in any ASCII letter case, so an app's `Set-Cookie` header cannot plant or clear a viewer's preview token cookie (script on
+the preview host can still set a cookie of that name for a viewer who has none, which at most
+logs that viewer out of the preview). On an https preview origin (`SANDFORT_PUBLIC_PREVIEW_URL`) the
 mint also returns `browser_url`, a link to `/__sandfort/preview` on the preview host with the
 token in the URL fragment. A browser never sends the fragment, so no request line or access log
 holds that token. The proxy answers that path itself, a page and then a POST that sets the
@@ -1945,7 +1950,19 @@ that a CDN reads instead of `Cache-Control` is dropped: any name that ends in `-
 CDN-read headers. On every answer, public sandboxes included, the proxy drops the app's
 `X-Accel-*` headers, so sandbox code cannot drive an nginx edge (`X-Accel-Redirect`,
 `X-Accel-Expires` and the rest). Only `X-Accel-Buffering: no` is relayed, so server-sent events
-still stream through nginx. Before any upstream connection the proxy answers 400
+still stream through nginx. The proxy is the first layer. On a self-hosted nginx edge in front
+of the preview host, add a second one so that a proxy bug or a deployment without this proxy
+version cannot let an app steer the edge. In the preview `server` or `location` block set:
+
+```
+proxy_ignore_headers X-Accel-Redirect X-Accel-Expires X-Accel-Limit-Rate X-Accel-Charset;
+```
+
+nginx then ignores those headers from the upstream. The list leaves out `X-Accel-Buffering` on
+purpose: the proxy relays `X-Accel-Buffering: no`, and nginx needs it to stop buffering
+server-sent events.
+
+Before any upstream connection the proxy answers 400
 `VALIDATION_ERROR` to a request target that is not a path starting with `/`, to a path with a
 `.` or `..` segment (percent-decoded, `;params` dropped, including a segment such as
 `..%2Fconfig`), and to a path under `/__sandfort/` other than the handoff path. A cache in front of the

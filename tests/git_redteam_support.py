@@ -84,12 +84,15 @@ class _Evil(http.server.BaseHTTPRequestHandler):
 
 class _Bound(http.server.BaseHTTPRequestHandler):
     root: str
+    log: list[dict[str, Any]]
 
     def log_message(self, *args: Any) -> None:
         return None
 
     def _any(self) -> None:
-        if _basic(self.headers.get("Authorization")) != f"{USERNAME}:{TOKEN}":
+        authed = _basic(self.headers.get("Authorization")) == f"{USERNAME}:{TOKEN}"
+        self.log.append({"path": urlsplit(self.path).path, "authed": authed})
+        if not authed:
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="bound"')
             self.send_header("Content-Length", "0")
@@ -142,8 +145,10 @@ class _Bound(http.server.BaseHTTPRequestHandler):
 class Servers:
     def __init__(self, srv: Path) -> None:
         self.evil_log: list[dict[str, Any]] = []
+        # Every request the bound server saw: its path and whether it carried the token.
+        self.bound_log: list[dict[str, Any]] = []
         evil = type("Evil", (_Evil,), {"log": self.evil_log})
-        bound = type("Bound", (_Bound,), {"root": str(srv)})
+        bound = type("Bound", (_Bound,), {"root": str(srv), "log": self.bound_log})
         self._servers = [
             http.server.ThreadingHTTPServer(("127.0.0.1", 0), bound),
             http.server.ThreadingHTTPServer(("127.0.0.1", 0), evil),
@@ -238,7 +243,7 @@ class World:
 
     def spy_script(self, name: str = "spy.sh", *, passthrough: bool = False) -> str:
         """An executable that stores the helper's answer for the bound host in ``marker``."""
-        prompt = f"Password for 'http://{USERNAME}@{self.servers.bound_hostport}': "
+        prompt = f"Password for 'http://{USERNAME}@{self.servers.bound_hostport}/acme/r.git': "
         path = self.root / "bin" / name
         path.parent.mkdir(exist_ok=True)
         tail = "cat\n" if passthrough else "exit 0\n"

@@ -269,7 +269,10 @@ Options:
 | `--any-org` | Accept a signed head of any org on purpose, for example to check another org's file. No note is printed. It cannot be combined with `--expect-org`. |
 | `--allow-legacy-head` | Accept a signed head that binds no content (an archived beta.65 or beta.66 export). Such a head binds only the last row, and the command notes that on stderr. |
 | `--previous` | An earlier export. Its rows must be an exact byte prefix of this file's rows. The command reports the count of new rows. |
-| `--head-only` | Check the signature alone. |
+| `--since-head` | A head saved by `--save-head`. This export must still hold the event row that head names, with the same hash, its own head must not be dated before the saved one, and its head must bind the content. Otherwise the check fails with `not_a_continuation`. It needs the saved file, not the earlier export. It pins that one row only. Unlike `--previous` it does not bind the bytes of the earlier rows. |
+| `--save-head` | After a passing check, write the head (row id, entry hash, `signed_at`, org) to this file for the next `--since-head`. The file is replaced, and nothing is written when a check fails. |
+| `--max-age` | Fail a head signed longer ago as `stale_head`. A duration: seconds, or a number with `s`, `m`, `h` or `d` (`90`, `15m`, `6h`, `2d`). |
+| `--head-only` | Check the signature alone. `--since-head` needs the rows and cannot be combined with it. |
 | `--require-complete` | Pass only a head marked `unfiltered`. An export marked `filtered` fails with `filtered_export`, and a head with neither marker (an older server) fails with `completeness_unknown`. Use it when you need the complete log. |
 | `--allow-unchained` | Accept rows without hashes. |
 
@@ -286,7 +289,7 @@ Verify the file byte for byte as downloaded. A copy with changed line endings fa
 | 1 | Another CLI failure, for example a request that failed. |
 
 Reasons that exit 3 can name: `unsigned`, `signature`, `key_mismatch`, `undated`,
-`future_signed_at`, `expected_org_mismatch`, `not_content_bound` (a signed head that binds no
+`future_signed_at`, `stale_head`, `expected_org_mismatch`, `not_content_bound` (a signed head that binds no
 content, without `--allow-legacy-head`), `truncated`, `head_mismatch`, `chain_break`,
 `content_mismatch`, `count_mismatch`, `first_row_mismatch`, `org_mismatch`, `not_a_continuation`,
 `malformed_row`, `misplaced_trailer`, `unchained_rows`, `no_trailer` (event rows with no trailer
@@ -348,7 +351,15 @@ It does not prove:
 - **That the export is the newest.** An older genuine export still verifies. Read `signed_at`, ask
   for a fresh export, and use `--previous` to show that a later export extends an earlier one. A
   `to` in the past gives a fresh `signed_at` over an older window, so also check that the head is
-  marked `unfiltered`.
+  marked `unfiltered`. Two options make this one call each. `--max-age 1h` fails a head signed
+  longer ago as `stale_head`, so an old genuine export cannot pass as a fresh one. `--save-head
+  head.json` after a passing check and `--since-head head.json` on the next export fail with
+  `not_a_continuation` when the saved head row is missing, its hash differs, the new head is dated
+  before the saved one, or the new head binds no content. `--since-head` is the lighter pin. It
+  binds the literal id and hash of one row and not the bytes of the earlier rows, so a rewrite of
+  earlier rows that keeps those two fields passes it. `--previous` catches that rewrite with its
+  byte-prefix check, so keep `--previous` as the stronger evidence. Neither option proves the keyed
+  row hashes, and the clock of the machine that runs the check decides the age.
 - **Completeness of a filtered export.** Any of `from`, `to`, `request_id` or `outcome` marks the
   export `filtered`, and the CLI then prints the bounds and says that the file is not the complete
   log. Run `verify-head --require-complete` to fail such a file with reason `filtered_export`. A
@@ -452,7 +463,9 @@ To pull events into your own store, poll:
   a row you already read, so keep the set of ids seen in the overlap instead of a single last id.
   Use the same filters and `order` on every page.
 - For evidence, take a full `sandfort audit export` on a schedule, run `verify-head` with your
-  pinned key and `--previous` on the earlier file, and keep both. The export has no pagination, and
+  pinned key and `--previous` on the earlier file (or the lighter `--since-head` on the head you
+  saved with `--save-head`, which needs no earlier file), and keep both. The export has no
+  pagination, and
   the server reads the whole chain of the organization on each call (the `from` and `to` filters are
   applied after the read). This page has no measured timing, so test one export at a quiet time
   before you schedule them.
@@ -481,6 +494,29 @@ print(result.ok, result.reason)
 
 `result.ok` is true when every check passed. Otherwise `result.reason` carries one of the reasons
 listed above. Pass `previous=` with an earlier export to check that this one extends it.
+
+To check against a saved head instead of the whole earlier file, build it from a passing result and
+pass it next time. `max_age_s` fails an old head as `stale_head`. `since_head` pins one row, so
+`previous=` stays the stronger evidence:
+
+```python
+from sandfort_sdk import SinceHead, verify_export
+
+first = verify_export(body, "<pinned public key>", expected_org_id="<org id>")
+saved = SinceHead.from_verification(first).to_dict()  # JSON-ready: keep it
+
+later = verify_export(
+    new_body,
+    "<pinned public key>",
+    expected_org_id="<org id>",
+    since_head=SinceHead.from_dict(saved),
+    max_age_s=3600,
+)
+```
+
+The TypeScript SDK has the same options as `sinceHead` and `maxAgeMs` (milliseconds) on
+`verifyExport`, with `sinceHeadFromVerification(result)` and `sinceHeadToJson`. The JSON has the
+same keys (`row_id`, `entry_hash`, `signed_at`) in both SDKs and in the file of `--save-head`.
 
 Without `expected_org_id` the function still checks no org, but it emits an `UnboundOrgWarning`.
 From sandfort-sdk 0.2.0 the argument is required. Pass `expected_org_id=ANY_ORG` (from
@@ -519,7 +555,9 @@ This page does not answer these, so ask:
 - [ ] For the complete log, the export was taken without `--from`, `--to`, `--request-id` or
       `--outcome` and `verify-head --require-complete` exited 0. A file from an older server fails
       with `completeness_unknown`, so take a new export.
-- [ ] A later export verifies with `--previous` against an earlier one.
+- [ ] A later export verifies with `--previous` against an earlier one (the stronger evidence), or
+      with `--since-head` against the head saved by `--save-head` (a lighter pin of one row), and
+      `--max-age` is set to the age you accept.
 - [ ] The operator showed you a `sandfort audit verify` run on the server and the chain is not
       broken, or each finding is explained. Count this as the operator's statement, not your own
       proof.

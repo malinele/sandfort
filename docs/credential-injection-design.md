@@ -273,7 +273,7 @@ these names are refused. On terminated hosts:
 
 Today: per call, the caller sends `credential` (`src/sandfort/api/schemas/toolbox_git.py:19`), the
 git service wraps the one git exec in `ephemeral_askpass` (`src/sandfort/toolbox/git.py:360`), and
-the helper answers only password prompts for the remote's host (`git_credentials.py:12-17`).
+the helper answers only password prompts for the remote's host and path (`git_credentials.py`, path-bound since round 113).
 
 Proposed, for an allowlisted sandbox whose remote host is listed in `egress_tls`:
 

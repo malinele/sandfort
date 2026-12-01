@@ -245,8 +245,9 @@ stop, delete or reset of the sandbox, a failed attempt, and output over 256 KiB 
   256 MiB (268435456 bytes): a larger one raises `PayloadTooLarge` before any request is sent
   (`details["limit_bytes"]`, `details["size_bytes"]`), and the server answers the same 413
   before it reads the body.
-- `download_file(path, range=None)` streams chunks, `read_bytes(path, range=None)` returns the
-  whole file. `range=(start, end)` reads only those bytes (`end` inclusive, `None` for "to the
+- `download_file(path, range=None)` streams chunks, `read_bytes(path, range=None, max_bytes=None)`
+  returns the whole file. `max_bytes` caps the size: a larger file stops the read and raises
+  `InvalidResponseError`. `range=(start, end)` reads only those bytes (`end` inclusive, `None` for "to the
   end"); a start at or past the end of the file raises `ApiError` with status 416, and so does
   any range on an empty file (read an empty file without a range).
 - `download_dir(path)` streams a directory as an uncompressed tar archive.
@@ -353,7 +354,10 @@ Snapshot states are `pending`, `ready`, `error` and `deleting`. Related calls on
 
 `client.export_snapshot(snapshot_id, path)` (also `client.snapshots.export`) streams a `ready`
 snapshot to a file as an image tar and returns the byte count. The body is written in chunks,
-never held in memory, and a failed download removes the partial file. Load the tar with
+never held in memory, into a 0600 temporary file next to the target that replaces it only when the
+download is complete: a failed download leaves an existing file as it was and no partial file, and a
+symlink at `path` is replaced, not written through (a device or FIFO such as `/dev/stdout` is
+written in place, and a directory raises `IsADirectoryError`). Load the tar with
 `docker load -i <path>`. A snapshot that is not `ready` raises `InvalidState`.
 
 ## Volumes

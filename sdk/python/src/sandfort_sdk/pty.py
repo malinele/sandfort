@@ -126,11 +126,15 @@ def _closed_error(exc: ConnectionClosed) -> SandfortSDKError | None:
         return Unauthorized("pty connect token was rejected (expired, invalid or already used)")
     if isinstance(exc, ConnectionClosedOK) or exit_code_from_close(code) is not None:
         return None  # the terminal ended (4000 + n carries the exit code n)
-    return TransportError(f"pty websocket closed abnormally: {exc}")
+    return TransportError(
+        f"pty websocket closed abnormally: {exc}", cause_type=type(exc).__name__
+    )
 
 
 def _send_error(exc: ConnectionClosed) -> SandfortSDKError:
-    return _closed_error(exc) or TransportError("pty websocket is closed")
+    return _closed_error(exc) or TransportError(
+        "pty websocket is closed", cause_type=type(exc).__name__
+    )
 
 
 def _as_bytes(message: str | bytes) -> bytes:
@@ -174,7 +178,10 @@ class PtySession:
         try:
             self._websocket.send(bytes(data))
         except ConnectionClosed as exc:
-            raise _send_error(exc) from None
+            error = _send_error(exc)
+        else:
+            return
+        raise error  # outside the except block: no websockets error in __context__
 
     def __iter__(self) -> Iterator[bytes]:
         """Terminal output until the terminal ends (normal close) or the socket fails."""
@@ -186,8 +193,10 @@ class PtySession:
                 error = _closed_error(exc)
                 if error is None:
                     return
-                raise error from None
-            yield _as_bytes(message)
+            else:
+                yield _as_bytes(message)
+                continue
+            raise error  # outside the except block: no websockets error in __context__
 
     def resize(self, rows: int, cols: int) -> PtyInfo:
         return self._pty.resize(self.id, rows, cols)
@@ -228,7 +237,10 @@ class AsyncPtySession:
         try:
             await self._websocket.send(bytes(data))
         except ConnectionClosed as exc:
-            raise _send_error(exc) from None
+            error = _send_error(exc)
+        else:
+            return
+        raise error  # outside the except block: no websockets error in __context__
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         while True:
@@ -239,8 +251,10 @@ class AsyncPtySession:
                 error = _closed_error(exc)
                 if error is None:
                     return
-                raise error from None
-            yield _as_bytes(message)
+            else:
+                yield _as_bytes(message)
+                continue
+            raise error  # outside the except block: no websockets error in __context__
 
     async def resize(self, rows: int, cols: int) -> PtyInfo:
         return await self._pty.resize(self.id, rows, cols)

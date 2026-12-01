@@ -30,6 +30,7 @@ HANDOFF_PATH = "/__sandfort/preview"  # reserved on preview hosts, answered by t
 # __Host- makes browsers accept the cookie only with Secure, Path=/ and no Domain, so a sibling
 # host on the parent domain cannot overwrite it; an unprefixed cookie of that name is ignored.
 COOKIE_NAME = f"__Host-{TOKEN_PARAM}"
+_HOST_PREFIX = "__host-"
 # Cookie names (trimmed, ASCII lower case) that are dropped before forwarding. Only COOKIE_NAME,
 # named exactly, authenticates.
 _COOKIE_LOOK_ALIKES = frozenset({COOKIE_NAME.lower(), TOKEN_PARAM})
@@ -96,14 +97,18 @@ class InMemoryPreviewTokenStore:
         return grant
 
 
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
 def ascii_lower(name: str) -> str:
     """``name`` with only its ASCII letters lower cased.
 
     ``str.lower`` folds some non-ASCII letters to ASCII ones (the Kelvin sign to ``k``), which
     the header side, an edge or an app would not do. This fold never makes a non-ASCII name
-    equal an ASCII one.
+    equal an ASCII one, and it still folds the ASCII letters of a name that also holds
+    non-ASCII ones (a `__HOST-` prefix before a non-ASCII tail).
     """
-    return name.lower() if name.isascii() else name
+    return name.translate(_ASCII_LOWER)
 
 
 def is_token_look_alike(name: str) -> bool:
@@ -187,6 +192,22 @@ def token_cookie(token: str, *, secure: bool = True) -> str | None:
         return None
     del secure
     return f"{COOKIE_NAME}={token}; Path=/; Secure; HttpOnly; SameSite=Lax"
+
+
+def is_token_set_cookie(set_cookie: bytes) -> bool:
+    """Whether an upstream ``Set-Cookie`` value names the token cookie (``COOKIE_NAME``).
+
+    The name is compared trimmed and in ASCII letter case folded, like the cookie side of
+    ``split_cookie_token``. A nameless cookie (``=__Host-...=x``) whose value starts with the
+    ``__Host-`` prefix counts too, because a browser that stores it sends the value back as a
+    cookie of that name. The proxy's own cookie is the only one that may carry that name, so an
+    app's ``Set-Cookie`` header cannot plant or clear a viewer's preview token.
+    """
+    name, _, value = set_cookie.partition(b";")[0].decode("latin-1").partition("=")
+    name, value = ascii_lower(name.strip()), ascii_lower(value.strip())
+    if not name:
+        return value.startswith(_HOST_PREFIX)
+    return name == COOKIE_NAME.lower()
 
 
 def strip_cookie_domain(set_cookie: bytes) -> bytes:

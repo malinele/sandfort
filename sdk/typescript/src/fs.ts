@@ -8,6 +8,15 @@ import { USER_AGENT } from "./version.js";
 import { InvalidResponseError, ValidationError } from "./errors.js";
 import { isRecord, parseJson, replyError } from "./reply.js";
 import {
+  checkMaxBytes,
+  readDownload,
+  streamDownload,
+  TAR_MEDIA_TYPE,
+  tooLarge,
+  type DownloadOptions,
+} from "./fs-download.js";
+import { rememberStreamSignal } from "./stream-failure.js";
+import {
   deleteResultFromPayload,
   dirListingFromPayload,
   mkdirResultFromPayload,
@@ -38,7 +47,8 @@ import {
   type TransportOptions,
 } from "./transport.js";
 
-export const TAR_MEDIA_TYPE = "application/x-tar";
+export { TAR_MEDIA_TYPE };
+export type { DownloadOptions };
 const OCTET_STREAM = "application/octet-stream";
 const JSON_MEDIA_TYPE = "application/json";
 export const DEFAULT_FILE_MODE = "644";
@@ -94,11 +104,6 @@ function byteSize(data: UploadData): number {
   return data instanceof Uint8Array ? data.byteLength : data.size;
 }
 
-function mediaType(response: Response): string {
-  const header = response.headers.get("content-type") ?? "";
-  return (header.split(";")[0] ?? "").trim().toLowerCase();
-}
-
 /** Raw-body requests (uploads and downloads) that the JSON `Transport` does not carry. */
 export class BinaryChannel {
   readonly #baseUrl: string;
@@ -126,17 +131,7 @@ export class BinaryChannel {
     request: BinaryRequest,
     read: (response: Response) => Promise<T>,
   ): Promise<T> {
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${this.#apiKey}`,
-      Accept: request.accept,
-      "User-Agent": USER_AGENT,
-    };
-    const init: RequestInit = { method, headers };
-    if (request.body !== undefined) {
-      headers["Content-Type"] = OCTET_STREAM;
-      init.body = request.body;
-    }
-    const url = `${this.#baseUrl}${path}${buildQuery(request.query)}`;
+    const { init, headers, url } = this.#prepare(method, path, request);
     return withResilience({
       policy: withCallOptions(this.#policy, request),
       method,
@@ -156,6 +151,52 @@ export class BinaryChannel {
     });
   }
 
+  /**
+   * Send and hand back the live response of a successful reply, its body unread. Only the wait
+   * for the response head runs inside the resilience wrapper; the per-call timeout keeps
+   * bounding the body while the caller reads it. A non-2xx reply is raised as its typed error.
+   */
+  async open(method: string, path: string, request: BinaryRequest): Promise<Response> {
+    const { init, headers, url } = this.#prepare(method, path, request);
+    const { response, text } = await withResilience<{ response: Response; text?: string }>({
+      policy: withCallOptions(this.#policy, request),
+      method,
+      path,
+      headers,
+      signal: request.signal,
+      run: async (signal) => {
+        const reply = await this.#fetch(url, { ...init, signal });
+        rememberStreamSignal(reply, signal);
+        if (reply.ok) return { value: { response: reply } };
+        const replyText = await reply.text();
+        return {
+          value: { response: reply, text: replyText },
+          hint: retryHint(reply.status, replyText, reply.headers),
+        };
+      },
+    });
+    if (text !== undefined) throw replyError(parseJson(text), response);
+    return response;
+  }
+
+  #prepare(
+    method: string,
+    path: string,
+    request: BinaryRequest,
+  ): { init: RequestInit; headers: Record<string, string>; url: string } {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.#apiKey}`,
+      Accept: request.accept,
+      "User-Agent": USER_AGENT,
+    };
+    const init: RequestInit = { method, headers };
+    if (request.body !== undefined) {
+      headers["Content-Type"] = OCTET_STREAM;
+      init.body = request.body;
+    }
+    return { init, headers, url: `${this.#baseUrl}${path}${buildQuery(request.query)}` };
+  }
+
   /** Send and unwrap the JSON envelope of the reply. */
   async sendForData(method: string, path: string, request: BinaryRequest): Promise<unknown> {
     const { response, text } = await this.send(method, path, request, async (reply) => ({
@@ -164,21 +205,6 @@ export class BinaryChannel {
     }));
     return envelopeData(parseJson(text), response);
   }
-}
-
-/** What a download attempt read: an error body, a tar stream that was dropped, or the file. */
-type DownloadReply =
-  | { kind: "error"; response: Response; text: string }
-  | { kind: "tar" }
-  | { kind: "file"; bytes: Uint8Array };
-
-async function readDownload(response: Response): Promise<DownloadReply> {
-  if (!response.ok) return { kind: "error", response, text: await response.text() };
-  if (mediaType(response) === TAR_MEDIA_TYPE) {
-    await response.body?.cancel();
-    return { kind: "tar" };
-  }
-  return { kind: "file", bytes: new Uint8Array(await response.arrayBuffer()) };
 }
 
 /** Filesystem calls of one sandbox; `toolboxPath` is `/v1/sandboxes/{id}/toolbox`. */
@@ -259,20 +285,45 @@ export class Fs {
     return uploadResultFromPayload(reply);
   }
 
-  /** Download a whole file into memory; a directory path is rejected (it arrives as tar). */
-  async downloadFile(path: string, call: CallOptions = {}): Promise<Uint8Array> {
+  /**
+   * Download a whole file into memory; a directory path is rejected (it arrives as tar).
+   * `maxBytes` caps the size: a larger file rejects with `InvalidResponseError` and the body
+   * is cancelled. For big files prefer `downloadFileStream`.
+   */
+  async downloadFile(path: string, options: DownloadOptions = {}): Promise<Uint8Array> {
+    const maxBytes = checkMaxBytes(options.maxBytes);
     const route = this.#path("download");
     const reply = await this.#binary.send(
       "GET",
       route,
-      { query: { path }, accept: "*/*", ...callArgs(call) },
-      readDownload,
+      { query: { path }, accept: "*/*", ...callArgs(options) },
+      (response) => readDownload(response, maxBytes),
     );
     if (reply.kind === "error") throw replyError(parseJson(reply.text), reply.response);
     if (reply.kind === "tar") {
       throw new InvalidResponseError(`'${path}' is not a file: server sent '${TAR_MEDIA_TYPE}'`);
     }
+    if (reply.kind === "too-large") throw tooLarge(path, maxBytes ?? 0, reply.response);
     return reply.bytes;
+  }
+
+  /**
+   * Download a file as an async stream of chunks; the request is sent on the first read.
+   * Stopping early, aborting and reading to the end all cancel the body. `maxBytes` ends the
+   * stream with `InvalidResponseError` once the running total passes it. A directory path is
+   * rejected. The per-call `timeoutMs` bounds the whole transfer, body included.
+   */
+  async *downloadFileStream(
+    path: string,
+    options: DownloadOptions = {},
+  ): AsyncGenerator<Uint8Array, void, undefined> {
+    const maxBytes = checkMaxBytes(options.maxBytes);
+    const response = await this.#binary.open("GET", this.#path("download"), {
+      query: { path },
+      accept: "*/*",
+      ...callArgs(options),
+    });
+    yield* streamDownload(response, path, options, maxBytes);
   }
 
   #path(tail: string): string {

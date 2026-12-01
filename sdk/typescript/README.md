@@ -258,8 +258,9 @@ git config names for the remote, and without recursing into submodules. That is 
 before the call, not a guarantee: any credential handed to a sandbox is disclosed to the code
 running there. Code in the sandbox can read the token while the call runs, replace `git`, change
 the repository config after the check, run a `filter.*` command during a `pull` with the token in
-reach, or keep running and wait for the next credentialed call. A partial clone's promisor remote
-at another path on the same host can also receive the token. Treat every token you send as given
+reach, or keep running and wait for the next credentialed call. The helper answers only git's
+prompt for the bound path, so a partial clone's promisor remote at another path on the same host
+gets no token. A submodule checkout cannot be pushed or pulled with a credential (422). Treat every token you send as given
 to the sandbox code. Without `remoteUrl` the SDK throws before any request; without a credential
 `remoteUrl` is optional. `branch` is required with `remoteUrl`: it must be a plain branch name
 (a refspec, a full ref such as `refs/heads/main`, or `HEAD` answers 422), and a tag name fails

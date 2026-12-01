@@ -12,14 +12,16 @@ Every exec here runs with ``PINNED_EXEC_ENV`` (Docker's default ``PATH``, empty 
 loader names), so the ``sh`` and ``cat`` that receive the script on stdin, and ``mkdir`` and
 ``rm``, come from the system directories and not from a ``PATH`` the sandbox set (B117).
 
-The script answers only git's exact password prompt for the expected host, with the
-caller's username or with none (for a clone, also with the username written in the clone
-url). Each prompt is baked in as a fully quoted literal, with no wildcard. Every other
-prompt, including username prompts, prompts for other hosts and prompts with extra text,
-prints nothing and exits non-zero. The username travels as ``credential.username`` config
-instead (see ``toolbox.git``). For push and pull the expected host comes from the caller's
-``remote_url``, never from the repository config inside the sandbox, and that config must
-name the same scheme, host and path (``require_same_target``).
+The script answers only git's exact password prompt for the expected host and path (every
+credentialed exec pins ``credential.useHttpPath=true``, so git puts the repository path in
+the prompt, B98), with the caller's username or with none (for a clone, also with the
+username written in the clone url). Each prompt is baked in as a fully quoted literal, with
+no wildcard. Every other prompt, including username prompts, prompts for other hosts or
+paths and prompts with extra text, prints nothing and exits non-zero. The username travels
+as ``credential.username`` config instead (see ``toolbox.git``). For push and pull the
+expected host comes from the caller's ``remote_url``, never from the repository config inside
+the sandbox, and that config must name the same scheme, host and path
+(``require_same_target``).
 
 Residual risk, stated plainly: any process inside the sandbox can still read the token
 file during the operation window, because the script (and so the token) lives in the
@@ -40,7 +42,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Protocol
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from sandfort.drivers.base import ExecRequest, ExecResult, SandboxDriver
 from sandfort.drivers.errors import DriverError
@@ -150,10 +152,37 @@ def require_same_target(resolved: str, expected: str) -> None:
         )
 
 
-def _prompt(scheme: str, host: str, username: str | None) -> str:
-    """Git's password prompt for ``scheme://[username@]host``, byte for byte."""
+def _prompt_path(url: str) -> str:
+    """The part after the host that git prints in a prompt with ``credential.useHttpPath=true``.
+
+    Git decodes percent escapes, drops leading and trailing slashes and keeps a query and a
+    fragment as written (checked on git 2.39), so ``/acme/r%20x.git/`` shows ``acme/r x.git``.
+    """
+    parts = urlsplit(url)
+    rest = urlunsplit(("", "", parts.path, parts.query, parts.fragment))
+    return unquote(rest).strip("/")
+
+
+def _lfs_paths(url: str) -> tuple[str, ...]:
+    """Prompt paths of the Git LFS API endpoint of the bound repository.
+
+    git-lfs derives it as ``<remote>/info/lfs``, or ``<remote>.git/info/lfs`` when the remote
+    has no ``.git`` suffix, and asks for its credential with that path in the prompt. A url
+    with a query or a fragment gets none: git-lfs builds its endpoint differently there.
+    """
+    parts = urlsplit(url)
+    base = unquote(parts.path).strip("/")
+    if parts.query or parts.fragment or not base:
+        return ()
+    if base.endswith(".git"):
+        return (f"{base}/info/lfs",)
+    return (f"{base}/info/lfs", f"{base}.git/info/lfs")
+
+
+def _prompt(scheme: str, host: str, username: str | None, path: str) -> str:
+    """Git's password prompt for ``scheme://[username@]host[/path]``, byte for byte."""
     user = "" if username is None else f"{username}@"
-    return f"Password for '{scheme}://{user}{host}': "
+    return f"Password for '{scheme}://{user}{host}{'/' + path if path else ''}': "
 
 
 def _url_username(url: str) -> tuple[str, ...]:
@@ -171,13 +200,18 @@ def _url_username(url: str) -> tuple[str, ...]:
 def render_askpass(credential: Credential, url: str) -> bytes:
     """The helper script: git calls it with the prompt text as ``$1``.
 
-    Only the exact prompts ``Password for '<scheme>://<host>': `` and the same with the
-    credential's username (or the username written in ``url``) are answered. Every case
-    pattern is fully quoted, so ``sh`` matches it literally.
+    Only the exact prompts ``Password for '<scheme>://<host>/<path>': `` and the same with the
+    credential's username (or the username written in ``url``) are answered, for the bound path
+    and for the same repository's Git LFS endpoint (``<path>/info/lfs``). The path is there
+    because every credentialed exec pins ``credential.useHttpPath=true`` (B98), so a promisor
+    remote or any other url at another path of the same host gets no answer. Every
+    case pattern is fully quoted, so ``sh`` matches it literally.
     """
     scheme, host = _target(url)
+    path = _prompt_path(url)
     names = dict.fromkeys((credential.username, *_url_username(url)))
-    prompts = [_prompt(scheme, host, None), *(_prompt(scheme, host, n) for n in names)]
+    paths = (path, *_lfs_paths(url))
+    prompts = [_prompt(scheme, host, name, one) for one in paths for name in (None, *names)]
     patterns = "|".join(_shell_quote(prompt) for prompt in prompts)
     lines = [
         "#!/bin/sh",

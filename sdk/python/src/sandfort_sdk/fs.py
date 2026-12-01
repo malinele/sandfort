@@ -12,6 +12,7 @@ from typing import Any, BinaryIO
 
 import httpx
 
+from sandfort_sdk._bounded_read import aread_limited, check_max_bytes, read_limited
 from sandfort_sdk._requests import area_path
 from sandfort_sdk._transport import AsyncByteStream, AsyncTransport, ByteStream, SyncTransport
 from sandfort_sdk.exceptions import InvalidResponseError, PayloadTooLarge
@@ -232,9 +233,15 @@ class Fs:
         path: str,
         *,
         range: ByteRange | None = None,  # noqa: A002
+        max_bytes: int | None = None,
     ) -> bytes:
-        """Download a file (or a byte range of it) into memory (convenience for small files)."""
-        return self.download_file(path, range=range).read_bytes()
+        """Download a file (or a byte range of it) into memory (convenience for small files).
+
+        ``max_bytes`` caps the download: a body that grows past it stops the read, releases the
+        response and raises ``InvalidResponseError`` (``None``, the default, reads it all).
+        """
+        check_max_bytes(max_bytes)
+        return read_limited(self.download_file(path, range=range), path, max_bytes)
 
     def download_dir(self, path: str, *, chunk_size: int = DOWNLOAD_CHUNK_BYTES) -> ByteStream:
         """Stream a directory as an uncompressed tar archive."""
@@ -329,8 +336,10 @@ class AsyncFs:
         path: str,
         *,
         range: ByteRange | None = None,  # noqa: A002
+        max_bytes: int | None = None,
     ) -> bytes:
-        return await (await self.download_file(path, range=range)).read_bytes()
+        check_max_bytes(max_bytes)
+        return await aread_limited(await self.download_file(path, range=range), path, max_bytes)
 
     async def download_dir(
         self, path: str, *, chunk_size: int = DOWNLOAD_CHUNK_BYTES

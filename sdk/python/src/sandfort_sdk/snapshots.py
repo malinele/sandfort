@@ -394,8 +394,9 @@ class Snapshots:
         """Stream a ready snapshot to ``path`` as an image tar; returns the bytes written.
 
         The tar is what ``docker save`` produces: load it with ``docker load -i <path>``.
-        The body is written in chunks, never held in memory; a failed download removes the
-        partial file. The server answers 409 (``InvalidState``) unless the snapshot is ready.
+        Chunks go to a 0600 temp file beside ``path``, renamed over it when complete: a failed
+        download keeps an existing file, a symlink at ``path`` is replaced (not written through),
+        and a device or FIFO is written in place. 409 (``InvalidState``) unless it is ready.
         """
         response = self._transport.open_stream(
             "GET", export_path(snapshot_id), headers=_TAR_HEADERS, server_wait_s=EXPORT_FIRST_BYTE_S

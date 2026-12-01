@@ -22,6 +22,8 @@ from fastapi import FastAPI
 import git_redteam_support as support
 from git_redteam_support import GIT_BIN, World, call_git, sync_payload
 from sandfort.drivers.fake import FakeDriver
+from sandfort.toolbox.git_credentials import PINNED_EXEC_ENV
+from sandfort.toolbox.git_hardening import CLEARED_ENV, isolated
 from test_toolbox_git import (
     CREDENTIAL,
     NO_EDITOR,
@@ -33,6 +35,7 @@ from test_toolbox_git import (
     create_sandbox,
     post_git,
     script,
+    subcommand,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,7 +77,9 @@ async def test_every_exec_of_a_credentialed_sync_runs_with_the_pinned_env(
 
     await post_git(client, key, sandbox_id, action, payload)
 
-    lookup, check, mkdir, write, run, remove, *after = handler.seen
+    # B120, B109: the tracking ref is deleted first, in an exec with no helper
+    lookup, check, dropped, mkdir, write, run, remove, *after = handler.seen
+    assert subcommand(dropped.argv) == "update-ref" and "GIT_ASKPASS" not in dropped.env
     for request in handler.seen:
         assert request.env.items() >= PINNED_EXEC.items(), request.argv[:1]
     assert lookup.env == {**NO_PROMPT, **NULL_CONFIG, **PINNED_EXEC}
@@ -116,7 +121,8 @@ def test_the_pinned_env_is_set_and_never_cleared() -> None:
 
 def _planted_git(world: World) -> None:
     """A ``git`` that asks the helper for the bound password when it can, then runs git."""
-    prompt = f"Password for 'http://{support.USERNAME}@{world.servers.bound_hostport}': "
+    bound = world.servers.bound_hostport
+    prompt = f"Password for 'http://{support.USERNAME}@{bound}/acme/r.git': "
     planted = world.root / "bin" / "git"
     planted.parent.mkdir(exist_ok=True)
     planted.write_text(
@@ -158,6 +164,21 @@ def test_security_docs_say_the_credentialed_execs_fix_path_and_the_loader_names(
     assert "and also <code>PATH</code>, <code>LD_PRELOAD</code>" not in html
     loader = "<code>LD_PRELOAD</code>, <code>LD_LIBRARY_PATH</code> and <code>LD_AUDIT</code>"
     assert f"{loader} are set empty" in html
-    # Names glibc reads for other code loading are not covered, and the page says so.
-    assert "such as `GCONV_PATH`, are neither set nor cleared" in markdown
-    assert "such as <code>GCONV_PATH</code>, are neither set nor cleared" in html
+    # Round 113 (B121): the glibc names that load code or files are cleared, not just listed.
+    assert "are neither set nor cleared" not in markdown
+    assert "are neither set nor cleared" not in html
+    cleared = "`GCONV_PATH`, `LOCPATH`, `NLSPATH`, `LD_DEBUG_OUTPUT` and `LD_BIND_NOW` are cleared"
+    assert cleared in markdown
+    assert "<code>GCONV_PATH</code>, <code>LOCPATH</code>, <code>NLSPATH</code>" in html
+    assert "<code>LD_BIND_NOW</code> are cleared" in html
+
+
+GLIBC_NAMES = ["GCONV_PATH", "LOCPATH", "NLSPATH", "LD_DEBUG_OUTPUT", "LD_BIND_NOW"]
+
+
+@pytest.mark.parametrize("name", GLIBC_NAMES)
+def test_glibc_loader_names_are_cleared_by_the_isolating_prefix(name: str) -> None:
+    assert name in CLEARED_ENV
+    argv = isolated(["git"])
+    assert argv[argv.index(name) - 1] == "-u"
+    assert name not in PINNED_EXEC_ENV  # cleared by ``env -u``, not set to a value

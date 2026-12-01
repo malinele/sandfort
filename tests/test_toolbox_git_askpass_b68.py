@@ -48,6 +48,8 @@ ASKPASS_CREDENTIAL = GitCredential(username="u", token=TOKEN)
         "Password for 'https://other@github.com': ",
         "Password for 'https://u@github.com': trailing",
         "Password for 'https://u@github.com/acme/r.git': ",
+        "Password for 'https://github.com': ",  # B98: the bound path is part of the prompt
+        "Password for 'https://u@github.com/x/y': ",
     ],
 )
 def test_askpass_refuses_a_prompt_that_only_contains_the_host(tmp_path: Path, prompt: str) -> None:
@@ -58,7 +60,8 @@ def test_askpass_refuses_a_prompt_that_only_contains_the_host(tmp_path: Path, pr
 
 
 @pytest.mark.parametrize(
-    "prompt", ["Password for 'https://github.com': ", "Password for 'https://u@github.com': "]
+    "prompt",
+    ["Password for 'https://github.com/x': ", "Password for 'https://u@github.com/x': "],
 )
 def test_askpass_answers_the_exact_prompts(tmp_path: Path, prompt: str) -> None:
     completed = run_askpass(tmp_path, ASKPASS_CREDENTIAL, "https://github.com/x", prompt)
@@ -71,10 +74,10 @@ def test_askpass_answers_the_username_written_in_a_clone_url(tmp_path: Path) -> 
     url = "https://b%40ob@github.com/x.git"
 
     answered = run_askpass(
-        tmp_path, ASKPASS_CREDENTIAL, url, "Password for 'https://b@ob@github.com': "
+        tmp_path, ASKPASS_CREDENTIAL, url, "Password for 'https://b@ob@github.com/x.git': "
     )
     other = run_askpass(
-        tmp_path, ASKPASS_CREDENTIAL, url, "Password for 'https://bob@github.com': "
+        tmp_path, ASKPASS_CREDENTIAL, url, "Password for 'https://bob@github.com/x.git': "
     )
 
     assert answered.stdout.decode() == TOKEN + "\n"

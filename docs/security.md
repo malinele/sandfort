@@ -264,13 +264,19 @@ strong runtime.
     `vcs`. The `hook.` section holds config-based hooks (`hook.<name>.command` with
     `hook.<name>.event`, git 2.54 and newer), which run a program during a pull and which the
     hooks path pin does not cover. A bundle uri makes git fetch a bundle first from a path of
-    the sandbox's choice on the bound host, and the helper is bound to the host and not the
-    path. It also refuses any `remote.<name>.*` key whose name contains `:`. Git looks a url
+    the sandbox's choice on the bound host. Since round 113 the helper is bound to the path
+    as well (see below), so the refusal is a second barrier there. It also refuses any `remote.<name>.*` key whose name contains `:`. Git looks a url
     argument up as a remote name first, so a remote named after `remote_url` could point
     the call at another path, and git itself does not accept such names. The answer does
     not name the key or its value. Git then runs against `remote_url` itself. A
     submodule's own config is not checked, so a credentialed push or pull runs with
     `--no-recurse-submodules` and does not fetch, update or push submodules.
+    `core.worktree` is refused because it can point git at a work tree of the sandbox's
+    choice, and the listing drops values, so the guard cannot tell an in-repo path from
+    another one. A submodule checkout's git dir (`.git/modules/<name>`) always sets it, so a
+    `path` that is a submodule checkout cannot be pushed or pulled with a credential: the
+    call answers 422 and the message says so (round 113, decision B116). The superproject
+    can be, and a call without a credential is not affected.
   - **With `remote_url` the refs are explicit.** A push or pull that carries `remote_url`
     must also name `branch`, a plain branch name (422 with field `branch` otherwise, also
     for a refspec, a full ref or `HEAD`). The name is looked up under `refs/heads/` only,
@@ -281,12 +287,18 @@ strong runtime.
     `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and then merges it into the
     current branch, or rebases onto it when the repository sets `pull.rebase`. The
     repository's `push.default` and the current branch's upstream no longer choose which
-    branch such a call pushes or merges. Repository config can still add to a push:
-    `push.followTags` also sends annotated tags that point into the pushed history, and
-    `push.pushOption` values reach the server as push options. Code in the sandbox can
-    rewrite `refs/remotes/*` at any time, and a pull follows a tracking ref that was
-    replaced by a symbolic ref, so the tracking ref serves `git/status` and is not a
-    boundary. A remote given as a url has no tracking ref, and calls without `remote_url`
+    branch such a call pushes or merges. Repository config cannot add to a push either:
+    `push.followTags` is pinned to `false` and `push.pushOption` to empty (an empty value
+    clears the configured list, checked on git 2.39), so a credentialed push sends no tag
+    and no push option from the repository config (round 113, B119). Code in the sandbox
+    can rewrite `refs/remotes/*` at any time, so the tracking ref serves `git/status` and
+    is not a boundary. Before a pull fetches into it, the server deletes the tracking ref
+    without following a symbolic ref (`git update-ref --no-deref -d`, in an exec with no
+    helper), so a symbolic ref planted there before the call cannot make the fetch move
+    another branch. The delete and the fetch are separate execs, so a process that is still
+    running in the sandbox can plant the symbolic ref again between them (the live-process
+    class, B13) (round 113, B120). If the fetch fails, the tracking ref is gone until the next
+    successful pull or push. A remote given as a url has no tracking ref, and calls without `remote_url`
     still hand git the remote name and the branch as given.
   - **What the credentialed git call pins.** Every git exec of a credentialed clone, push
     or pull (and the remote lookup and config listing before a push or pull) runs as
@@ -305,7 +317,8 @@ strong runtime.
     sandbox's own egress proxy (an empty `http.proxy` also makes git ignore `https_proxy` and the
     other proxy variables, and on a sandbox with an `egress_allowlist` this pin is left out, see
     below),
-    `core.alternateRefsCommand`, commit, tag and push signing, merge signature checks,
+    `core.alternateRefsCommand`, commit, tag and push signing, `push.followTags` and
+    `push.pushOption`, merge signature checks,
     automatic gc and maintenance, and the use of a bundle uri that the server advertises
     (`transfer.bundleURI=false`, which does not cover `fetch.bundleURI` from the repository
     config, so that key is refused above). They set every gpg program to `/dev/null`, so no `gpg`
@@ -314,8 +327,17 @@ strong runtime.
     `GIT_EDITOR` and `GIT_SEQUENCE_EDITOR` are set to `:`, git's no-op editor, so a pull
     with `pull.rebase=interactive` opens no editor. A credentialed clone passes
     `--template=` and so copies no template config or hooks into the new repository, and
-    it reads no repository config. The helper answers only git's exact password prompt for
-    that host, with the credential's username or no username. For a clone it also answers
+    it reads no repository config. Every credentialed exec pins `credential.useHttpPath=true`,
+    so git prints the repository path in its password prompt, and the helper answers only
+    git's exact password prompt for that host and path, with the credential's username or
+    no username. A url or promisor remote at another path of the same host, a bundle uri
+    included, therefore gets no answer, and neither does a remote that redirects to another
+    path (git prompts with the path it was redirected to). A host that redirects a url
+    without `.git` to the url with `.git` (GitLab does) is such a case: give `remote_url`
+    the url with the suffix. The helper also answers the Git LFS endpoint of the bound
+    repository, `<path>/info/lfs` (and `<path>.git/info/lfs` when the bound path has no
+    `.git` suffix), because git-lfs asks for the credential of that endpoint during the
+    smudge step of a pull. It is the same repository, so nothing else is answered. For a clone it also answers
     for the username written in the clone url. A url rewrite, proxy, TLS or transport
     setting, a bundle uri, or a command-running key listed here (config-based hooks
     included), written into the repository, submodule or template config before the call
@@ -351,8 +373,9 @@ strong runtime.
     and `GIT_SSL_CAPATH`. `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH` and `LD_AUDIT` from the
     image `ENV` or the create env no longer apply, see the previous item, but a root sandbox
     can still write a program into a directory of the fixed `PATH`, as it can rewrite the
-    `git` binary. Other names that glibc reads when it loads code, such as `GCONV_PATH`, are
-    neither set nor cleared. Proxy variables from the image or the create env do not apply. On a
+    `git` binary. The glibc names that load code or files from a place the sandbox picks,
+    `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `LD_DEBUG_OUTPUT` and `LD_BIND_NOW` are cleared (`env -u`)
+    on every credentialed exec; other glibc names are left alone. Proxy variables from the image or the create env do not apply. On a
     sandbox without an `egress_allowlist`, and on one created with an empty list (blocked), the
     empty `http.proxy` pin turns off every proxy for a credentialed call, also one set in the
     environment. On a sandbox with an `egress_allowlist`, whose only way out is its egress proxy,
@@ -362,9 +385,11 @@ strong runtime.
     allowlist applies to it. The repository config cannot name another proxy for a push or pull
     (the `http` section is refused) and a clone reads none. The proxy accepts only `CONNECT`, so
     a credentialed call to an `http://` remote fails there with 405. The proxy credential in
-    those variables is the one the sandbox's code already sees. A
-    partial clone's promisor remote that names another path on the bound host can receive
-    the token for a lazy fetch, since the helper is bound to the host and not the path.
+    those variables is the one the sandbox's code already sees. A partial clone's promisor
+    remote (`remote.<x>.promisor`, `extensions.partialclone`) at another path on the bound
+    host gets no token for a lazy fetch, since the helper answers only the prompt for the
+    bound path (round 113, B98, checked on git 2.39 with a real lazy fetch). The lazy fetch
+    then fails to authenticate, and the pull fails if it needed the object.
   - **A snapshot taken during the operation can contain the token.** The helper lives in
     `/tmp/.sandfort-git/`, which is part of the sandbox root filesystem, and a snapshot
     commit (`POST /v1/snapshots/from-sandbox`) pauses the container but copies that
@@ -432,7 +457,8 @@ untrusted.
   `src/sandfort/proxy/origins.py`). The proxy also strips look-alikes of the token that never
   authenticate (another case, a `;` separator, a header named `Sandfort_Preview_Token`, the
   parameter inside a forwarded header) before forwarding. A forwarded header that holds
-  Go-escaped JSON or a doubly encoded URL keeps such a look-alike.
+  Go-escaped JSON (`\u0026` for `&`) or a doubly encoded URL (`%253F`, `%2526`, `%253B`) is
+  stripped too, while base64 or a third round of percent encoding keeps such a look-alike.
   `browser_url` keeps the token in the URL fragment of `/__sandfort/preview`, so it is in no
   request line, but the link as shared and the browser history can still hold it. Every
   proxied answer of a private sandbox carries a `Cache-Control` that starts with `private` and
@@ -456,8 +482,10 @@ untrusted.
   preview host can read the handoff's fragment token and POST body, because the proxy forwards
   service worker scripts. The token only opens that same sandbox and port, which the app's code
   already runs in, so the proxy does not block service workers, which dev servers use. A sandbox
-  app can also overwrite or clear the viewer's `__Host-` preview cookie on its own host, which
-  only logs the viewer out of that preview.
+  app's `Set-Cookie` header cannot plant, overwrite or clear the viewer's `__Host-` preview
+  cookie, because the proxy drops it. Script on the preview host can still set a cookie of that
+  name for a viewer who has none, which at most logs the viewer out of that preview. The proxy's
+  own cookie is `HttpOnly`, so script cannot overwrite or clear it.
 
 ## 4. Control plane
 
@@ -477,10 +505,14 @@ key (`DELETE /v1/api-keys/{id}`) revokes only that key by default. Its live desc
 (children, grandchildren, and so on) stay valid unless the request sets `cascade=true`, in the
 JSON body or the query string. The response always lists those descendants under `dependants`
 and carries a `cascade` flag: with `cascade=true` they were just revoked, otherwise they are
-still alive. Rotate by minting the new key with the old one, then revoking the old one without
-cascade; the new key survives. If you revoke a key because it leaked, use `cascade=true`, or
-every key it minted keeps working. The cascade also runs for a key that is already revoked,
-to clean up its remaining children. Source: `src/sandfort/services/api_key_admin.py`.
+still alive. Rotate by minting the new key with an admin key that is not the old key (for
+example the key from your one-time link), then revoking the old one without cascade; the new
+key survives. A replacement minted by the old key dies if anyone later runs
+`revoke --cascade` on the old id, because the cascade also runs for a key that is already
+revoked, to clean up its remaining children. If you revoke a key because it leaked, use
+`cascade=true`, or every key it minted keeps working. A child key also may not expire later
+than the key that minted it (see the next paragraph). Source:
+`src/sandfort/services/api_key_admin.py`.
 
 **Child expiry bound.** A key minted by a key that has an `expires_at` must set its own
 `expires_at`, and it may not be later than the creator's. Otherwise the create is refused with

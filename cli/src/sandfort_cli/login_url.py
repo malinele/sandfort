@@ -117,20 +117,22 @@ def probe_server(base_url: str, api_key: str = "", *, strict: bool = False) -> s
     failure, a url that cannot be parsed, a non-2xx answer or a body that is not the status
     document (a json object whose ``data`` carries a ``build_sha`` key).
     """
+    failure: CliError | None = None
     try:
         reply = httpx.get(
             endpoint_url(base_url, STATUS_PATH), timeout=PROBE_TIMEOUT_S, follow_redirects=False
         )
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
-        reason = str(exc) or type(exc).__name__
-        raise probe_failure(
+        failure = probe_failure(
             base_url,
-            reason,
+            str(exc) or type(exc).__name__,
             never_sent=request_never_sent(exc),
             invalid=is_invalid_url(exc),
             api_key=api_key,
             strict=strict,
-        ) from None
+        )
+    if failure is not None:
+        raise failure  # outside the except block: no httpx request in __context__
     if not reply.is_success:
         raise probe_failure(
             base_url,
