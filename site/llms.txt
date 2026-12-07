@@ -21,6 +21,7 @@ Limits that apply today:
 - [What Anthropic's Siren evaluation means for the sandbox under your agent](https://sandfort.dev/anthropic-siren-agent-sandbox.html): what Siren measures and reports, five sandbox boundary properties, and how Sandfort implements each, with limits.
 - [Exit code 3: verifying the audit log of an AI agent sandbox](https://sandfort.dev/audit-chain-verification-ai-agent-sandbox.html): the per-org hash chain, `audit-verify` and its exit code, checking a signed export with Ed25519, what is not logged, and the limits.
 - [What stops a fork bomb in a Docker, gVisor or Kata sandbox](https://sandfort.dev/fork-bomb-docker-gvisor-sandbox.html): what `pids_limit` caps under runc, gVisor and Kata, a measured fork loop per isolation tier, the `nproc` cap on gVisor and its per-uid limit, and how a caller reads `sandbox_stopped`.
+- [What happens to a sandbox when the control plane crashes mid-create](https://sandfort.dev/control-plane-crash-mid-create-ai-agent-sandbox.html): where a create can be cut off, what each point leaves in the database and in Docker, how jobs mode and the reconciler settle it, what the chaos suite checks, and the cases nothing settles.
 - [Quickstart](https://docs.sandfort.dev/quickstart): from the delivery package to a working sandbox on the hosted beta.
 - [Connect guide](https://docs.sandfort.dev/guide): the full reference behind the quickstart for the hosted beta.
 

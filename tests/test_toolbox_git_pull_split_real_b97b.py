@@ -98,6 +98,11 @@ async def pull(
 async def test_a_filter_runs_during_the_merge_without_the_helper(
     app: FastAPI, client: httpx.AsyncClient, key: str, world: World, kind: str
 ) -> None:
+    """What a filter that is not required does to the checkout is git's own choice.
+
+    A process filter that fails its handshake fails the checkout on git 2.39, 2.43 and 2.49.
+    Git 2.56 logs the error and checks the file out unfiltered (B229).
+    """
     tail = "cat" if kind == "smudge" else "exit 1"  # a process filter that fails its handshake
     git("config", f"filter.spy.{kind}", plant_spy(world, "filter.sh", tail), cwd=world.app)
     server_files(world, {".gitattributes": "*.bin filter=spy\n", "x.bin": "payload\n"})
@@ -106,12 +111,32 @@ async def test_a_filter_runs_during_the_merge_without_the_helper(
 
     assert spied(world) == CLEAN
     assert TOKEN not in response.text
-    if kind == "smudge":
+    if kind == "smudge" or response.status_code == 200:
         assert response.status_code == 200, response.text
         assert (world.app / "x.bin").read_text() == "payload\n"
-    else:  # git itself fails the checkout when the process filter breaks the protocol
+    else:  # older git fails the checkout when the process filter breaks the protocol
         assert response.status_code == 409, response.text
         assert response.json()["error"]["message"].startswith("git pull failed: fatal: ")
+
+
+async def test_a_required_process_filter_that_fails_refuses_the_pull_on_every_git(
+    app: FastAPI, client: httpx.AsyncClient, key: str, world: World
+) -> None:
+    """``filter.<name>.required`` is what Git LFS sets: the pull answers 409, no token seen."""
+    git("config", "filter.spy.process", plant_spy(world, "filter.sh", "exit 1"), cwd=world.app)
+    git("config", "filter.spy.required", "true", cwd=world.app)
+    server_files(world, {".gitattributes": "*.bin filter=spy\n", "x.bin": "payload\n"})
+
+    response = await pull(app, client, key, world)
+
+    assert spied(world) == CLEAN
+    assert TOKEN not in response.text
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["message"].startswith("git pull failed: ")
+    assert error["details"]["exit_code"] == 128
+    x_bin = world.app / "x.bin"
+    assert not x_bin.exists() or x_bin.read_text() != "payload\n"  # never checked out
 
 
 async def test_a_merge_driver_runs_without_the_helper(

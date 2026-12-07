@@ -2262,8 +2262,12 @@ example &quot;upgrading the node, sandboxes restart between 14:00 and 14:30 UTC&
 without the prefix keeps <code>status</code> at <code>ok</code>; use the prefix when sandboxes or calls will be
 interrupted.</li>
 <li>Wait two minutes after writing the notice, so partners who poll <code>GET /v1/status</code> can see it
-before the API restarts. The deploy script performs this wait itself (<code>NOTICE_LEAD_S</code>,
-default 120 seconds); when you deploy by hand, wait at least that long.</li>
+before the API restarts. The <code>api</code> target of the maintainer&#x27;s deploy script does this
+itself. It posts a plain notice (no <code>degraded:</code> prefix, so <code>status</code> stays <code>ok</code> during the
+window), waits <code>NOTICE_WINDOW_S</code> (default 120 seconds, counted from the moment
+<code>GET /v1/status</code> shows the notice) and clears the notice after the live checks. It stops if a
+notice is already up, and <code>--no-notice</code> skips all of it. When you deploy by hand, wait at
+least 120 seconds.</li>
 <li>Deploy. A recent <code>started_at</code> in <code>GET /v1/status</code> then shows partners that the process
 restarted, and <code>build_sha</code> shows which build runs.</li>
 <li>When the deploy is done and checked (<code>/readyz</code>, one sandbox create), clear the notice by

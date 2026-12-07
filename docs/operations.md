@@ -2780,8 +2780,12 @@ follow this order for a planned deploy or upgrade (the "Upgrade and rollback" st
    without the prefix keeps `status` at `ok`; use the prefix when sandboxes or calls will be
    interrupted.
 2. Wait two minutes after writing the notice, so partners who poll `GET /v1/status` can see it
-   before the API restarts. The deploy script performs this wait itself (`NOTICE_LEAD_S`,
-   default 120 seconds); when you deploy by hand, wait at least that long.
+   before the API restarts. The `api` target of the maintainer's deploy script does this
+   itself. It posts a plain notice (no `degraded:` prefix, so `status` stays `ok` during the
+   window), waits `NOTICE_WINDOW_S` (default 120 seconds, counted from the moment
+   `GET /v1/status` shows the notice) and clears the notice after the live checks. It stops if a
+   notice is already up, and `--no-notice` skips all of it. When you deploy by hand, wait at
+   least 120 seconds.
 3. Deploy. A recent `started_at` in `GET /v1/status` then shows partners that the process
    restarted, and `build_sha` shows which build runs.
 4. When the deploy is done and checked (`/readyz`, one sandbox create), clear the notice by
