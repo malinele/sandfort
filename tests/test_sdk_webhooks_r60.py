@@ -161,7 +161,7 @@ def test_endpoint_missing_id_is_an_invalid_response() -> None:
 
 
 def test_endpoint_secret_is_kept_out_of_repr_and_str() -> None:
-    parsed = WebhookEndpoint.from_payload(endpoint(secret=SECRET))
+    parsed = WebhookEndpoint.from_created_payload(endpoint(secret=SECRET))
 
     assert parsed.secret == SECRET
     assert SECRET not in repr(parsed) and SECRET not in str(parsed)
@@ -270,7 +270,7 @@ def test_create_posts_url_and_event_types_and_returns_the_secret_once() -> None:
 
 
 def test_create_sends_enabled_only_when_given() -> None:
-    server = Server(envelope(endpoint(enabled=False), status=201))
+    server = Server(envelope(endpoint(enabled=False, secret=SECRET), status=201))
 
     sync_hooks(server).create("https://hooks.example.com/in", [], enabled=False)
 

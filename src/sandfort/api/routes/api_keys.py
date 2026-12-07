@@ -87,12 +87,14 @@ async def list_api_keys(
     _known: KnownQuery,
     _once: ListOnce,
     status: Annotated[
-        Literal["active", "revoked"] | None,
+        Literal["active", "expired", "revoked"] | None,
         Query(
             description=(
-                "Optional filter. `active` returns keys that are neither revoked nor expired;"
-                " `revoked` returns only revoked keys. Without it every key is returned,"
-                " revoked and expired ones included. Any other value answers 422."
+                "Optional filter on the computed `status`. `active` returns keys that are neither"
+                " revoked nor expired, `expired` returns keys past their `expires_at` that are"
+                " not revoked, and `revoked` returns only revoked keys (a revoked key that has"
+                " also expired counts as revoked). Without it every key is returned, revoked"
+                " and expired ones included. Any other value answers 422."
             )
         ),
     ] = None,
@@ -100,8 +102,9 @@ async def list_api_keys(
     """List the org's API keys (metadata only), optionally filtered by ``status``.
 
     ``status=active`` keeps keys that are not revoked and not expired at the same instant the
-    ``status`` field of each returned row is computed from; ``status=revoked`` keeps revoked
-    keys only. Without the parameter every key is returned.
+    ``status`` field of each returned row is computed from; ``status=expired`` keeps the
+    expired keys that are not revoked (revoked wins) and ``status=revoked`` keeps revoked keys
+    only. Without the parameter every key is returned.
 
     The list is unpaginated: it returns every key of the org in one response, with no `limit`
     or `cursor`. Revoked and expired keys stay in it, so it grows with the org's key history.

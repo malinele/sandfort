@@ -175,9 +175,12 @@ async def test_credentialed_push_and_pull_on_an_allowlist_sandbox_go_through_its
     assert subcommand(listing.argv) == "config"
     assert "https_proxy" not in get_url.env
     assert "https_proxy" not in listing.env
-    [request] = [r for r in handler.seen if subcommand(r.argv) == action]
+    # A credentialed pull may run as ``git pull`` or as ``git fetch`` (B97b).
+    sync = {action} | ({"fetch"} if action == "pull" else set())
+    [request] = [r for r in handler.seen if subcommand(r.argv) in sync]
     assert "http.proxy=" not in request.argv
-    expected = [*ISOLATE, "git", "-C", REPO, *EGRESS_HARDENING, *TARGET_PINS, action]
+    expected = [*ISOLATE, "git", "-C", REPO, *EGRESS_HARDENING, *TARGET_PINS]
+    expected.append(subcommand(request.argv))
     refspec = BOUND_REFSPECS[action]
     assert list(request.argv) == [*expected, "--no-recurse-submodules", URL, refspec]
     assert request.env.items() >= proxy.items()

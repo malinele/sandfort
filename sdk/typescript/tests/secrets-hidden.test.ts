@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { InvalidResponseError, ValidationError } from "../src/index.js";
+import { InvalidResponseError, KeyRotationError, ValidationError } from "../src/index.js";
+import { withHiddenSecret, withMaskedUrls } from "../src/secret.js";
 import { clientFor, ok } from "./helpers.js";
 
 const KEY_ANSWER = {
@@ -27,7 +28,10 @@ type Holder = Record<string, unknown>;
 type Inspect = (value: unknown, options?: { depth?: number; showHidden?: boolean }) => string;
 
 // The package has no @types/node; `util.inspect` is what `console.log` prints with.
-const { inspect } = (await import("node:util" as string)) as { inspect: Inspect };
+const { inspect, format } = (await import("node:util" as string)) as {
+  inspect: Inspect;
+  format: (pattern: string, ...args: unknown[]) => string;
+};
 
 async function created(): Promise<ReadonlyArray<readonly [string, Holder, string, string]>> {
   const { client } = clientFor([
@@ -68,11 +72,77 @@ describe("one-time secrets", () => {
     }
   });
 
-  it("show only with showHidden, which is why they must be read at once", async () => {
+  it("stay out of util.inspect with showHidden and out of the %o format (B169)", async () => {
+    for (const [name, value, field, secret] of await created()) {
+      const hidden = inspect(value, { showHidden: true, depth: 6 });
+      const percentO = format("%o", value);
+      const percentCapitalO = format("%O", value);
+
+      expect(hidden, name).not.toContain(secret);
+      expect(percentO, name).not.toContain(secret);
+      expect(percentCapitalO, name).not.toContain(secret);
+      expect(value[field], name).toBe(secret);
+    }
+  });
+
+  it("keep the other fields in the showHidden view", async () => {
     const [, key] = (await created())[0] ?? [];
     const shown = inspect(key, { showHidden: true });
 
-    expect(shown).toContain("sf_SECRET_PLAINTEXT");
+    expect(shown).toContain("sf_abc");
+    expect(shown).toContain("ci");
+  });
+
+  it("stay out of the showHidden view of a webhook rotate answer and its endpoint", async () => {
+    const { client } = clientFor([
+      ok({
+        ...HOOK_ANSWER,
+        secret: "whsec_ROTATED",
+        previous_secret_expires_at: "2026-11-02T00:00:00Z",
+      }),
+    ]);
+    const rotated = await client.webhooks.rotateSecret("wh_1");
+
+    expect(rotated.secret).toBe("whsec_ROTATED");
+    expect(inspect(rotated, { showHidden: true, depth: 6 })).not.toContain("whsec_ROTATED");
+    expect(format("%o", rotated)).not.toContain("whsec_ROTATED");
+    expect(inspect(rotated.endpoint, { showHidden: true })).not.toContain("whsec_ROTATED");
+  });
+
+  it("stay out of the showHidden view of a key rotation error", async () => {
+    const { client } = clientFor([ok(KEY_ANSWER)]);
+    const created = await client.apiKeys.create("ci", ["sandboxes:read"]);
+    const error = new KeyRotationError("revoke failed", created, "key_0", new Error("boom"));
+
+    expect(inspect(error, { showHidden: true, depth: 6 })).not.toContain(KEY_ANSWER.key);
+    expect(format("%o", error)).not.toContain(KEY_ANSWER.key);
+  });
+
+  it("keep a masked preview url out of the showHidden view as well", async () => {
+    const preview = await slashyPreview();
+
+    expect(inspect(preview, { showHidden: true })).not.toContain(SLASHY_TOKEN);
+    expect(format("%o", preview)).not.toContain(SLASHY_ENCODED);
+  });
+
+  it("hide two secrets set on one object from showHidden and %o", () => {
+    const both = withHiddenSecret(withHiddenSecret({ id: "x" }, "a", "SECRET_A"), "b", "SECRET_B");
+
+    for (const view of [inspect(both, { showHidden: true }), format("%o", both)]) {
+      expect(view).not.toContain("SECRET_A");
+      expect(view).not.toContain("SECRET_B");
+      expect(view).toContain("x");
+    }
+    expect((both as unknown as Holder).a).toBe("SECRET_A");
+    expect((both as unknown as Holder).b).toBe("SECRET_B");
+  });
+
+  it("hide a secret set on an object that already has a masked url view", () => {
+    const masked = withMaskedUrls({ id: "m", url: "https://p.example/x?sandfort_preview_token=T" }, ["url"], "T");
+    const both = withHiddenSecret(masked, "token", "SECRET_T");
+
+    expect(inspect(both, { showHidden: true })).not.toContain("SECRET_T");
+    expect(inspect(both, { showHidden: true })).not.toContain("=T");
   });
 
   it("keep the preview url enumerable", async () => {

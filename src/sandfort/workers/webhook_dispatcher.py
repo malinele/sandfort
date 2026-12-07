@@ -1,37 +1,41 @@
 """Webhook dispatcher: outbox fan-out, signed delivery, backoff and auto-disable.
 
-One pass does two things. *Fan-out* turns each undispatched outbox event into one ``pending``
-delivery per enabled endpoint of the event's org whose filter matches (an empty filter matches
-everything; ``sandbox.*`` and ``*`` are prefix wildcards), then stamps the event dispatched.
-The unique (endpoint, event) pair keeps fan-out idempotent after a crash. *Send* attempts every
-due delivery: a 2xx marks it ``delivered`` (never sent again), anything else (including a 3xx,
-which is never followed, and a transport error) schedules the next attempt on the backoff
-schedule and, once the schedule is spent, ends the delivery as ``failed`` (dead). A delivery
-whose endpoint is gone or disabled is parked as ``disabled`` (a ``parked`` history entry and
-``last_error`` "endpoint disabled"); a redelivery requeues it.
+One pass sweeps ended rotation windows when due (``ExpiredSecretSweep``, B184, so the clearing
+does not depend on the gc), then does two things. *Fan-out* turns each undispatched outbox
+event into one ``pending`` delivery per enabled endpoint of the event's org whose filter
+matches (an empty filter matches everything; ``sandbox.*`` and ``*`` are prefix wildcards),
+then stamps the event dispatched. The unique (endpoint, event) pair keeps fan-out idempotent
+after a crash. *Send* attempts every due delivery: a 2xx marks it ``delivered`` (never sent
+again), anything else (a 3xx is never followed, a transport error) schedules the next attempt
+on the backoff schedule and, once it is spent, ends the delivery as ``failed`` (dead). A
+delivery whose endpoint is gone or disabled is parked as ``disabled`` (a ``parked`` history
+entry and ``last_error`` "endpoint disabled"); a redelivery requeues it.
 
 Delivery detail: each outcome appends to the history read inside the recording transaction, so
 a marker added meanwhile by a redelivery survives. A delivery written before the detail
-migration has no ``event_type`` until the dispatcher loads it as due; it is then filled from
-the event row (sent or parked alike). A pre-migration row that is no longer due (delivered,
-failed or parked) keeps it null until a redelivery makes it due again.
+migration gets its ``event_type`` from the event row when it is loaded as due (sent or parked);
+one that is no longer due keeps it null until a redelivery makes it due again. An endpoint
+counts consecutive failed attempts; at ``DISABLE_THRESHOLD`` it is disabled and
+``webhook.endpoint_disabled`` is audited. A success resets the count. These are the only
+endpoint writes, and they are narrow (``endpoint_health``): the count is changed in SQL and
+``enabled`` only switched off, so a PATCH of the url, ``enabled`` or the filter that commits
+while an attempt runs is never undone (B176, B185). While a secret rotation window is open
+(B78) each attempt is signed with the current and the previous secret, both taken from one
+read of the endpoint row, so a rotation that commits meanwhile is seen whole or not at all
+(B183). An attempt that read the row just before a rotation still carries only the old
+signature, even right after a rotation with ``expires_in_s`` 0.
 
-An endpoint counts consecutive failed attempts; at ``DISABLE_THRESHOLD`` it is disabled and
-``webhook.endpoint_disabled`` is audited. A success resets the count.
-
-Send order and concurrency: the due batch is interleaved round-robin by org (``round_robin``:
-one delivery of every org per round, each org in its own order), so one org's backlog cannot
-fill the front of the batch. The result is split into one lane per endpoint
-(``endpoint_lanes``) and the lanes run concurrently. A lane attempts its deliveries one after
-another in batch order, so an endpoint sees them in order, never has more than one request in
-flight from a pass, and its failure count is never updated by two attempts at once (the
-auto-disable threshold stays exact). Every attempt holds one of ``MAX_IN_FLIGHT`` semaphore
-slots, released between the attempts of a lane so waiting lanes take turns: a slow or silent
-endpoint ties up one slot for at most the delivery deadline per attempt while the other
-endpoints keep delivering. A pass still ends only once its longest lane has drained.
-
-No HTTP call runs inside an open transaction. Log lines carry ids, statuses and exception class
-names only: never URLs, headers, secrets or exception text.
+Send order and concurrency: the due batch is interleaved round-robin by org (``round_robin``: one
+delivery of every org per round, each org in its own order), so one org's backlog cannot fill the
+front of the batch. The result is split into one lane per endpoint (``endpoint_lanes``) and the
+lanes run concurrently. A lane attempts its deliveries one after another in batch order, so an
+endpoint sees them in order, never has more than one request in flight from a pass, and its failure
+count is never updated by two attempts at once (the auto-disable threshold stays exact). Every
+attempt holds one of ``MAX_IN_FLIGHT`` semaphore slots, released between the attempts of a lane so
+waiting lanes take turns: a slow or silent endpoint ties up one slot for at most the delivery
+deadline per attempt while the other endpoints keep delivering. A pass still ends only once its
+longest lane has drained. No HTTP call runs inside an open transaction. Log lines carry ids,
+statuses and exception class names only: never URLs, headers, secrets or exception text.
 """
 
 import asyncio
@@ -53,11 +57,12 @@ from sandfort.db.repositories.ports import (
     WebhookDeliveryRecord,
     WebhookEndpointRecord,
 )
-from sandfort.db.repositories.webhooks import delivery_queries
+from sandfort.db.repositories.webhooks import delivery_queries, endpoint_health, secret_rotations
 from sandfort.domain.events import ActorType
 from sandfort.errors import Conflict
 from sandfort.ids import WEBHOOK, new_id
 from sandfort.services.audit import AuditRecorder
+from sandfort.services.webhook_rotation import ExpiredSecretSweep
 from sandfort.webhooks.delivery import (
     DEFAULT_TIMEOUT_S,
     DeliveryError,
@@ -193,6 +198,7 @@ class WebhookDispatcher:
         self._timeout_s = timeout_s
         self._transport = transport
         self._audit = audit or AuditRecorder(clock)
+        self._secret_sweep = ExpiredSecretSweep(uow_factory, clock)
         self._loop = PassLoop("webhook dispatcher", self.run_once, interval_s)
 
     @property
@@ -206,7 +212,8 @@ class WebhookDispatcher:
         await self._loop.stop()
 
     async def run_once(self) -> None:
-        """One pass: fan out undispatched events, then send every due delivery."""
+        """One pass: the due secret sweep, fan-out of undispatched events, every due delivery."""
+        await self._secret_sweep.run_if_due()
         await self._fan_out()
         await self._send_due()
 
@@ -277,11 +284,7 @@ class WebhookDispatcher:
         due: Sequence[WebhookDeliveryRecord],
         events: Mapping[str, OutboxEventRecord],
     ) -> list[WebhookDeliveryRecord]:
-        """``due`` with ``event_type`` filled from the event row where a legacy row lacks it.
-
-        Rows written before the detail migration carry no event type, so the API filter would
-        never match them; the fill is stored in the loading transaction, before any send.
-        """
+        """``due`` with a legacy row's missing ``event_type`` filled and stored before any send."""
         filled: list[WebhookDeliveryRecord] = []
         changed = False
         for delivery in due:
@@ -316,16 +319,19 @@ class WebhookDispatcher:
     ) -> None:
         """Send one delivery; the endpoint is re-read (its lane may have just disabled it)."""
         async with self._uow_factory() as uow:
-            endpoint = (
+            found = (
                 None
                 if event is None
-                else await uow.webhooks.get_endpoint(event.org_id, delivery.endpoint_id)
+                else await secret_rotations(uow).endpoint_with_rotation(
+                    event.org_id, delivery.endpoint_id
+                )
             )
-            if event is None or endpoint is None or not endpoint.enabled:
+            if event is None or found is None or not found[0].enabled:
                 await self._park(uow, delivery, event)
                 return
+        endpoint, rotation = found  # one row: the secrets of one moment (B183)
         started_at = self._clock.now()
-        outcome = await self._send(endpoint, event)
+        outcome = await self._send(endpoint, event, rotation.open_secret(started_at))
         await self._record_outcome(delivery, event, outcome, started_at)
 
     async def _park(
@@ -348,7 +354,7 @@ class WebhookDispatcher:
         await uow.commit()
 
     async def _send(
-        self, endpoint: WebhookEndpointRecord, event: OutboxEventRecord
+        self, endpoint: WebhookEndpointRecord, event: OutboxEventRecord, previous: str | None
     ) -> AttemptOutcome:
         started = time.monotonic()
         status: int | None = None
@@ -362,6 +368,7 @@ class WebhookDispatcher:
                 timeout_s=self._timeout_s,
                 transport=self._transport,
                 secret_box=self._secret_box,
+                previous_secret=previous,
             )
         except DeliveryError as error:
             logger.warning("webhook delivery failed: %s", error)  # id:ClassName only
@@ -401,34 +408,26 @@ class WebhookDispatcher:
                     attempt_history=append_capped(history, attempt_entry(outcome, started_at)),
                 )
             )
-            endpoint = await uow.webhooks.get_endpoint(event.org_id, delivery.endpoint_id)
-            if endpoint is not None:  # fresh read: the API may have changed it meanwhile
-                await self._track_endpoint(uow, endpoint, success)
+            await self._track_endpoint(uow, event.org_id, delivery.endpoint_id, success)
             await uow.commit()
 
     async def _track_endpoint(
-        self, uow: UnitOfWorkPort, endpoint: WebhookEndpointRecord, success: bool
+        self, uow: UnitOfWorkPort, org_id: str, endpoint_id: str, success: bool
     ) -> None:
+        """Narrow writes only: the API may change the endpoint while an attempt runs."""
+        health = endpoint_health(uow)
         if success:
-            if endpoint.failure_count:
-                await uow.webhooks.update_endpoint(
-                    endpoint.org_id, replace(endpoint, failure_count=0)
-                )
+            await health.reset_failure_count(org_id, endpoint_id)
             return
-        count = endpoint.failure_count + 1
-        disable = endpoint.enabled and count >= DISABLE_THRESHOLD
-        await uow.webhooks.update_endpoint(
-            endpoint.org_id,
-            replace(endpoint, failure_count=count, enabled=endpoint.enabled and not disable),
-        )
-        if disable:
+        counted = await health.count_failure(org_id, endpoint_id, disable_at=DISABLE_THRESHOLD)
+        if counted is not None and counted.disabled:
             await self._audit.record(
                 uow,
-                org_id=endpoint.org_id,
+                org_id=org_id,
                 actor_type=ActorType.SYSTEM,
                 actor_id=None,
                 action=ENDPOINT_DISABLED,
                 target_type="webhook_endpoint",
-                target_id=endpoint.id,
-                details={"failure_count": count},
+                target_id=endpoint_id,
+                details={"failure_count": counted.failure_count},
             )

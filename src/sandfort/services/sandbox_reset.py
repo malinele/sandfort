@@ -121,11 +121,16 @@ class SandboxReset:
         """The intent row with the env ``Lifecycle.refresh_egress`` just stored.
 
         The new container is created from this env, so an allowlisted sandbox gets a newly
-        minted egress token. Only the env (and the row version) are taken from the refreshed
-        row: the state stays the one the intent saw.
+        minted egress token. Only the env, the credential epoch (the TLS CA the install writes
+        is derived for the token's epoch) and the row version are taken from the refreshed row:
+        the state stays the one the intent saw.
         """
         refreshed = await self._core.refresh_egress(sandbox.org_id, sandbox.id)
-        changes = {"env": refreshed.env, "version": refreshed.version}
+        changes = {
+            "env": refreshed.env,
+            "egress_credential_epoch": refreshed.egress_credential_epoch,
+            "version": refreshed.version,
+        }
         return sandbox.model_copy(update=changes)
 
     @staticmethod
@@ -170,6 +175,7 @@ class SandboxReset:
                     pass  # already gone; the outcome is the one we want
             created_ref = (await self._driver.create(self._core.spec(sandbox))).ref
             await self._record_ref(sandbox.org_id, sandbox.id, created_ref, sandbox.state)
+            await self._core._after_create(sandbox, created_ref)  # the TLS CA, before any start
             if sandbox.state is _S.STARTED:
                 await self._driver.start(created_ref)
         except DriverError as exc:

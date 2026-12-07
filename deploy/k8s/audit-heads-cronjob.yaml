@@ -1,0 +1,116 @@
+# EXAMPLE, NOT listed in kustomization.yaml. Copy it, edit it, and apply it yourself.
+#
+# Keeps the head of every org's audit chain outside the database. Each run executes
+# `python -m sandfort.admin_cli audit-heads --append FILE`, which adds one signed head line per
+# org to FILE and skips an org whose newest head in FILE already names the same row and hash.
+# `audit-verify --head FILE` then proves the live chain still reaches every head in FILE, which
+# detects truncation and replacement of rows after the head was taken. See
+# docs/audit-for-reviewers.md ("Keeping the head outside the database") and docs/operations.md.
+#
+# The job only reads the database and writes FILE. It opens no connection to any storage
+# service, so getting FILE somewhere the database writer cannot reach (object storage with
+# retention, a second host) is a step you add yourself.
+#
+# Choose the volume. The claim below is a placeholder: use a volume that your database
+# administrators cannot write to, or copy the file off the volume after each run. The path
+# inside the container is /var/lib/sandfort-audit-heads.
+#
+# The image is the one of api.yaml. Keep the tag the same when you pin a new one.
+# The job needs the same secrets as the API, and the audit chain key is required here: without
+# it the command exits 2 and the job fails.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sandfort-audit-heads
+  namespace: sandfort
+  labels:
+    app: sandfort
+    role: audit-heads
+spec:
+  schedule: "17 * * * *" # hourly, choose your own
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app: sandfort
+            role: audit-heads
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001 # the "sandfort" user of deploy/Dockerfile
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: audit-heads
+              image: ghcr.io/malinele/sandfort:v0.1.0-beta.81
+              command:
+                - python
+                - -m
+                - sandfort.admin_cli
+                - audit-heads
+                - --append
+                - /var/lib/sandfort-audit-heads/heads.ndjson
+              env:
+                - name: SANDFORT_API_KEY_PEPPER
+                  valueFrom:
+                    secretKeyRef:
+                      name: sandfort-secrets
+                      key: SANDFORT_API_KEY_PEPPER
+                - name: SANDFORT_SESSION_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: sandfort-secrets
+                      key: SANDFORT_SESSION_SECRET
+                - name: SANDFORT_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: sandfort-secrets
+                      key: SANDFORT_DATABASE_URL
+                - name: SANDFORT_WEBHOOK_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: sandfort-secrets
+                      key: SANDFORT_WEBHOOK_SECRET_KEY
+                # Required: a head cannot be signed without the chain key.
+                - name: SANDFORT_AUDIT_CHAIN_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: sandfort-secrets
+                      key: SANDFORT_AUDIT_CHAIN_KEY
+                # Optional: adds the Ed25519 signature to every head line.
+                - name: SANDFORT_AUDIT_SIGNING_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: sandfort-secrets
+                      key: SANDFORT_AUDIT_SIGNING_KEY
+                      optional: true
+              envFrom:
+                - configMapRef:
+                    name: sandfort-config
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: heads
+                  mountPath: /var/lib/sandfort-audit-heads
+          volumes:
+            - name: heads
+              persistentVolumeClaim:
+                claimName: sandfort-audit-heads # you create this claim

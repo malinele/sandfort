@@ -14,7 +14,7 @@ dependencies = [
     # minor release changes both, so it is excluded until the CLI is checked against it.
     "typer<0.28",
     "rich",
-    "sandfort-sdk",
+    "sandfort-sdk>=0.1.0b97",
 ]
 
 [project.scripts]

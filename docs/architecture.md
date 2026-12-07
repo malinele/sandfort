@@ -239,6 +239,7 @@ src/sandfort/
       orgs.py api_keys.py quotas.py sandboxes.py snapshots.py volumes.py jobs.py exec.py
       events.py webhooks.py audit.py usage.py idempotency.py nodes.py pty.py
       scim_tokens.py users.py                                    (one impl each)
+      webhook_endpoint_state.py  narrow endpoint row writes and reads mixed into the webhook repo
   migrations/                  alembic env.py (render_as_batch for sqlite) + versions/
   services/                    (main modules; not every file is listed)
     sandboxes.py               create/start/stop/delete/update orchestration (UoW + jobs)
@@ -434,9 +435,12 @@ Every toolbox call requires `state=started` (else 409) and touches `last_activit
 
 ### Event types (webhooks)
 
-The server emits five types, from the sandbox repository wrapper in `services/events.py`:
-`sandbox.created` on insert, and `sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and
-`sandbox.error` when a sandbox enters `started`, `stopped`, `destroyed` or `error`. The catalog in
+The server emits six types. Five come from the sandbox repository wrapper in
+`services/events.py`: `sandbox.created` on insert, and `sandbox.started`, `sandbox.stopped`,
+`sandbox.deleted` and `sandbox.error` when a sandbox enters `started`, `stopped`, `destroyed` or
+`error`. The sixth, `sandbox.issue_reported`, is published by `services/issue_reports.py` for each
+new issue report. A webhook filter entry that matches none of the six is refused with 422 at
+create and at `PATCH` (`api/schemas/webhooks.py`, `services/emitted_events.py`). The catalog in
 `domain/events.py` also names `sandbox.auto_stopped`, `snapshot.created`, `snapshot.active`,
 `snapshot.error`, `snapshot.deleted`, `volume.created`, `volume.deleted` and `quota.exceeded`,
 which nothing emits yet. An auto stop arrives as `sandbox.stopped` with `stop_cause` `auto_stop`.

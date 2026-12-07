@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Coroutine, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import TracebackType
 from typing import Any, Self
 
@@ -68,10 +68,8 @@ from sandfort_sdk.volumes import AsyncVolumes, VolumeMount
 from sandfort_sdk.webhooks import AsyncWebhooks
 
 logger = logging.getLogger(__name__)
-
 # Longest ``aclose`` waits for this client's pending cancellation cleanups.
 CLEANUP_WAIT_S = 10.0
-
 # The event loop only weakly references tasks: hold the cleanup tasks until they finish.
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
@@ -188,6 +186,7 @@ class AsyncClient:
         isolation: str | None = None,
         inherit_resources: bool = False,
         egress_tls: Sequence[EgressTlsRule] | None = None,
+        snapshot_only: bool = False,
         idempotency_key: str | None = None,
         wait: bool = True,
         wait_timeout_s: float = DEFAULT_WAIT_TIMEOUT_S,
@@ -196,7 +195,7 @@ class AsyncClient:
         delete_on_failure: bool = True,
     ) -> AsyncSandbox:
         """``mounts``, ``egress_allowlist``, ``egress_tls``, ``isolation``, ``inherit_resources``,
-        ``idempotency_key``: as :meth:`.client.Client.create_sandbox`.
+        ``snapshot_only``, ``idempotency_key``: as :meth:`.client.Client.create_sandbox`.
 
         ``delete_on_cancel``: when the awaiting task is cancelled, the sandbox must not leak.
         Cancelled during the create request, it still runs to the end (shielded) and the sandbox
@@ -240,6 +239,7 @@ class AsyncClient:
             isolation=isolation,
             inherit_resources=inherit_resources,
             egress_tls=egress_tls,
+            snapshot_only=snapshot_only,
         )
         headers = idempotency_headers(idempotency_key)
         check = None
@@ -308,7 +308,7 @@ class AsyncClient:
     async def list_api_keys(
         self, *, status: ApiKeyListStatus | None = None
     ) -> tuple[ApiKeyInfo, ...]:
-        """The org's API keys; ``status`` ("active" or "revoked") filters on the server.
+        """The org's API keys; ``status`` ("active", "expired" or "revoked") filters on the server.
 
         Any other string raises ``ValueError`` before a request is sent.
         """
@@ -318,6 +318,19 @@ class AsyncClient:
     async def revoke_api_key(self, key_id: str, *, cascade: bool = False) -> RevokedApiKey:
         """Revoke a key; ``cascade=True`` also revokes its live descendants."""
         return await self._api_keys.revoke(key_id, cascade=cascade)
+
+    async def rotate_api_key(
+        self,
+        old_id: str,
+        *,
+        name: str | None = None,
+        expires_in: timedelta | None = None,
+        no_expiry: bool = False,
+    ) -> CreatedApiKey:
+        """As :meth:`sandfort_sdk.client.Client.rotate_api_key`; the new key is shown once."""
+        return await self._api_keys.rotate(
+            old_id, name=name, expires_in=expires_in, no_expiry=no_expiry
+        )
 
     async def export_snapshot(self, snapshot_id: str, path: PathArg) -> int:
         """Stream a ready snapshot to ``path`` as an image tar; returns the bytes written."""

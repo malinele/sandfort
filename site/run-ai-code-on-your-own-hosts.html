@@ -235,7 +235,7 @@ client.delete(sbx.id)</pre></div>
 <section class="sec" id="server" aria-labelledby="h-server">
   <div class="head"><h2 id="h-server">What the server exposes</h2></div>
   <div class="art">
-    <p>The REST API has 92 HTTP operations. Around it sit the Python SDK, a CLI, a TypeScript SDK that covers a subset of the Python one, and an MCP server. The only driver is Docker.</p>
+    <p>The REST API in release 0.1.0b97 has 95 HTTP operations (release 0.1.0b96 has 92 operations on 71 paths, and the two issue report routes and the webhook secret rotate route come with 0.1.0b97). Around it sit the Python SDK, a CLI, a TypeScript SDK that covers a subset of the Python one, and an MCP server. The only driver is Docker.</p>
     <p>Timing from <code>examples/benchmark.py</code> on one host, macOS arm64 with Docker 29.8.2 and <code>alpine:3.20</code> pre-pulled, on 2026-11-01. Creating a sandbox and waiting for it to be started took p50 107 ms and p95 145 ms over 20 creates. A short command took p50 18 ms and p95 25 ms over 50 commands. This is one local measurement on one host. It is not an SLO and not a comparison with any other product. Run the script on your own host before you plan around it.</p>
   </div>
 </section>

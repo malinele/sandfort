@@ -249,7 +249,8 @@ class PreviewInfo:
 
     ``url`` carries the token as a query parameter and works from a browser, curl and scripts.
     ``browser_url`` is set only when the server's preview origin is HTTPS: open it in a browser,
-    the token sits in its fragment, so no request line or access log holds it.
+    the token sits in its fragment, so no request line or access log holds it. Only ``repr`` masks
+    the token: ``dataclasses.asdict`` and attribute access carry the real values.
     """
 
     url: str

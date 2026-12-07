@@ -1,13 +1,15 @@
 """Decision counters for the egress proxy process (backlog B21).
 
-Two counters, in a registry of their own: ``sandfort_egress_decisions_total`` counts every answer
-to a CONNECT (``decision`` allow, deny or drop, the http ``status``, and a ``reason_class``), and
+Three counters, in a registry of their own: ``sandfort_egress_decisions_total`` counts every answer
+to a CONNECT (``decision`` allow, deny or drop, the http ``status``, and a ``reason_class``),
 ``sandfort_egress_connection_cap_hits_total`` counts the refusals that hit a connection cap, by
-``scope``. Label values come from the constants below and nowhere else: no sandbox id, org id,
-host name, address, token or digest is ever a label, and a refusal this module does not know is
-counted as ``other``. The proxy is a separate process, so these counters are not part of the
-api's ``/metrics`` catalog (``sandfort.observability.metrics``, which this module must not import:
-it pulls in the database layer).
+``scope``, and ``sandfort_egress_http_denied_total`` counts the requests refused inside a
+terminated tunnel (B13), by the ``reason`` of ``sandfort.egress.http_rules``. Label values come
+from the constants below and nowhere else: no sandbox id, org id, host name, address, token or
+digest is ever a label, and a CONNECT refusal this module does not know is counted as ``other``
+(an http reason outside the eight is not counted). The proxy is a separate process, so these
+counters are not part of the api's ``/metrics`` catalog (``sandfort.observability.metrics``, which
+this module must not import: it pulls in the database layer).
 
 Counting is synchronous and never raises: a failing counter is tallied in ``failures`` and logged
 once, and the connection it was counting is answered as before.
@@ -19,11 +21,15 @@ from typing import Final
 
 from prometheus_client import CollectorRegistry, Counter, disable_created_metrics, generate_latest
 
+from sandfort.egress.http_rules import STATUS_BY_REASON
 from sandfort.egress.relay import Deny
 
 DECISIONS_TOTAL: Final = "sandfort_egress_decisions_total"
 CAP_HITS_TOTAL: Final = "sandfort_egress_connection_cap_hits_total"
-EGRESS_METRIC_NAMES: Final = frozenset({DECISIONS_TOTAL, CAP_HITS_TOTAL})
+HTTP_DENIED_TOTAL: Final = "sandfort_egress_http_denied_total"
+EGRESS_METRIC_NAMES: Final = frozenset({DECISIONS_TOTAL, CAP_HITS_TOTAL, HTTP_DENIED_TOTAL})
+# The ``reason`` label values: the eight ``http_rules`` refusals, nothing else (8 series at most).
+HTTP_DENIED_REASONS: Final = frozenset(STATUS_BY_REASON)
 
 ALLOW: Final = "allow"
 DENY: Final = "deny"
@@ -52,6 +58,7 @@ REASON_CLASSES: Final = frozenset(
         "policy_unavailable",
         "resolve",
         "upstream",
+        "tls_bridge",
         "other",
     }
 )
@@ -86,12 +93,14 @@ _BY_DETAIL: Final[Mapping[tuple[int, str], str]] = {
     (502, "host does not resolve"): "resolve",
     (502, "resolver returned a non-address"): "resolve",
     (502, "upstream connection failed"): "upstream",
+    (502, "upstream tls failed"): "upstream",  # == tls_bridge.UPSTREAM_TLS_FAILED (B13 1f)
+    (503, "tls bridge unavailable"): "tls_bridge",  # == tls_bridge.BRIDGE_UNAVAILABLE (B13 1f)
 }
 _BY_STATUS: Final[Mapping[int, str]] = {400: "malformed", 431: "malformed", 405: "method"}
 
 _log = logging.getLogger("sandfort.egress")
 
-# Keeps the exposition to exactly the two counters (the library function is unannotated).
+# Keeps the exposition to exactly the three counters (the library function is unannotated).
 disable_created_metrics()  # type: ignore[no-untyped-call]
 
 
@@ -134,6 +143,12 @@ class EgressMetrics:
             labelnames=("scope",),
             registry=self.registry,
         )
+        self._http_denied = Counter(
+            HTTP_DENIED_TOTAL,
+            "Requests refused inside a terminated tunnel, by http_rules reason.",
+            labelnames=("reason",),
+            registry=self.registry,
+        )
         self.failures = 0
 
     def allowed(self) -> None:
@@ -161,6 +176,14 @@ class EgressMetrics:
         except Exception as exc:
             self._failed(exc)
 
+    def http_denied(self, reason: str) -> None:
+        """Count a request refused inside a terminated tunnel; another reason is skipped."""
+        try:
+            if reason in HTTP_DENIED_REASONS:
+                self._http_denied.labels(reason).inc()
+        except Exception as exc:
+            self._failed(exc)
+
     def dropped(self, *, admitted: bool) -> None:
         """Count a connection that ended in an I/O error or timeout before any answer.
 
@@ -179,7 +202,7 @@ class EgressMetrics:
         return 0.0 if sample is None else sample
 
     def render(self) -> bytes:
-        """The Prometheus text exposition of both counters."""
+        """The Prometheus text exposition of the three counters."""
         return generate_latest(self.registry)
 
     def _failed(self, exc: Exception) -> None:

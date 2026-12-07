@@ -239,17 +239,25 @@ To read and verify an organization's audit log as a reviewer, see
     Exports are not coalesced. A call refused before the stream starts, for example a `to`
     that is not after `from`, writes no row. If the row cannot be written the export fails
     with 500 and sends nothing.
-  - A list (`GET /v1/audit-events`) or a verify (`GET /v1/audit-events/verify`) writes an
-    `audit.read` row with `route` (`list` or `verify`) in the details. A review page or a cron
-    verify polls, so at most one row is written per API key and route per hour. The calls
+  - A list (`GET /v1/audit-events`), a verify (`GET /v1/audit-events/verify`) or a listing of
+    issue reports (`GET /v1/sandboxes/{sandbox_id}/issues`) writes an
+    `audit.read` row with `route` (`list`, `verify` or `issues`) in the details. A review page or a cron
+    verify polls, so at most one row is written per API key and route per hour. The `issues` row
+    is counted across all sandboxes of the key, so it does not name the sandbox. The calls
     suppressed in between are counted in the next row as `reads_coalesced` (absent when nothing
     was suppressed), and a suppressed call leaves no row. A verify checks the row its own call
     wrote. The row records that the key read, not the filters or the cursor of the call.
     The coalescing map is in memory and per process, like the revoked key throttle, so a
     restart empties it and each `api` process writes its own row per hour. A call refused before
     it reads, such as a bad cursor, writes no row.
-  - A key with `sandbox_labels` still gets 403 on all three routes, and its refusal is the
-    usual `request.denied` row. No read row is written for it.
+  - A key with `sandbox_labels` still gets 403 on the three `/v1/audit-events` routes (list,
+    verify, export), and its refusal is the usual `request.denied` row. No read row is written
+    for it. The issues listing is not refused: a label-scoped key reads the reports of
+    sandboxes inside its labels (see Issue reports).
+  - A listing of the issue reports of a sandbox (`GET /v1/sandboxes/{sandbox_id}/issues`)
+    writes the same row with `route` `issues`. The row is per key and hour across all sandboxes,
+    so it does not name the sandbox. Issue reports are readable with `sandboxes:read`, and by a
+    key with `sandbox_labels` for the sandboxes inside its labels.
   - The admin commands `audit-export` and `audit-verify` read the database directly and write
     no row.
 - A sandbox reset (`POST /v1/sandboxes/{id}/reset`) is audited as `sandbox.reset` with the
@@ -304,6 +312,7 @@ To read and verify an organization's audit log as a reviewer, see
   | `sandbox.drift_detected`, `sandbox.orphan_removed` | the reconciler: a sandbox that stopped unexpectedly, and a container with no sandbox that was removed. For a container that exited, the row carries `exit_code` (the daemon's recorded code, or `null`) and `oom_killed` (`true`, or `null` when the runtime did not report it) |
   | `sandbox.logs.read`, `sandbox.exec.replay` | a read of logs; a replayed idempotent exec |
   | `toolbox.process.execute`, `toolbox.process.code_run` | a synchronous exec or code-run |
+  | `toolbox.process.execute.completed`, `toolbox.process.code_run.completed` | the end of a synchronous exec or code-run, only for an organization listed in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS` (see Exec command text below) |
   | `toolbox.code_contexts.create`, `.delete`, `.interrupt`, `.run` | a code context call |
   | `toolbox.code_contexts.run_stream` | a streamed run, rows as for `run` |
   | `toolbox.session.*`, `toolbox.pty.*` | session create, exec, kill; PTY create, resize, close |
@@ -316,10 +325,10 @@ To read and verify an organization's audit log as a reviewer, see
   | `user.created`, `membership.added`, `membership.role_changed`, `membership.removed`, `membership.external_id_changed` | member admin, including SCIM Users calls |
   | `session.created` | an OIDC sign-in exchange |
   | `scim_token.created`, `scim_token.revoked` | SCIM token admin |
-  | `webhook.endpoint_created`, `webhook.endpoint_updated`, `webhook.endpoint_deleted`, `webhook.redelivered`, `webhook.endpoint_disabled` | webhook admin. An update row lists the names of the changed fields (`changed`) and whether the failure count was reset, never the URL or the secret. The last is written when delivery failures disable an endpoint |
+  | `webhook.endpoint_created`, `webhook.endpoint_updated`, `webhook.endpoint_deleted`, `webhook.secret_rotated`, `webhook.redelivered`, `webhook.endpoint_disabled` | webhook admin. An update row lists the names of the changed fields (`changed`) and whether the failure count was reset, never the URL or the secret. A rotation row holds `expires_in_s`, `previous_secret_expires_at` and `replaced_window`, never a secret. `webhook.endpoint_disabled` is written when delivery failures disable an endpoint |
   | `audit.chain_reanchored` | an operator acknowledges historical chain findings |
   | `audit.exported` | an export of the audit log, written before its first byte. The row holds the filters given, never content |
-  | `audit.read` | a list or verify of the audit log, at most one per key and route per hour. `route` names which, `reads_coalesced` counts the calls suppressed since the last row |
+  | `audit.read` | a list or verify of the audit log, or a listing of the issue reports of a sandbox, at most one per key and route per hour. `route` (`list`, `verify` or `issues`) names which, `reads_coalesced` counts the calls suppressed since the last row. The `issues` row does not name the sandbox |
   | `request.denied`, `request.failed` | a refusal after a valid key |
 - A revoked or expired key is refused with 401 and that refusal is recorded as
   `request.denied` on the key's organization: the actor is the key, the details carry the
@@ -334,9 +343,17 @@ To read and verify an organization's audit log as a reviewer, see
   wrong-secret keys name no organization and are not recorded. The write is best effort like
   the others.
 - Redaction (`src/sandfort/services/audit.py`): `env` keeps only the sorted names and a
-  count; `stdin`, `code`, `command`, `args`, `cmd` and `token` keep only
-  `redacted-sha256:<hex>` and the byte length. The digests are unsalted, so a short or
-  guessable value can be confirmed by hashing a guess. Other scalars pass through.
+  count; `code`, `command`, `args`, `cmd` and `token` keep only `redacted-sha256:<hex>` and the
+  byte length. These digests are unsalted, so a short or guessable value can be confirmed by
+  hashing a guess. `stdin` of an exec, and the `args` of a code run for an organization listed
+  in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`, are keyed instead (since round 119, B192): with
+  `SANDFORT_AUDIT_CHAIN_KEY` set they keep `{"hmac_sha256": "redacted-hmac-sha256:<hex>",
+  "length": <bytes>}`, an HMAC-SHA256 under a key derived from the chain key and the row's
+  organization (`src/sandfort/services/audit_digest.py`), and without the chain key only
+  `{"length": <bytes>}`.
+  Rows written before keep their unsalted digest. Other scalars pass through. For an
+  organization the operator lists, exec rows also carry the redacted command text, and the
+  digest of the command or code is taken over that text (see Exec command text below).
 - The IP is the client address the ASGI server reports (the socket peer). The app never reads
   `X-Forwarded-For` itself: uvicorn applies it only when the peer is listed in
   `SANDFORT_FORWARDED_ALLOW_IPS`, so the IP is only as trustworthy as that setting. An address
@@ -549,7 +566,7 @@ To read and verify an organization's audit log as a reviewer, see
   note. The SDK free functions behave the same way: without an org the Python `verify_head`,
   `verify_export` and `export_result` emit `UnboundOrgWarning` (a `UserWarning`), and the
   TypeScript `verifyHead` and `verifyExport` emit a process warning with code
-  `SANDFORT_UNBOUND_ORG`. sandfort-sdk 0.2.0 and `@sandfort/sdk` 0.3.0 require the org.
+  `SANDFORT_UNBOUND_ORG`. sandfort-sdk 0.2.0 requires the org. The TypeScript free functions still accept a call without it and warn in 0.3.0, and a later minor release requires it.
   `ANY_ORG` (Python) and `anyOrg: true` (TypeScript) are the explicit way to check any org.
   The `client.audit` facades of both SDKs default the expected org to the caller's own, which
   they read once per facade from `GET /v1/auth/whoami` (`src/sandfort/api/routes/whoami.py`).
@@ -682,6 +699,130 @@ To read and verify an organization's audit log as a reviewer, see
   trail and never the newest row, and verification seeds from the first remaining row, so the
   rest of the chain still verifies. Export before you prune if you need the old rows.
 
+### Exec command text (opt-in per organization)
+
+By default an exec audit row holds only digests of what ran, as described under Redaction above.
+An operator can make the rows of chosen organizations also carry the command text
+(`src/sandfort/services/exec_transcript_audit.py`).
+
+- Off by default. The operator lists the organizations in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`,
+  comma-separated (`org_a,org_b`). The variable is empty unless set. Each entry must be an org id
+  (letters, digits and `_`, at most 30 characters), otherwise the server refuses to start with a
+  message that names the variable and the entry's position, never its value
+  (`src/sandfort/exec_transcript.py`). The setting is read at start, so a change needs a restart.
+  Each `api` process reads its own environment, so on several nodes the variable must be the
+  same on every one of them.
+- There is no API switch. An organization cannot turn it on or off itself, and nothing in the
+  API shows whether it is on. The operator sets it, on the organization's request.
+- What is stored: the `toolbox.process.execute` and `toolbox.process.code_run` rows of a listed
+  organization gain `command_text`, `command_truncated` and `command_redacted`. `command_text`
+  is the `command`, or the `argv` joined as a shell line (`shlex.join`), or the `code` of a code
+  run. It is redacted first and then cut to 512 characters. Redacting before the cut means a
+  secret that crosses the cut is still matched whole. `command_redacted` is `true` when a
+  `[redacted]` marker was put in.
+- Only the first 8,704 characters (the stored 512 plus 8,192 more) are redacted, and an `argv`
+  is joined only that far, because a request body can be 16 MiB and the work runs on the api's
+  event loop. `command_truncated` is `true` when the command is longer than that window or the
+  redacted text is longer than 512 characters. When the window ends inside a URL authority (a
+  userinfo longer than 8,192 characters), everything after `://` is replaced too.
+- The digest is of the stored text for a listed organization. The value under `command`, `args`
+  (the `argv` of an execute) or `code` is replaced by `command_text` before the row is written,
+  so its `redacted-sha256:` digest and length describe the stored text, not what ran. A digest
+  of the original next to the text with only the secret replaced would let any reader of the row
+  test guesses for that secret offline (the digests are unsalted), and its length would give the
+  secret's length. `stdin` and the `args` of a code run keep a keyed digest of what was sent, or
+  only its length without `SANDFORT_AUDIT_CHAIN_KEY` (B192). For an organization that is not
+  listed every other digest is of what ran, unsalted, as before. `stdin`, `env`
+  values and the output are never stored as text.
+- The row of an organization that is not listed is the same as before this setting existed.
+- Control, format and separator characters are stored as visible escapes, after the redaction
+  and before the cut. A control character (U+0000 to U+001F except tab and newline, U+007F, and
+  U+0080 to U+009F) becomes `\xHH`. A format character (Unicode category Cf, which holds the
+  bidirectional controls such as U+202E and U+2066, the zero-width space U+200B, the word joiner
+  U+2060, the byte order mark U+FEFF, the soft hyphen U+00AD and the tag characters U+E0001 to
+  U+E007F), a line or paragraph separator (U+2028, U+2029) and a lone surrogate become `\uHHHH`,
+  or `\UHHHHHHHH` above U+FFFF. A fixed list of other characters a viewer shows as nothing is
+  escaped the same way: the whole Unicode Default_Ignorable_Code_Point set, which adds the Hangul fillers (U+115F,
+  U+1160, U+3164, U+FFA0), the variation selectors (U+FE00 to U+FE0F and U+E0100 to U+E01EF),
+  the combining grapheme joiner U+034F, the Khmer inherent vowels U+17B4 and U+17B5, the
+  Mongolian variation selectors and the reserved default-ignorable code points. So are every
+  space separator other than U+0020 (for example the no-break space U+00A0 and the ideographic
+  space U+3000), which reads as a space but is not a word separator to a shell, the Braille
+  blank U+2800, the musical symbol null notehead U+1D159 and the Khitan small script filler
+  U+16FE4, which is valid in a Python name. A character outside this list that a font draws as
+  blank is stored as sent. An emoji's presentation selector is therefore stored as `\ufe0f` after the
+  emoji. The hex is lowercase. Tab and newline are kept as sent on purpose,
+  because a viewer shows them as the whitespace that ran. A backslash is doubled only when the
+  next character is `x`, `u`, `U`, a backslash or a character that is escaped, so ordinary text,
+  tabs and newlines are stored as sent. The form is reversible: read `\\` as one backslash,
+  `\xHH`, `\uHHHH` or `\UHHHHHHHH` as that character, and any other backslash as itself. An escape
+  counts with its full length toward the 512 characters, and the cut never splits one. The rule
+  is in `src/sandfort/services/exec_transcript_audit.py`.
+- The `toolbox.process.execute` or `toolbox.process.code_run` row is written before the command
+  runs, so it holds no exit code and no output. For a listed organization a second row,
+  `toolbox.process.execute.completed` or `toolbox.process.code_run.completed`, is written after
+  the call ended (`src/sandfort/api/routes/toolbox/process_audit.py`). It has the same request id,
+  actor, target, ip and user agent as the first row, the first row's id under `exec_audit_id`,
+  and a `result`:
+  - `exited`, outcome `success`, with `exit_code` and `stop_reason` (for example `oom_killed`, or
+    `null`).
+  - `timed_out` or `client_disconnected`, outcome `success`, with `stop_reason` and no exit code.
+  - `failed`, with the `status` and `error_code` the client was told and no exit code. The outcome
+    is `denied` or `error` as for the `request.denied` and `request.failed` rows, and the
+    request then gets no `request.denied` or `request.failed` row, because this row states the
+    refusal.
+  - `cancelled`, outcome `error`, when the request itself was cancelled, for example when the
+    api process stops.
+- The completion row holds no stdout, no stderr and no command text. A replay of a keyed exec
+  runs nothing and writes no completion row. The completion row is best effort: when it cannot
+  be written the server logs the failure and still answers, because the command already ran.
+  An organization that is not listed gets no completion row.
+- Cancellation and the completion row. The row is written by a task of its own, so a second
+  cancellation of the request (a server that stops while the row is written) does not stop the
+  write. The server logs that the request was cancelled while the row was written, and the
+  write goes on. If the write itself is cancelled, for example because the event loop shuts down
+  before it finished, the row is lost and the server logs `completion audit row of <id> not
+  written: cancelled`. A cancellation that lands after the first row was committed and before
+  the call starts writes the `cancelled` row too. One that lands during the commit of the first
+  row cannot tell whether that row was kept, so no completion row is written and the server logs
+  that the first row may not be kept. Only the server cancels a request this way: a client that
+  disconnects is recorded as `client_disconnected`. An unexpected error is logged by the error
+  handler that answers it, and the completion row adds no log line of its own.
+- The redaction (`redact` in `src/sandfort/services/issue_text.py`) replaces each of these with
+  `[redacted]`: PEM and PGP private-key blocks (an unterminated block to the end of the text),
+  `sf_` keys and `sfs_`, `sfe_` and `sfe2_` tokens with their signature part, `Bearer` and
+  `Basic` credentials, `SANDFORT_*=value` pairs, and the userinfo of a URL (the scheme and host
+  stay).
+- Limits of the redaction: it is a list of patterns, not a guarantee. A secret in any other form
+  is stored as sent, for example a password given as a plain argument (`mysql -pSECRET`), a token
+  in a header other than `Authorization`, an `export TOKEN=...` whose name does not start with
+  `SANDFORT_`, a cloud provider key, or a secret the command builds from pieces. Visible
+  characters are stored as sent, so a look-alike letter (a Cyrillic `а` in place of a Latin `a`)
+  still reads as its look-alike. A client that turns this on should keep secrets out of command
+  lines and pass them in `env`, whose values leave no trace in the row (only the variable names
+  are kept). `stdin` is never stored as text either. Since round 119 (B192, BREAKING for a
+  client that read `details.stdin.sha256`) the row keeps, for every organization, its exact byte
+  length and, only when `SANDFORT_AUDIT_CHAIN_KEY` is set, `redacted-hmac-sha256:<hex>`, an
+  HMAC-SHA256 under the organization's key `HMAC-SHA256(derived, "org:" + org_id)`, where
+  `derived = HMAC-SHA256(chain_key, "sandfort/audit/input-digest/v1")`. The `args` of a code run
+  for a listed organization get the same treatment. A reader of the audit log can no longer
+  confirm a guess of a short stdin secret (a password piped to `docker login --password-stdin`)
+  by hashing it offline, and a principal of another organization on the same deployment cannot
+  compute the value with an exec of its own, because the key differs per organization. Limits:
+  whoever holds the chain key (the operator, or anyone who can read the api's environment) can
+  still compute the value of a candidate stdin for any organization. A principal with
+  `toolbox` and `audit:read` in the same organization can confirm a guess online, one exec per
+  guess: send the candidate as stdin and compare its row with the target row. The same stdin
+  under the same key gives the same value in every api process for one organization, so two
+  rows of that organization show when the same input was sent. The exact byte length is still
+  stored, which narrows a guess and reveals a password's length.
+  Rows written before round 119 keep their unsalted digest and are not rewritten. Pass a secret
+  through `env` when that matters.
+- The text is part of the hash chain like the rest of the details, so it cannot be removed from
+  a row later without breaking verification. It goes with every export and every read of the
+  audit log, and it goes only when the row is pruned by retention or deleted with the
+  organization's data.
+
 ## Usage metering
 
 - `vcpu` and `memory_mib` are allocated time: an interval opens when a sandbox enters
@@ -703,33 +844,51 @@ To read and verify an organization's audit log as a reviewer, see
 
 ## Webhooks
 
-- Emitted event types: the server emits 5 types today, all for sandboxes: `sandbox.created`,
-  `sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and `sandbox.error`
-  (`src/sandfort/services/events.py`). Delivery is at least once.
+- Emitted event types: the server emits 6 types today, all for sandboxes: `sandbox.created`,
+  `sandbox.started`, `sandbox.stopped`, `sandbox.deleted`, `sandbox.error` and
+  `sandbox.issue_reported` (`src/sandfort/services/emitted_events.py`). Delivery is at least
+  once.
 - Not emitted yet: the catalog in `src/sandfort/domain/events.py` also names
   `sandbox.auto_stopped`, `snapshot.created`, `snapshot.active`, `snapshot.error`,
   `snapshot.deleted`, `volume.created`, `volume.deleted` and `quota.exceeded`, but no code path
-  sends them. A filter for one of them is accepted and matches nothing.
+  sends them. A filter entry for one of them is refused: `POST /v1/webhooks` and
+  `PATCH /v1/webhooks/{id}` answer 422 `VALIDATION_ERROR` on `event_types`, and the message names
+  every entry that matches no emitted type. An entry is valid when it matches at least one
+  emitted type: `*`, `sandbox.*` and each of the six exact names are valid, and so is an empty
+  list. An endpoint stored before the check keeps its filter and keeps working, and a `PATCH`
+  that does not send `event_types` is not checked.
 - An auto stop arrives as `sandbox.stopped` with `stop_cause` `auto_stop`.
   `sandbox.auto_stopped` is an audit action, not a webhook event.
 - Payload: the signed body is a JSON object with `id` (the `webhook-id`), `type`, `created_at`
-  and `data`. `data` holds `sandbox_id`, `state`, `reason`, `error_code` and `stop_cause` and
-  nothing else. An endpoint whose filter is `*` or empty receives these events for every sandbox
-  in the organization.
+  and `data`. For the five lifecycle types `data` holds `sandbox_id`, `state`, `reason`,
+  `error_code` and `stop_cause` and nothing else. An endpoint whose filter is `*` or empty
+  receives these events for every sandbox in the organization.
+- `sandbox.issue_reported` is sent once for each new issue report (see "Issue reports"), and its
+  `data` holds `sandbox_id`, `report_id`, `category`, `redacted` and `state` and nothing else,
+  never the summary or the detail. An endpoint whose filter is empty, `*`, `sandbox.*` or
+  `sandbox.issue_reported` receives it.
 - Filters per endpoint: `*`, an exact type, or `prefix.*`; an empty list means all events;
   at most 32 filters.
 - Signing follows Standard Webhooks. Headers `webhook-id` (stable per event, use it to
   deduplicate), `webhook-timestamp` (unix seconds) and `webhook-signature`, whose value is
-  `v1,<base64 HMAC-SHA256>` over `id.timestamp.payload`. The secret starts with `whsec_` and
-  is shown once, in the create response. Receivers should reject timestamps more than 300 s
-  off.
+  `v1,<base64 HMAC-SHA256>` over `id.timestamp.payload` (two space separated entries while a
+  rotation window is open, see "Replacing a webhook secret"). The secret starts with `whsec_`
+  and is shown once, in the create response or in the rotate response that made it. Receivers
+  should reject timestamps more than 300 s off.
 - Delivery: a 2xx is success. Anything else, including a redirect (never followed) or a
   transport error, is retried; there are 6 attempts. The schedule holds delays of 1, 5, 25, 60 and 300 s, but the
   dispatcher looks for due deliveries every `SANDFORT_WEBHOOK_DISPATCH_INTERVAL_S` (default
   5 s), so the first retry comes about 5 s after the failure.
   The timeout is 10 s per attempt (`SANDFORT_WEBHOOK_TIMEOUT_S`). After 50 consecutive failed
   attempts the endpoint is disabled and `webhook.endpoint_disabled` is audited. A redelivery
-  requeues a delivery.
+  requeues a delivery. After an attempt the dispatcher writes only the failure count and, at
+  the threshold, `enabled`, so a `PATCH` that lands while an attempt runs is kept. An endpoint
+  that a `PATCH` disabled meanwhile is not audited as disabled by failures. A `PATCH` in turn
+  writes only the fields its body names, so a failure count or an automatic disable that the
+  dispatcher writes while the `PATCH` runs is kept too. A `PATCH` with `"enabled": true` resets
+  the count only when the endpoint is still disabled at the moment the `PATCH` writes. The
+  `changed` and `failure_count_reset` details of `webhook.endpoint_updated` describe the change
+  against the endpoint as the `PATCH` read it.
 - Receiver URLs (`src/sandfort/webhooks/ssrf.py`): no userinfo, ports 80, 443 or 8000-9000
   only, and every resolved address must be public. Loopback, private, link-local and cloud
   metadata addresses are rejected; `SANDFORT_WEBHOOK_ALLOW_PRIVATE_NETWORKS` (`false`) admits
@@ -749,10 +908,104 @@ To read and verify an organization's audit log as a reviewer, see
 - The hosted beta sets both `SANDFORT_WEBHOOK_REQUIRE_HTTPS` and `SANDFORT_WEBHOOK_SECRET_KEY`:
   webhook URLs on the beta must use `https`, and webhook secrets are encrypted at rest.
 
+### Receiving deliveries
+
+A receiver does three things in this order: verify, then deduplicate on `webhook-id`, then
+process. Verify against the raw request body, as received, before you parse it. A body that was
+parsed and serialized again no longer matches the signature.
+
+1. Verify. `sandfort_sdk.verify_signature(secret, headers, body)` (Python) and
+   `verifyWebhook(secret, headers, body)` (`@sandfort/sdk`, TypeScript) check the three headers,
+   the HMAC-SHA256 over `id.timestamp.body` and the timestamp, which defaults to 300 s of
+   tolerance (`tolerance_s`, `toleranceS`). Any one of several `v1` entries may match. Both
+   raise `WebhookVerificationError` for a missing header, a stale timestamp or no match. Python
+   also refuses a delivery that carries `webhook-id`, `webhook-timestamp` or `webhook-signature`
+   twice, because a multi-value header mapping answers `headers["webhook-id"]` with the first
+   value while the signature may cover another. Both refuse an empty secret, so read the secret
+   from configuration and fail at start when it is unset. The error text holds neither the
+   secret nor the signature. Answer a refused delivery with a 4xx and do not read its body.
+2. Deduplicate. Delivery is at least once, and an event sent to two endpoints carries the same
+   `webhook-id`. Keep the ids you have handled and answer 2xx for one you have seen. Record the
+   id in the same transaction as the work, or make the work safe to repeat, so a crash between
+   the two cannot lose or double an event.
+3. Process, then answer 2xx within the 10 s attempt timeout. Anything else is retried, so queue
+   slow work instead of doing it in the request.
+
+```python
+import json
+from sandfort_sdk import WebhookVerificationError, verify_signature
+
+def receive(headers: dict[str, str], raw_body: bytes) -> int:
+    try:
+        verify_signature(SECRET, headers, raw_body)
+    except WebhookVerificationError:
+        return 400
+    message_id = {name.lower(): value for name, value in headers.items()}["webhook-id"]
+    if already_handled(message_id):  # your store
+        return 200
+    handle(json.loads(raw_body))  # then record the id with the work
+    return 200
+```
+
+`verify_signature` takes one secret. While you replace a secret (next section), call it once
+per secret and accept the delivery when either call returns.
+
 ### Replacing a webhook secret
 
-There is no route that rotates a secret, and `PATCH /v1/webhooks/{id}` keeps the existing one. To
-replace a secret without a gap in deliveries, run two endpoints for a while:
+`POST /v1/webhooks/{id}/rotate-secret` replaces the signing secret of an endpoint and returns the
+new `whsec_` secret once, in `secret`, next to `previous_secret_expires_at`. No later answer
+returns it, and `PATCH /v1/webhooks/{id}` never changes a secret. The call needs `webhooks:write`
+and a key without sandbox labels (403 otherwise), and another org's endpoint answers 404
+(`src/sandfort/api/routes/webhook_rotate.py`).
+
+1. Rotate. The optional body `{"expires_in_s": N}` sets how long the old secret keeps signing:
+   0 to 604800 seconds, 86400 (one day) when the body or the field is left out. From the
+   rotation until `previous_secret_expires_at` every delivery, retries and redeliveries
+   included, carries two `v1` entries in `webhook-signature`: the new secret's first, then the
+   old secret's. From that moment on only the new secret signs. `"expires_in_s": 0` switches at
+   once and keeps no old secret, so deliveries already on their way fail on a receiver that
+   does not have the new secret yet.
+2. Give the receiver the new secret. A receiver that verifies with either secret accepts every
+   delivery of the window, because the verifiers of both SDKs accept any one matching `v1`
+   entry. `sandfort_sdk.verify_signature` and `verifyWebhook` take one secret per call, so a
+   receiver that holds both calls once per secret. A receiver that still has only the old secret
+   keeps working until the window ends.
+3. Drop the old secret from the receiver before `previous_secret_expires_at`.
+
+A rotation while a window is open replaces the window: the secret in use becomes the previous
+one, the older one stops signing at once, and the new window starts from this call. So at most
+two secrets sign a delivery. Two rotations of one endpoint that run at the same moment cannot
+both win: the second answers 409 `CONFLICT` with `details.reason` `concurrent_update`, and a
+retry rotates again. The old secret is stored sealed with `SANDFORT_WEBHOOK_SECRET_KEY`, like the
+current one (a secret stored in plaintext before the key was set is sealed when it becomes the
+old one). After its window ends it no longer signs, and a sweep clears it from the row
+(`ExpiredSecretSweep` in `src/sandfort/services/webhook_rotation.py`). The webhook dispatcher
+runs that sweep at most once every 300 s while `SANDFORT_WEBHOOK_DISPATCHER_ENABLED` is true,
+and the gc runs it on every pass (every `SANDFORT_GC_INTERVAL_S`, default 300 s) while
+`SANDFORT_GC_ENABLED` is true. Both are true by default. In a process that runs neither worker
+the old secret stays in the row until the next rotation or the deletion of the endpoint. The
+current secret is never touched by that sweep. Each rotation writes one `webhook.secret_rotated` audit row
+whose details are `expires_in_s`, `previous_secret_expires_at` and `replaced_window` (true when
+a window was still open), never a secret. `GET /v1/webhooks/{id}`, the list and the `PATCH`
+answer carry `previous_secret_expires_at` while a window is open and null otherwise. The create
+and delete answers always carry null. Every delivery attempt signs with the secrets of one read
+of the endpoint row. An attempt that read the row just before a rotation still carries only the
+old signature, so with `"expires_in_s": 0` a delivery already on its way can arrive signed with
+the old secret alone right after the rotate answer. The CLI command is `sandfort
+webhook rotate-secret <id> [--expires-in-s SECONDS]`, which prints the new secret only with the
+global `--json` and `--show-secret`. The CLI refuses to send the rotation, before any request,
+unless the secret will be shown or `--discard-secret` is given, because the new secret is
+returned only to the rotate call. A lost rotate answer is recovered by rotating again only while
+the receivers accept both secrets, since a second rotation inside the window ends the old secret
+at once. The SDK methods are `client.webhooks.rotate_secret(id,
+expires_in_s=...)` (Python, sync and async) and `client.webhooks.rotateSecret(id, { expiresInS
+})` (TypeScript).
+
+#### Fallback: two endpoints
+
+On a server that does not have the rotate route yet, or when the old and the new
+secret must be told apart by endpoint, replace a secret with two endpoints. To replace a secret
+without a gap in deliveries, run two endpoints for a while:
 
 1. Create a second endpoint with the same `url` and `event_types` and with `"enabled": false`, so
    that it receives nothing before the receiver knows its secret. An endpoint is disabled after 50
@@ -779,6 +1032,51 @@ An event reaches the new endpoint only when the dispatcher hands it out after th
 enabled, so an event from before step 2 can reach the old endpoint alone. The create and the
 delete are audited as `webhook.endpoint_created` and `webhook.endpoint_deleted`.
 
+## Issue reports
+
+A report lets code in a sandbox, or the person who runs it, record a problem it found in its own
+isolation. A report records a problem and does not fix it: the server changes nothing in the
+sandbox, its network policy or its keys because of a report. The summary and the detail come from
+code in the sandbox, so they are untrusted input. Do not hand them unreviewed to an automated
+agent, a shell or a template.
+
+- Routes and scopes. `POST /v1/sandboxes/{sandbox_id}/issues` files a report and needs
+  `sandboxes:write`. It answers 201 with `id` (the id of the audit row), `sandbox_id`,
+  `category`, `summary`, `detail`, `redacted`, `sha256` and `created_at`.
+  `GET /v1/sandboxes/{sandbox_id}/issues` needs `sandboxes:read`, takes no query parameters and
+  lists the newest 200 reports of the sandbox, newest first. There is no new scope. Issue reports
+  are audit rows, but unlike `GET /v1/audit-events` they are readable with `sandboxes:read`, and
+  by label-scoped keys for the sandboxes inside their labels. A key with `sandbox_labels` gets 404
+  for a sandbox outside its labels.
+- Fields. `category` is one of `isolation_escape`, `network_policy`, `credential_exposure`,
+  `resource_limit`, `audit_gap` and `other`. `summary` is 1 to 200 characters and `detail` is up
+  to 2000 characters (default empty). A control character other than newline and tab, an
+  invisible or bidi character, an unknown category, an unknown field and a text over its bound
+  before or after redaction answer 422 `VALIDATION_ERROR`.
+- Which sandboxes. A missing sandbox, another organization's sandbox, a sandbox outside the key's
+  labels and a destroyed sandbox answer 404 on `POST`. A stopped sandbox may report. The reports
+  of a destroyed sandbox stay listed.
+- Limits and duplicates. A sandbox may file 10 reports and a key 30 in a rolling hour, counted
+  from the audit rows. The next one answers 429 `RATE_LIMITED` with `details.retry_after_s`
+  (1 to 3600) and a `Retry-After` header. A report identical to one filed for the same sandbox
+  in the last 24 hours answers 200 with that earlier report, writes nothing and counts against
+  no limit. Only the newest 200 rows are compared. The limits hold under parallel requests:
+  reports of one org are counted and written one at a time (a lock on the org row on Postgres,
+  the single writer lock of the transaction on SQLite), so parallel reports never store more
+  than the limit and parallel identical reports store one row.
+- Redaction and its limits. Private key blocks, `sf_` keys, `sfs_`, `sfe_` and `sfe2_` tokens,
+  `Bearer` and `Basic` credentials, `SANDFORT_*=value` pairs and the userinfo of a URL are
+  replaced by `[redacted]`, and `redacted` is then true. Redaction is best effort and pattern
+  based, so a secret in another form is stored as written. `sha256` is unsalted, so a short text
+  that someone can guess can be confirmed against it.
+- Audit. Each new report writes one audit row with the action `sandbox.issue_reported`, the
+  sandbox as target and the redacted text in `details`. A successful listing leaves at most one
+  `audit.read` row with `route` `issues` per key in an hour. The row is per key and hour across
+  all sandboxes, so it does not name the sandbox that was read. A refused listing leaves none.
+- Webhook. Each new report publishes the event `sandbox.issue_reported` in the same transaction
+  as the audit row. The webhook event `sandbox.issue_reported` carries `sandbox_id`, `report_id`,
+  `category`, `redacted` and `state`, and never the summary or the detail (see "Webhooks").
+
 ## Data retention and deletion
 
 | Data | What happens |
@@ -786,7 +1084,7 @@ delete are audited as `webhook.endpoint_created` and `webhook.endpoint_deleted`.
 | Sandbox delete | The container is force-removed with its writable layer and anonymous volumes. The sandbox row stays as a `destroyed` tombstone; nothing purges it. |
 | Named volumes | Separate from sandboxes. Delete is refused (409) while a sandbox mounts the volume. |
 | Snapshot delete | Refused (409) while a sandbox uses it. Otherwise the image is removed (best effort, a failure is logged) and then the row. |
-| Orphans | A garbage collector removes untracked `sandfort-snapshot:` images and `sf-vol-` volumes after a grace period (`SANDFORT_GC_ENABLED` `true`, `SANDFORT_GC_INTERVAL_S` `300`, `SANDFORT_ORPHAN_GRACE_S` `300`). |
+| Orphans | A garbage collector removes untracked `sandfort-snapshot:` images and `sf-vol-` volumes after a grace period, and clears expired webhook previous secrets on every pass, as the webhook dispatcher also does (B184) (`SANDFORT_GC_ENABLED` `true`, `SANDFORT_GC_INTERVAL_S` `300`, `SANDFORT_ORPHAN_GRACE_S` `300`). |
 | Command and session output | Held in server memory only, lost on restart. Each command keeps at most 10 MiB; past that the log is marked truncated. The budget is per organisation: 256 retained commands and 64 MiB. Past either, eviction stays inside the organisation that produced the output: its oldest finished logs go first, then the oldest chunks of its running logs. A global ceiling of 256 MiB across all organisations squeezes only the organisation that just wrote, so one organisation's output does not evict another's logs (`src/sandfort/toolbox/command_logs.py`). |
 | Sandbox logs | Read from the container; they go when it does. |
 | Usage intervals, rollups, outbox events, jobs | Kept; no purge job. |

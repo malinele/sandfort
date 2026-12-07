@@ -2,9 +2,10 @@
 
 Each pinned string is one whole sentence. The text is flattened first, so a re-wrapped line
 does not break a test, but a reworded sentence does: reword it here in the same change.
-Sources: B70 (webhooks are org-wide), B73 (the five emitted event types), B78 (replacing a
-webhook secret), B80 (a working key next to the admin key), B83 (one volume, several
-sandboxes), B85 (rotating and revoking a key), B91 (contained, not hidden).
+Sources: B70 (webhooks are org-wide), B73 (the six emitted event types and the 422 on a
+dead filter), B78 (replacing a webhook secret), B80 (a working key next to the admin key),
+B83 (one volume, several sandboxes), B85 (rotating and revoking a key), B91 (contained, not
+hidden).
 """
 
 import re
@@ -14,7 +15,7 @@ import pytest
 
 from sandfort.api.schemas.sandboxes import VolumeMountSpec
 from sandfort.domain.events import EventType
-from sandfort.services.events import STATE_EVENTS
+from sandfort.services.emitted_events import EMITTED_EVENT_TYPES
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -31,14 +32,14 @@ needs_private_guide = pytest.mark.skipif(
 )
 GUIDES = [GUIDE, pytest.param(PILOT_GUIDE, marks=needs_private_guide, id="pilot")]
 
-EMITTED = {EventType.SANDBOX_CREATED.value, *(t.value for t in STATE_EVENTS.values())}
+EMITTED = set(EMITTED_EVENT_TYPES)
 NOT_EMITTED = {t.value for t in EventType} - EMITTED
 TYPE_RE = re.compile(r"`([a-z_]+\.[a-z_]+)`")
 
 GOV_EMITTED = (
-    "Emitted event types: the server emits 5 types today, all for sandboxes: `sandbox.created`, "
-    "`sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and `sandbox.error` "
-    "(`src/sandfort/services/events.py`)."
+    "Emitted event types: the server emits 6 types today, all for sandboxes: `sandbox.created`, "
+    "`sandbox.started`, `sandbox.stopped`, `sandbox.deleted`, `sandbox.error` and "
+    "`sandbox.issue_reported` (`src/sandfort/services/emitted_events.py`)."
 )
 GOV_NOT_EMITTED = (
     "Not emitted yet: the catalog in `src/sandfort/domain/events.py` also names "
@@ -46,15 +47,34 @@ GOV_NOT_EMITTED = (
     "`snapshot.deleted`, `volume.created`, `volume.deleted` and `quota.exceeded`, but no code "
     "path sends them."
 )
-GOV_FILTER = "A filter for one of them is accepted and matches nothing."
+GOV_FILTER = (
+    "A filter entry for one of them is refused: `POST /v1/webhooks` and `PATCH /v1/webhooks/{id}` "
+    "answer 422 `VALIDATION_ERROR` on `event_types`, and the message names every entry that "
+    "matches no emitted type."
+)
+GOV_FILTER_RULE = (
+    "An entry is valid when it matches at least one emitted type: `*`, `sandbox.*` and each of "
+    "the six exact names are valid, and so is an empty list."
+)
+GOV_FILTER_STORED = (
+    "An endpoint stored before the check keeps its filter and keeps working, and a `PATCH` that "
+    "does not send `event_types` is not checked."
+)
 GOV_AUTO_STOP = "An auto stop arrives as `sandbox.stopped` with `stop_cause` `auto_stop`."
 GOV_AUTO_STOP_AUDIT = "`sandbox.auto_stopped` is an audit action, not a webhook event."
 GOV_PAYLOAD = (
     "Payload: the signed body is a JSON object with `id` (the `webhook-id`), `type`, "
     "`created_at` and `data`.",
-    "`data` holds `sandbox_id`, `state`, `reason`, `error_code` and `stop_cause` and nothing else.",
+    "For the five lifecycle types `data` holds `sandbox_id`, `state`, `reason`, `error_code` and "
+    "`stop_cause` and nothing else.",
     "An endpoint whose filter is `*` or empty receives these events for every sandbox in the "
     "organization.",
+)
+GOV_ISSUE_EVENT = (
+    '`sandbox.issue_reported` is sent once for each new issue report (see "Issue reports"), and '
+    "its `data` holds `sandbox_id`, `report_id`, `category`, `redacted` and `state` and nothing "
+    "else, never the summary or the detail.",
+    "An endpoint whose filter is empty, `*`, `sandbox.*` or `sandbox.issue_reported` receives it.",
 )
 GOV_LABEL = (
     "Webhook endpoints are org-wide as well: every `/v1/webhooks` route answers 403 to a key "
@@ -65,8 +85,8 @@ GOV_LABEL = (
     "(`src/sandfort/api/routes/webhooks.py`, `src/sandfort/workers/webhook_dispatcher.py`).",
 )
 GOV_SECRET = (
-    "There is no route that rotates a secret, and `PATCH /v1/webhooks/{id}` keeps the existing "
-    "one.",
+    "On a server that does not have the rotate route yet, or when the old and the new secret must "
+    "be told apart by endpoint, replace a secret with two endpoints.",
     'Create a second endpoint with the same `url` and `event_types` and with `"enabled": '
     "false`, so that it receives nothing before the receiver knows its secret.",
     'Once it does, enable the new endpoint with `PATCH /v1/webhooks/{new}` and `"enabled": true`.',
@@ -89,20 +109,36 @@ GOV_SECRET = (
     "`webhook.endpoint_deleted`.",
 )
 ARCH_EVENTS = (
-    "The server emits five types, from the sandbox repository wrapper in `services/events.py`: "
-    "`sandbox.created` on insert, and `sandbox.started`, `sandbox.stopped`, `sandbox.deleted` "
-    "and `sandbox.error` when a sandbox enters `started`, `stopped`, `destroyed` or `error`."
+    "The server emits six types. Five come from the sandbox repository wrapper in "
+    "`services/events.py`: `sandbox.created` on insert, and `sandbox.started`, `sandbox.stopped`, "
+    "`sandbox.deleted` and `sandbox.error` when a sandbox enters `started`, `stopped`, "
+    "`destroyed` or `error`. The sixth, `sandbox.issue_reported`, is published by "
+    "`services/issue_reports.py` for each new issue report."
+)
+ARCH_FILTER = (
+    "A webhook filter entry that matches none of the six is refused with 422 at create and at "
+    "`PATCH` (`api/schemas/webhooks.py`, `services/emitted_events.py`)."
 )
 REVIEWERS_EVENTS = (
-    "Webhook events are lifecycle only, and the server emits five types, all for sandboxes: "
-    "`sandbox.created`, `sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and "
-    "`sandbox.error`. The other eight types in the catalog are not emitted yet."
+    "Webhook events are about sandboxes only, and the server emits six types: "
+    "`sandbox.created`, `sandbox.started`, `sandbox.stopped`, `sandbox.deleted`, "
+    "`sandbox.error` and `sandbox.issue_reported`. The other eight types in the catalog are not "
+    "emitted yet."
+)
+REVIEWERS_ISSUE = (
+    "A problem report filed for a sandbox is an audit row with the action "
+    '`sandbox.issue_reported`, and its text is untrusted (see "Issue reports" in the '
+    "governance page)."
 )
 GUIDE_WEBHOOK = (
-    "the server emits five event types, all for sandboxes: `sandbox.created`, "
-    "`sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and `sandbox.error`.",
+    "the server emits six event types, all for sandboxes: `sandbox.created`, "
+    "`sandbox.started`, `sandbox.stopped`, `sandbox.deleted`, `sandbox.error` and "
+    "`sandbox.issue_reported`.",
     "Snapshot, volume and quota events and `sandbox.auto_stopped` are not emitted yet, and a "
-    "filter for one of them is accepted but matches nothing.",
+    "filter entry for one of them is refused: create and `PATCH` answer 422 `VALIDATION_ERROR` "
+    "on `event_types`.",
+    "`*`, `sandbox.*` and the six exact names stay valid, and an endpoint stored before the "
+    "check keeps working.",
     "An auto stop arrives as `sandbox.stopped` with `stop_cause` `auto_stop`.",
 )
 GUIDE_WEBHOOK_ROW = (
@@ -205,13 +241,14 @@ def section(path: Path, heading: str) -> str:
     return flat("\n".join(taken))
 
 
-def test_code_emits_exactly_the_five_sandbox_types() -> None:
+def test_code_emits_exactly_the_six_sandbox_types() -> None:
     assert EMITTED == {
         "sandbox.created",
         "sandbox.started",
         "sandbox.stopped",
         "sandbox.deleted",
         "sandbox.error",
+        "sandbox.issue_reported",
     }
 
 
@@ -229,7 +266,15 @@ def test_governance_webhooks_names_the_types_never_emitted() -> None:
 
 @pytest.mark.parametrize(
     "sentence",
-    [GOV_FILTER, GOV_AUTO_STOP, GOV_AUTO_STOP_AUDIT, *GOV_PAYLOAD],
+    [
+        GOV_FILTER,
+        GOV_FILTER_RULE,
+        GOV_FILTER_STORED,
+        GOV_AUTO_STOP,
+        GOV_AUTO_STOP_AUDIT,
+        *GOV_PAYLOAD,
+        *GOV_ISSUE_EVENT,
+    ],
 )
 def test_governance_webhooks_carries_the_sentence(sentence: str) -> None:
     assert sentence in section(GOVERNANCE, "## Webhooks")
@@ -237,14 +282,21 @@ def test_governance_webhooks_carries_the_sentence(sentence: str) -> None:
 
 def test_architecture_lists_the_emitted_types() -> None:
     assert ARCH_EVENTS in read(ARCHITECTURE)
+    assert ARCH_FILTER in read(ARCHITECTURE)
 
 
 def test_audit_reviewers_names_the_emitted_types() -> None:
     assert REVIEWERS_EVENTS in read(AUDIT_REVIEWERS)
+    assert REVIEWERS_ISSUE in read(AUDIT_REVIEWERS)
 
 
 STALE = [
     (GOVERNANCE, "13 event types"),
+    (GOVERNANCE, "accepted and matches nothing"),
+    (ARCHITECTURE, "The server emits five types"),
+    (AUDIT_REVIEWERS, "lifecycle only"),
+    (GUIDE, "accepted but matches nothing"),
+    pytest.param(PILOT_GUIDE, "accepted but matches nothing", marks=needs_private_guide),
     (ARCHITECTURE, "`sandbox.{created,started,stopped,deleted,error,auto_stopped}`"),
     (ARCHITECTURE, "test event"),
     (ARCHITECTURE, "`auto_stopped` event"),

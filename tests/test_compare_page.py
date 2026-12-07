@@ -51,3 +51,37 @@ def test_no_placeholder_markers() -> None:
     )
     for marker in markers:
         assert marker not in COMPARE
+
+
+def _text(fragment_start: str, fragment_end: str) -> str:
+    start = COMPARE.index(fragment_start)
+    return COMPARE[start : COMPARE.index(fragment_end, start)]
+
+
+def test_openshell_audit_cell_states_mutation_records_not_a_gap() -> None:
+    cell = _text("Gateway authentication", "</td>")
+    assert "like-for-like" not in cell
+    assert "API Activity event for each write call" in cell
+    assert "no hash chain or verify command" in cell or "describe no hash chain" in cell
+
+
+def test_openshell_s4_source_names_mutation_records() -> None:
+    s4 = _text('<li id="s4">', "</li>")
+    assert "Gateway Mutation Records" in s4
+
+
+def test_openshell_auth_modes_are_not_listed_as_exhaustive() -> None:
+    s4 = _text('<li id="s4">', "</li>")
+    cell = _text("Gateway authentication", "</td>")
+    assert "modes are mTLS" not in s4
+    assert "Edge JWT" in s4
+    assert "plaintext" in s4.lower()
+    assert "by mTLS or OIDC" not in cell
+    assert "Edge JWT" in cell
+
+
+def test_requirement_bullet_does_not_misattribute_opensandbox_facts() -> None:
+    bullet = _text("You want to run on a plain Docker host", "</li>")
+    assert "[S2]</a>; per its" not in bullet
+    assert "Per OpenSandbox" in bullet
+    assert bullet.count("SANDFORT_AUDIT_CHAIN_KEY") == 1

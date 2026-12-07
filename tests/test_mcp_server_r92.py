@@ -35,9 +35,11 @@ EXPECTED_TOOLS = frozenset(
         "download_text_file",
         "get_sandbox_briefing",
         "list_directory",
+        "list_sandbox_issues",
         "list_sandboxes",
         "make_directory",
         "run_code",
+        "report_sandbox_issue",
         "run_command",
         "stat_path",
         "upload_binary_file",
@@ -321,15 +323,16 @@ def test_missing_config_is_a_readable_string(monkeypatch: pytest.MonkeyPatch, ca
 # Tool list and schemas
 
 
-def test_tool_list_has_seventeen_tools() -> None:
+def test_tool_list_has_nineteen_tools() -> None:
     assert set(tools()) == EXPECTED_TOOLS
-    assert len(tools()) == 17
+    assert len(tools()) == 19
 
 
 def test_create_sandbox_schema_lists_the_options() -> None:
     schema = tools()["create_sandbox"].input_schema
 
     expected = {"name", "snapshot", *CREATE_OPTIONS, "egress_tls_hosts"}  # round 108
+    expected |= {"snapshot_only"}  # B172
     assert set(schema["properties"]) == expected
     assert schema.get("required", []) == []
 
@@ -349,13 +352,13 @@ def test_start_and_stop_schemas() -> None:
 # Release and size
 
 
-def test_version_is_0_1_2_everywhere() -> None:
+def test_version_is_0_1_3_everywhere() -> None:
     pyproject = tomllib.loads((ROOT / "mcp_server" / "pyproject.toml").read_text())
     server = json.loads((ROOT / "server.json").read_text())
 
-    assert pyproject["project"]["version"] == "0.1.2"
-    assert server["version"] == "0.1.2"
-    assert server["packages"][0]["version"] == "0.1.2"
+    assert pyproject["project"]["version"] == "0.1.3"
+    assert server["version"] == "0.1.3"
+    assert server["packages"][0]["version"] == "0.1.3"
 
 
 def test_sdk_floor_holds_the_release_that_has_egress_tls_rule() -> None:

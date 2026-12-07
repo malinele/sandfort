@@ -17,7 +17,12 @@ from typing import Final
 import pytest
 
 from sandfort.egress.admission import Seen
-from sandfort.egress.metrics import DECISIONS_TOTAL, REASON_CLASSES, EgressMetrics
+from sandfort.egress.metrics import (
+    DECISIONS_TOTAL,
+    HTTP_DENIED_REASONS,
+    REASON_CLASSES,
+    EgressMetrics,
+)
 from sandfort.egress.proxy import EgressProxy
 from sandfort.egress.relay import Deny
 from sandfort.egress.summary import (
@@ -96,6 +101,13 @@ def test_node_level_classes_are_never_per_sandbox(deny: Deny) -> None:
 def test_the_node_level_classes_match_the_design_table() -> None:
     assert NODE_LEVEL_CLASSES == {"credential", "method", "cap_source", "cap_global"}
     assert NODE_LEVEL_CLASSES <= REASON_CLASSES
+
+
+def test_the_inner_http_reasons_are_per_sandbox_and_never_node_level() -> None:
+    # B13 round 116: the eight http_rules reasons are counted per reason (metrics.HTTP_DENIED_TOTAL)
+    # and are not decision classes, so they can never enter the node-level set.
+    assert NODE_LEVEL_CLASSES.isdisjoint(HTTP_DENIED_REASONS)
+    assert HTTP_DENIED_REASONS.isdisjoint(REASON_CLASSES)
 
 
 @pytest.mark.parametrize("deny", [ALLOWLIST, MALFORMED, CAP_SANDBOX, HUNG_UP])

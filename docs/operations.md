@@ -382,8 +382,9 @@ curl -s -H "Authorization: Bearer $(cat new.key)" "$SANDFORT_BASE_URL/v1/api-key
 The CLI and the SDK read the same variable: `SANDFORT_BASE_URL` for the server url and
 `SANDFORT_API_KEY` for the key, so after the `export` above the CLI works without more setup.
 
-`?status=active` keeps the keys that are neither revoked nor expired; `?status=revoked` lists only
-revoked keys, and any other value answers 422.
+`?status=active` keeps the keys that are neither revoked nor expired, `?status=expired` keeps the
+keys past their `expires_at` that are not revoked, and `?status=revoked` lists only revoked keys (a
+revoked key that has also expired counts as revoked), and any other value answers 422.
 
 Caution: `$(cat new.key)` expands into the command line, so the plaintext key is briefly visible
 in the process list (`ps`) to other users on a shared host. On such a host keep the key out of
@@ -617,16 +618,22 @@ start; read its log for `alembic` errors before you trust it.
 Rollback:
 
 - Migrations are forward-only. Each revision file defines a `downgrade()`, but downgrades are
-  not part of the supported procedure. The supported rollback is a restore.
+  not part of the supported procedure. The supported rollback is a restore. The one exception
+  is a run of `alembic downgrade` with the new image before you go back (see `0031` below).
 - Procedure: scale the Deployment to zero; restore the pre-upgrade dump into an empty database
   (steps 1 and 2 of "Restore"); re-apply the previous image tag; scale back to one replica.
   This is downtime, and every change made after the dump is lost, including the sandbox
   records. Read the warning under "Restore": sandboxes created after the dump are deleted
   from the node after the grace period.
 - Running an old server against a newer schema is not supported. The server does not check
-  the schema revision at startup (no such check exists in `src/`), so an old image would not
-  refuse to start; its behavior against columns or tables it does not know is undefined.
-  Never roll back by only re-applying the old tag after the migration has run.
+  the schema revision itself. With the compose file, or `docker run` of the image without a
+  command, the image runs `alembic upgrade head && exec sandfort-server` (`deploy/Dockerfile`),
+  so an old image on a database at a revision it does not have stops in alembic with
+  `Can't locate revision identified by`, never starts the server, and `restart: unless-stopped`
+  (`deploy/compose.prod.yml`) loops. The Kubernetes kit overrides the command
+  (`deploy/k8s/api.yaml`), so there an old image starts and its behavior against columns or
+  tables it does not know is undefined. Never roll back by only re-applying the old tag after
+  the migration has run: restore the dump, or downgrade first.
 - If the migration itself fails, do not start the new image. Read the error, check the
   revision in the `alembic_version` table, and restore the dump if the schema is in doubt.
 
@@ -650,6 +657,15 @@ value and nothing is backfilled: a sandbox that was `stopping` or `stopped` when
 keeps `NULL`, and the API shows `unknown` for it (see "Sandbox `stop_cause` values"). Its downgrade
 drops the column (`src/sandfort/migrations/versions/r0020_sandbox_stop_cause.py`). As above,
 restoring the dump is the rollback.
+
+Revision `0031` (release `0.1.0b97`) adds two nullable columns to `webhook_endpoints`,
+`previous_secret` and `previous_secret_expires_at`, for webhook secret rotation. Nothing is
+backfilled. An image of `0.1.0b96` or older cannot start on a database at `0031` under the
+image command (on the Kubernetes kit it starts against a schema it does not know), so only
+re-applying the old tag (`redeploy-beta.sh rollback`) does not bring it back. Either restore the
+pre-upgrade dump, or run `alembic downgrade 0029` with the new image while it is still running,
+then re-apply the old tag. The downgrade drops both columns, so any open rotation window is lost
+(`src/sandfort/migrations/versions/r0031_webhook_secret_rotation.py`).
 
 ## Monitoring and alerting
 
@@ -766,6 +782,69 @@ complete log. An empty export, or a server
 without the chain key, ends in an `export_summary` line (`rows`, the row count, and `filters`,
 the filter names), which names no row and is not signed. The operator `audit-export` already carried the signed head line. A consumer that
 parses each line as a row must skip the last line.
+
+### Keeping the head off the database host: `audit-heads`
+
+A head that lives only in the database proves nothing, because whoever can rewrite the rows can
+also rewrite the head. `audit-heads` prints the signed head of every organization without
+exporting a row, and `--append FILE` adds the heads to a file that you then keep somewhere the
+database writer cannot reach.
+
+```sh
+python -m sandfort.admin_cli audit-heads --append /var/backups/sandfort/heads.ndjson
+```
+
+Each line is the same `audit_head` trailer that `audit-export` writes, with the same fields
+(last row id and hash, `row_count`, `first_row_id`, `export_sha256`, the HMAC, and the Ed25519
+signature when `SANDFORT_AUDIT_SIGNING_KEY` is set). Without `--append` the lines go to stdout.
+With it:
+
+- An organization whose newest head in the file names the same row and hash is not appended
+  again, so an hourly job grows the file only when the chain grew. `signed_at` is not compared.
+- The file is created with mode 600. A symbolic link at that path is refused. A file that holds a
+  line that is not JSON makes the command exit 1 and is left unchanged.
+- An organization with no row, or whose newest row holds no hash (written before the chain existed), has no head and is skipped, as `audit-export` writes no head for it.
+- The command needs `SANDFORT_AUDIT_CHAIN_KEY`. Without it the command prints one `error:` line
+  and exits 2. Other failures exit 1.
+- It only reads the database and writes that file. It opens no connection except to the database
+  it reads, and it never sends the heads to a network service, so copying the file to object
+  storage or another host is a step you add.
+- It refuses a path that is a symbolic link, a pipe or other special file, or a file with more
+  than one hard link. A file you own with a loose mode is set to 600. It reads the file one line
+  at a time and keeps only the newest head of each organization, but the file only grows, so
+  rotate it, for example monthly or once it passes a size you choose, and keep the old files:
+  `audit-verify --head` accepts any one of them.
+- A run reads every audit row once, because each head binds the organization's whole chain. Test
+  one run at a quiet time before you schedule it. Runs must not overlap, because each one repeats
+  that read.
+
+To check the live chain against the file, run
+`python -m sandfort.admin_cli audit-verify --head /var/backups/sandfort/heads.ndjson` (add
+`--public-key` for signed heads). A finding, exit 3, means the chain no longer reaches a head in
+the file. What that proves and what it does not is in `docs/audit-for-reviewers.md`, section
+"Keeping the head outside the database".
+
+On a compose host, run it from cron and copy the result off the host. `deploy/compose.prod.yml`
+reads the keys of the server from `deploy/sandfort.env`, but it also needs `POSTGRES_PASSWORD`
+and `DOCKER_GID` to resolve the file at all, and cron does not set them. Put both in
+`deploy/.env` (mode 600, next to the compose file, which compose reads for these values), with the
+same `POSTGRES_PASSWORD` the stack was started with. `docker compose -f deploy/compose.prod.yml
+config --quiet` must then succeed from an environment that has neither variable. The directory you
+mount must be writable by the `sandfort` user of the image (uid 10001). `run api` starts a
+container of the `api` service, so it also mounts `/var/run/docker.sock` and joins the docker
+group, like that service:
+
+```sh
+# /etc/cron.d/sandfort-audit-heads: hourly, as a user that may run docker compose
+17 * * * * deploy flock -n /run/lock/sandfort-audit-heads.lock sh -c 'cd /srv/sandfort && docker compose -f deploy/compose.prod.yml run --rm --no-deps -T -v /var/backups/sandfort:/heads api python -m sandfort.admin_cli audit-heads --append /heads/heads.ndjson && rclone copyto /var/backups/sandfort/heads.ndjson remote:bucket/heads.ndjson'
+```
+
+`flock -n` skips a run while the previous one is still going, which matches
+`concurrencyPolicy: Forbid` in the Kubernetes example. The `rclone` step is an example of a copy
+you choose and run yourself, and is not part of Sandfort. In Kubernetes, `deploy/k8s/audit-heads-cronjob.yaml` is an example CronJob on the
+image of `api.yaml`. It runs as a non-root user with resource limits, mounts a volume claim you
+create, and is not listed in `kustomization.yaml`. Edit the claim, the schedule and the image tag,
+then apply it yourself.
 
 ### Signing the audit export
 
@@ -1325,8 +1404,11 @@ and the proxy treats every policy as unavailable, which fails closed
 (`docs/egress-v2-design.md` section 3.6).
 
 `egress_tls` (round 108, `docs/credential-injection-design.md` section 4.4) is an optional list of
-per-host rules on create, `PATCH` and the sandbox response. No proxy terminates TLS yet, so a
-sandbox created with `egress_tls` is stored and answered, and the proxy refuses (never terminates) its `egress_tls` hosts. A proxy of
+per-host rules on create, `PATCH` and the sandbox response. No released proxy terminates TLS (see
+`SANDFORT_EGRESS_TLS_SECRET` below). A create with `egress_tls` answers 409
+`egress TLS secret is not configured` unless the api has `SANDFORT_EGRESS_TLS_SECRET`, and 409 in
+jobs mode in any case, and a proxy without the secret refuses (never terminates) its `egress_tls`
+hosts. A proxy of
 round 114 (B13-1d) or later reads the second route, `POST /internal/egress/v2/policies`, whose
 records add the stored rules in `tls`. It admits the plain hosts of `egress_allowlist` and
 refuses every host listed in `egress_tls` with 403 ("host needs TLS termination, not available
@@ -1337,6 +1419,39 @@ another admitted name (a domain rule or another host entry), a CIDR rule or an I
 CONNECT, or a different SNI or Host inside the tunnel can reach the same server and is not
 refused. Create such a sandbox only to test the API shape. Migration `0029` adds the nullable
 `sandboxes.egress_tls` column and backfills nothing.
+
+`SANDFORT_EGRESS_TLS_SECRET` (round 115, B13 phase 1b, `docs/credential-injection-design.md`
+section 4.2) is the secret from which the per-sandbox TLS CA of `egress_tls` is derived. It is
+optional and off when unset or empty. A set value is at least 32 printable ASCII characters (no
+space, no control character) and must differ from `SANDFORT_EGRESS_SECRET`; a bad value stops
+startup with an error that names the variable and never the value. Where it goes: the api,
+worker and job nodes, because they build the CA that is written into a sandbox. Never put it in
+a sandbox workload: a holder of the secret can impersonate any destination to any sandbox in
+this mode. It is separate from `SANDFORT_EGRESS_SECRET` (the egress token secret) and is not
+derived from it: generate it on its own (for example `openssl rand -base64 48`), never by editing
+or re-casing the egress secret. The startup check refuses only an identical value; it cannot prove
+two secrets independent. It must NOT be set on the egress proxy until phase 1h is released. The proxy
+reads the variable and never exits for a missing one: an empty value changes nothing for it.
+From round 115 a value set on the proxy turns TLS termination on for every host a sandbox lists in
+`egress_tls`: the proxy then answers those hosts with a certificate from the per-sandbox CA and
+checks each inner request against the host's rule. That path has not been checked on a live
+deployment yet, which is why the proxy stays without the value until phase 1h.
+With the secret set on the api, a create or a reset of a sandbox with `egress_tls` installs the
+per-sandbox CA between the creation of the container and its start. The install writes
+`/etc/sandfort/ca-bundle.pem` (the image's own CA bundle with the sandbox CA appended) and
+`/etc/sandfort/egress-ca.pem` (the CA alone), and the stored env of the sandbox gets six trust
+variables (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `PIP_CERT`, `GIT_SSL_CAINFO`
+and `NODE_EXTRA_CA_CERTS`) that point at those files. An image with no CA bundle to extend ends the
+create as `start_failed`. A create that sets `egress_tls` and also names one of the six variables in
+`env` is refused with 422 and the names in `details.names`. The same names stay allowed on a
+sandbox without `egress_tls`. The platform sets the six, so the `env` of a sandbox response does
+not list them for a sandbox with `egress_tls`, as it lists no proxy variable. Without the secret, a create with `egress_tls` (an empty list
+included) is refused with 409 `egress TLS secret is not configured`, before any quota is reserved.
+In jobs mode (`SANDFORT_SANDBOX_JOBS_ENABLED`) every create with `egress_tls` is refused with 409
+`egress TLS is not supported when sandboxes are created by jobs`, until placement advertises the
+secret. The hosted beta creates inline. This is BREAKING for a client that sends `egress_tls`:
+set the secret on the api and on every worker that resets sandboxes before such a create. The CA
+install does not make the proxy terminate TLS.
 
 **The proxy port must match the INPUT guard port.** `3128` above is an example, not a fixed
 value. `deploy/host-setup.sh` opens exactly one tcp port to the proxy, on both INPUT
@@ -1461,6 +1576,7 @@ restarts, so graph them with `rate()` or `increase()`, not as absolute values.
 |---|---|---|---|
 | `sandfort_egress_decisions_total` | counter | `decision` (`allow`, `deny`, `drop`), `status` (`200`, `400`, `403`, `405`, `407`, `429`, `431`, `502`, `503`, `none` for a drop, `other`), `reason_class` | Answers to a CONNECT. |
 | `sandfort_egress_connection_cap_hits_total` | counter | `scope` (`sandbox`, `source`, `global`) | Refusals by a connection cap: `sandbox` is the per-sandbox tunnel cap (429), `source` the cap on unauthenticated connections per source (429), `global` the process-wide ceiling (503). Each is also counted as a decision. |
+| `sandfort_egress_http_denied_total` | counter | `reason` (8 values, listed below) | Requests refused inside a terminated tunnel, one per refused request. Only a proxy that has `SANDFORT_EGRESS_TLS_SECRET` terminates tunnels, so the counter stays empty without it. It is separate from `sandfort_egress_decisions_total`: the CONNECT of such a tunnel was already counted as an `allow`. |
 
 The `reason_class` values:
 
@@ -1482,11 +1598,38 @@ The `reason_class` values:
 - `cap_source`: the cap on unauthenticated connections per source (429).
 - `cap_global`: the global connection ceiling (503).
 - `policy_unavailable`: the policy lookup is unavailable (503).
+- `tls_bridge`: the TLS bridge is unavailable (503, "tls bridge unavailable").
 - `resolve`: the name does not resolve, or the resolver returned something that is not an
   address (502).
 - `upstream`: the connection to a vetted address failed (502).
 - `other`: a refusal that none of the classes above covers. A `status` of `other` is a status the
   proxy does not normally send.
+
+The `reason` values of `sandfort_egress_http_denied_total` are the refusals of the HTTP rules of a
+terminated tunnel (the request is answered with the status shown and the tunnel closes). The label
+has these 8 values and no others, so the counter has at most 8 series per proxy:
+
+- `http_framing`: a request with both `Content-Length` and `Transfer-Encoding`, or a body on GET,
+  HEAD or OPTIONS (400).
+- `http_target`: a request target that is neither a path nor an `https://` absolute-form URL, such
+  as `*` (400).
+- `http_upgrade`: a request with an `Upgrade` header (403).
+- `http_expect`: a request with an `Expect` header (403).
+- `http_proxy_authorization`: a request with a `Proxy-Authorization` header (403).
+- `http_method`: a method the host's rule does not list, TRACE, TRACK or CONNECT, or a header that
+  overrides the method when the rule lists methods (403).
+- `name_mismatch`: a `Host` or absolute-form authority that does not name the CONNECT host and
+  port, an `http://` absolute-form target, or a `Forwarded` or `X-Forwarded-Host` header (403).
+- `http_path`: a path outside the host's path prefixes or one that cannot be normalized, or a
+  header that overrides the path when the rule lists prefixes (403).
+
+A head that cannot be parsed (400, 431, 501) and a fault in the host's answer (502) are not rule
+refusals and are not counted here. That includes a head that the HTTP parser refuses before the
+rules run, such as differing `Content-Length` headers, a non-ASCII method or target, or a missing
+or repeated `Host` header: it is answered 400 and not counted. The label is the reason alone: the
+counter carries no sandbox id, host, method, path or header, so the per-sandbox view stays in the
+deny log line. These reasons are not `reason_class` values of `sandfort_egress_decisions_total`
+and are not part of the per-sandbox tally.
 
 `connection_error` is a client that closed before it sent a full request (a TCP port probe or a
 client that hung up part-way through the headers), a reset or I/O error, a request read timeout,
@@ -1581,9 +1724,10 @@ flush) rebuilds its own chains from scratch, so re-running is safe.
   tries those rules in a throwaway chain. If the kernel refuses them, it stops with
   `connlimit, limit or LOG rule refused by the kernel`. The two fixes are `modprobe xt_connlimit`
   (and `xt_limit`, `xt_LOG`), or running with `SF_SANDBOX_CONN_LIMIT=0`. `docker0` (image builds)
-  and `sf-br1` are not covered: the egress proxy caps only concurrent tunnels on `sf-br1`, not
-  the rate of new flows or DNS packets to the sink, so neither bridge has a host conntrack
-  bound. The summary line
+  and `sf-br1` are not covered unless you turn on the two opt-in caps in the next item: the
+  egress proxy caps only concurrent tunnels on `sf-br1`, not the rate of new flows or DNS
+  packets to the sink, so without them neither bridge has a host conntrack bound. The summary
+  line
   `connection cap: N tracked flows per sandbox address on sf-br0` is followed, where the kernel
   exposes the table, by `conntrack: max X, in use Y`.
   The cap chain and its rule are loaded in the same `iptables-restore --noflush` transaction as
@@ -1592,6 +1736,21 @@ flush) rebuilds its own chains from scratch, so re-running is safe.
   `ip6tables-restore failed`) before it touches any jump, and the chains of the failed family
   stay as they were (IPv4 loads first). The rules live in the running kernel, so rerun the
   script after every boot.
+- **Caps for image builds and allowlist sandboxes (opt-in).** Two more environment variables
+  extend the cap, both off by default and read from the environment only. `SF_BUILD_CONN_LIMIT`
+  caps the tracked flows one build container address may hold on `docker0` (the interface of
+  `SF_DEFAULT_BRIDGE_IFACE`). `SF_ALLOWLIST_CONN_LIMIT` does the same for allowlist sandboxes
+  on `sf-br1`. Each takes a whole number from 1 to 100000, `0` or empty means off, and any
+  other value stops the script before it writes a rule. Each enabled variable adds one rule per
+  IP family that sends to the same `SANDFORT-CONNCAP` chain. `SF_ALLOWLIST_CONN_LIMIT` adds
+  two IPv4 rules, because a flow from `sf-br1` reaches the proxy either through INPUT
+  (`SANDFORT-HOST-GUARD-PROXY`, a proxy on the host) or through FORWARD
+  (`SANDFORT-EGRESS-PROXY`, a proxy at another address), never both, so each flow is counted
+  once. The chains are reloaded in the
+  same transaction, so a rerun leaves each rule and each jump once. With both unset the rules
+  are the ones described above. The build cap can break pip-heavy builds, because one build
+  container opens many connections from one address, so raise it if a build starts to fail
+  with `Connection refused` and the journal shows `sandfort-conncap:`.
 - **What a capped sandbox sees.** A new TCP connection to a public host and port fails with
   `Connection refused` while the flows the sandbox already holds keep working. A UDP or ICMP
   flow over the cap gets ICMP admin-prohibited (`No route to host`), the same error a blocked
@@ -1932,11 +2091,30 @@ preview request refused": the handoff POST, websockets (dev server HMR) and form
 writes. The proxy logs one warning per process on `sandfort.proxy.origins` that names the
 setting.
 
+`deploy/check-forwarded-ips.sh ENV_FILE` prints the value of `SANDFORT_FORWARDED_ALLOW_IPS` from
+an env file and prints a `WARNING` line when the value trusts every peer. uvicorn does that in two
+cases: the whole value is exactly `*`, or a list item is a range with a zero prefix (`0.0.0.0/0`
+or `::/0`). A `*` inside a list is not a wildcard for uvicorn, which reads it as an address that
+never matches, so the script reports it on its own `WARNING` line and the value trusts only the
+other items. The script still exits 0, so it never blocks a redeploy. `--strict` makes it exit 2
+for the two trust-everyone cases. `deploy/redeploy-beta.sh` runs it on the VM in the api step,
+warning only. Broad but not zero-prefix ranges such as `0.0.0.0/1` are not detected.
+
 `SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE` (off by default) counts failed authentications per
-client address, and the client address is the one uvicorn reports after this setting. Behind a
-proxy that `SANDFORT_FORWARDED_ALLOW_IPS` does not name, every client has the proxy's address,
-so one client with a bad key would lock out every other client. Turn the limit on only when
-clients reach the api directly, or when `SANDFORT_FORWARDED_ALLOW_IPS` names the proxy and the
+client address, and the client address is the one uvicorn reports after this setting. The key
+comes from `src/sandfort/api/peer_key.py`, the same function as the sign-on exchange and
+console limits. An IPv4 client is keyed on its address. An IPv6 client is keyed on its /64
+prefix, so rotating addresses inside one routed /64 shares one failure count. An IPv6 address
+that carries an IPv4 address (IPv4-mapped, 6to4, Teredo, the NAT64 prefix `64:ff9b::/96`) is
+keyed on that IPv4 address, and an address in the local-use translation prefix `64:ff9b:1::/48`
+is keyed on its exact address. A block covers the whole key and refuses a valid key too, so a
+host that shares a /64 with other clients (instances in one cloud subnet, pods on one node)
+can keep every other client in that /64 refused with bad keys: leave the limit off, or put it
+at the edge, when clients share a /64. The counts live in each api process, so every api
+process keeps its own. Behind a proxy that `SANDFORT_FORWARDED_ALLOW_IPS` does not name,
+every client has the proxy's address, so one client with a bad key would lock out every other
+client. Turn the limit on only when clients reach the api directly, or when
+`SANDFORT_FORWARDED_ALLOW_IPS` names the proxy and the
 proxy sets `X-Forwarded-For` from the connecting address. uvicorn reads `X-Forwarded-For` only
 from a peer that `SANDFORT_FORWARDED_ALLOW_IPS` trusts. With `*`, or when a caller's own address
 falls inside that list, a caller that can reach the api port past the proxy can send its own
@@ -2616,6 +2794,33 @@ yourself before the restart.
 The notice is written by hand and read per request; the server cannot tell a planned deploy
 from an unplanned restart, and an unplanned one has no notice until you write it. Partners are
 told that absence of a notice is not a guarantee (the beta has no SLA).
+
+## Web console
+
+`GET /console` serves one read-only html page from the api process (`src/sandfort/api/routes/console.py`). The page needs no key because it carries no data. The operator types an api key into a field. The key lives only in a script variable of that tab, goes out only as a bearer header to the same origin, and is never written to storage or to the dom. The page lists sandboxes, nodes, the newest 20 audit events and a button for the chain check, and refreshes every 5 seconds while the tab is visible. The route is not part of the OpenAPI export. Whether the path is reachable from outside is the operator's decision at the edge. The page does not decide it.
+
+Headers of the page, each pinned by `tests/test_console_hardening_b149.py`:
+
+- `content-security-policy` with exactly `default-src 'none'`, `script-src` and `style-src` bound to one nonce per response, `connect-src 'self'`, `base-uri 'none'`, `form-action 'none'` and `frame-ancestors 'none'`.
+- `x-frame-options: DENY`, `x-robots-tag: noindex`, `x-content-type-options: nosniff`, `referrer-policy: no-referrer` and `cache-control: no-store`.
+
+Limit on the page itself: the route takes no key, so the per-key limiter never counts it. One token bucket per connection peer address (never a forwarded header) allows a burst of 30 page loads and refills 2 per second, and an empty bucket answers 429 `RATE_LIMITED` with `Retry-After`. It is switched off together with the other limiters by `SANDFORT_RATE_LIMIT_ENABLED=false`. The buckets live in process memory, so each api process keeps its own. An IPv6 peer counts as its /64 prefix and an IPv4-mapped IPv6 address as its IPv4 address, so a host that rotates addresses inside one routed prefix shares one bucket. Behind a proxy on another host the peer address is the proxy unless the proxy is trusted for forwarded headers. The default of `SANDFORT_FORWARDED_ALLOW_IPS` is `127.0.0.1`, so with a remote proxy every browser shares one bucket, and one anonymous client that sends 30 page loads and then 2 per second can keep it empty, so every operator gets 429 instead of the page. Set `SANDFORT_FORWARDED_ALLOW_IPS` to the proxy address so the peer is the real client, or put the limit at the edge. An edge limit is still the place for a stricter rule.
+
+Both buckets key a peer through one function. A peer address that is missing keeps one shared bucket on purpose, and a unix socket peer has no address, so it uses that shared bucket. A peer text that is not an address (for example a test client) keeps its own text as the key. The pre-authentication limit on `POST /v1/auth/sso/exchange` (a burst of 10 and 1 per second per peer address) uses the same key function (`src/sandfort/api/peer_key.py`), so an IPv6 client that rotates addresses inside its /64 shares one exchange bucket too. Before this change that limiter keyed on the exact peer address, so each address in a /64 had its own burst. The same two limits apply to it as to the page bucket: the buckets live in each api process, and behind a remote proxy that is not named in `SANDFORT_FORWARDED_ALLOW_IPS` every client shares the proxy's bucket. IPv4 keys are unchanged. An IPv6 address that carries an IPv4 address (IPv4-mapped, 6to4 in `2002::/16`, Teredo in `2001::/32`, and the NAT64 prefix `64:ff9b::/96`) counts as that IPv4 address, so clients behind a translator do not share one /64 bucket and one 6to4 host does not get a bucket per subnet. An address in the local-use translation prefix `64:ff9b:1::/48` keeps its exact text, because the operator chooses where that prefix carries the IPv4 address. Setting `SANDFORT_RATE_LIMIT_ENABLED` to false leaves this limiter out at startup (`src/sandfort/api/app.py`).
+
+What the page does with refusals:
+
+- A 401 from any panel means the key is revoked, expired or wrong. The page stops the timer, clears the key from memory and the tables, and says so in the status line. Before this change a revoked key repeated three failing requests every 5 seconds, and with `SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE` on that locked the client address. Now it is one round of requests.
+- A 403 on a panel (the key lacks `org:read` or `audit:read`, or is limited by labels) marks that panel as refused, empties it and does not ask for it again. The other panels keep refreshing. When all three panels are refused, the page disconnects the same way as for a 401.
+- Any other failure of a panel (for example a 500 or a network error) shows its text next to that panel only. The other panels still update, and the failing panel is asked again on the next refresh.
+- An answer that arrives after the key changed or after Disconnect is dropped, and a new Connect empties the tables before the first request.
+- The Disconnect button clears the key, the key field, the tables, the chain check result and the timer. There is no idle timeout, so a key stays in the tab until Disconnect, a refusal or closing the tab.
+
+Known limits, open until the path is exposed on purpose:
+
+- The key field is `type="password"` with `autocomplete="off"`. A password manager may still offer to save the key. This was not checked in a real browser.
+- The policy has no `require-trusted-types-for 'script'` and no report address. The page assigns text only (`textContent`), and `tests/test_console.py` fails if `innerHTML` or `insertAdjacentHTML` appears.
+- A failed request puts the text of the error into the status line unprocessed. For a refused fetch that text comes from the browser, and whether any browser puts a header value in it was not checked.
 
 ## Where to look
 

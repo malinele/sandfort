@@ -19,6 +19,7 @@ from alembic.config import Config
 from fastapi import FastAPI
 
 from sandfort.api.app import create_app
+from sandfort.api.routes import webhook_deliveries as deliveries
 from sandfort.api.routes import webhooks as routes
 from sandfort.api.schemas.webhooks import (
     AttemptEntryResponse,
@@ -100,6 +101,7 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 @pytest.fixture(autouse=True)
 def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(routes, "_CLOCK", FrozenClock(NOW))
+    monkeypatch.setattr(deliveries, "_CLOCK", FrozenClock(NOW))
 
 
 async def seed_org(app: FastAPI, slug: str) -> tuple[str, str, str]:
@@ -362,7 +364,7 @@ async def test_redeliver_does_not_schedule_from_the_api_clock(
     scene: Scene,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(routes, "_CLOCK", FrozenClock(NOW + timedelta(days=2)))  # fast clock
+    monkeypatch.setattr(deliveries, "_CLOCK", FrozenClock(NOW + timedelta(days=2)))  # fast clock
     (dead,) = await add_deliveries(app, scene.org_id, scene.endpoint_id, [DEAD])
 
     reply = data(await client.post(f"{scene.base}/{dead.id}/redeliver", headers=scene.headers))
@@ -498,8 +500,8 @@ async def test_a_short_scan_hands_back_a_cursor_to_continue_from(
     app: FastAPI, client: httpx.AsyncClient, scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ids = await seed_mixed(app, scene)
-    monkeypatch.setattr(routes, "SCAN_BATCH", 2)
-    monkeypatch.setattr(routes, "SCAN_CAP", 2)
+    monkeypatch.setattr(deliveries, "SCAN_BATCH", 2)
+    monkeypatch.setattr(deliveries, "SCAN_CAP", 2)
     seen: list[str] = []
     params: dict[str, Any] = {"state": "failed", "limit": 1}
 

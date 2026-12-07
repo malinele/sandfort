@@ -169,3 +169,38 @@ describe("path segment ids", () => {
     expect(requests[0]?.url).toContain("/v1/sandboxes/a..b%20c");
   });
 });
+
+describe("issues path", () => {
+  it("sends reports and listings to the percent-encoded sandbox id", async () => {
+    const report = {
+      id: "aud_1",
+      sandbox_id: "a..b c",
+      category: "other",
+      summary: "s",
+      detail: "",
+      redacted: false,
+      sha256: "00",
+      created_at: "2026-12-01T09:00:00+00:00",
+    };
+    const { client, requests } = clientFor([
+      ok(sandboxPayload("started", { id: "a..b c" })),
+      ok(report),
+      ok([report]),
+    ]);
+    const sandbox = await client.getSandbox("a..b c");
+
+    await sandbox.issues.report({ category: "other", summary: "s" });
+    await sandbox.issues.list();
+
+    expect(requests[1]?.url).toBe("http://sf.test/v1/sandboxes/a..b%20c/issues");
+    expect(requests[2]?.url).toBe("http://sf.test/v1/sandboxes/a..b%20c/issues");
+  });
+
+  // Pins the constructor guard that predates sandbox.issues: no issues facade is built for such a record.
+  it.each(["a/b", "..", "a\\b"])("the Sandbox constructor refuses a record with the id %j", async (bad) => {
+    const { client, requests } = clientFor([ok(sandboxPayload("started", { id: bad }))]);
+
+    await expect(client.getSandbox("sbx_1")).rejects.toBeInstanceOf(ValidationError);
+    expect(requests).toHaveLength(1);
+  });
+});

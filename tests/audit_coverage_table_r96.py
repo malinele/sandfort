@@ -80,6 +80,9 @@ COVERAGE: dict[tuple[str, str], Entry] = {
     ("POST", SB + "/resize"): exercised("sandbox.resized", json={"disk_gib": 4}),
     ("POST", SB + "/start"): exercised("sandbox.start"),
     ("POST", SB + "/reset"): exercised("sandbox.reset"),
+    ("POST", SB + "/issues"): exercised(
+        "sandbox.issue_reported", 201, json={"category": "other", "summary": "found a gap"}
+    ),
     ("DELETE", SB): exercised("sandbox.delete"),
     ("POST", "/v1/volumes"): exercised("volume.create", 201, "volume_id:id", json={"name": "v"}),
     ("DELETE", "/v1/volumes/{volume_id}"): exercised("volume.delete"),
@@ -97,6 +100,7 @@ COVERAGE: dict[tuple[str, str], Entry] = {
     ("PATCH", "/v1/webhooks/{endpoint_id}"): exercised(
         "webhook.endpoint_updated", json={"enabled": False}
     ),
+    ("POST", "/v1/webhooks/{endpoint_id}/rotate-secret"): exercised("webhook.secret_rotated"),
     ("DELETE", "/v1/webhooks/{endpoint_id}"): exercised("webhook.endpoint_deleted"),
     ("POST", "/v1/api-keys"): exercised(
         "api_key.created", 201, "key_id:id", json={"name": "k", "scopes": ["sandboxes:read"]}

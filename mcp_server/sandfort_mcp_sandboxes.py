@@ -6,8 +6,11 @@ import json
 from typing import Any
 
 from sandfort_mcp_core import (
+    DESTRUCTIVE,
     HIDDEN_STATES,
     MAX_START_WAIT_S,
+    NON_DESTRUCTIVE_WRITE,
+    READ_ONLY,
     START_WAIT_TIMEOUT_S,
     ConfigError,
     StrictInt,
@@ -19,7 +22,7 @@ from sandfort_mcp_core import (
 from sandfort_sdk import EgressTlsRule, SandfortSDKError
 
 
-@mcp.tool()
+@mcp.tool(title="Create sandbox", annotations=NON_DESTRUCTIVE_WRITE)
 def create_sandbox(
     name: str | None = None,
     snapshot: str | None = None,
@@ -30,6 +33,7 @@ def create_sandbox(
     egress_allowlist: list[str] | None = None,
     isolation: str | None = None,
     egress_tls_hosts: list[str] | None = None,
+    snapshot_only: bool | None = None,
 ) -> str:
     """Create a sandbox and wait until it is started. Returns JSON with its id and state.
 
@@ -55,6 +59,9 @@ def create_sandbox(
     IP-literal CONNECT, or a different SNI or Host inside an opaque tunnel can reach the
     same server and is not refused.
     Methods and path prefixes need the REST API or the SDK.
+    snapshot_only: true makes the server answer 404 NOT_FOUND when snapshot is a name that
+    matches no snapshot visible to the key, instead of pulling it as an image reference. It
+    needs a server that has the field (a server without it answers 422).
     """
     options: dict[str, Any] = {
         "auto_stop_minutes": auto_stop_minutes,
@@ -66,6 +73,9 @@ def create_sandbox(
         "egress_tls": None
         if egress_tls_hosts is None
         else [EgressTlsRule(host) for host in egress_tls_hosts],
+        # Only true is sent, like the SDK: false is the server default and an SDK older than
+        # the field (0.1.0b96) raises TypeError on the keyword.
+        "snapshot_only": True if snapshot_only else None,
     }
     extra = {key: value for key, value in options.items() if value is not None}
     try:
@@ -75,7 +85,7 @@ def create_sandbox(
         return error_text(exc)
 
 
-@mcp.tool()
+@mcp.tool(title="Start sandbox", annotations=NON_DESTRUCTIVE_WRITE)
 def start_sandbox(
     sandbox_id: str, wait_timeout_seconds: StrictInt = START_WAIT_TIMEOUT_S
 ) -> str:
@@ -96,7 +106,7 @@ def start_sandbox(
         return error_text(exc)
 
 
-@mcp.tool()
+@mcp.tool(title="Stop sandbox", annotations=NON_DESTRUCTIVE_WRITE)
 def stop_sandbox(sandbox_id: str) -> str:
     """Stop a sandbox. Returns JSON with its id and state.
 
@@ -109,7 +119,7 @@ def stop_sandbox(sandbox_id: str) -> str:
         return error_text(exc)
 
 
-@mcp.tool()
+@mcp.tool(title="List sandboxes", annotations=READ_ONLY)
 def list_sandboxes() -> str:
     """List sandboxes. Returns a JSON array of rows with id, name and state.
 
@@ -127,7 +137,7 @@ def list_sandboxes() -> str:
         return error_text(exc)
 
 
-@mcp.tool()
+@mcp.tool(title="Delete sandbox", annotations=DESTRUCTIVE)
 def delete_sandbox(sandbox_id: str) -> str:
     """Delete a sandbox by id."""
     try:
@@ -137,7 +147,7 @@ def delete_sandbox(sandbox_id: str) -> str:
         return error_text(exc)
 
 
-@mcp.tool()
+@mcp.tool(title="Create snapshot", annotations=NON_DESTRUCTIVE_WRITE)
 def create_snapshot(sandbox_id: str, name: str) -> str:
     """Create a named snapshot from a sandbox. Returns JSON with the snapshot id and state."""
     try:
@@ -152,7 +162,7 @@ NO_BRIEFING_SUPPORT = (
 )
 
 
-@mcp.tool()
+@mcp.tool(title="Get sandbox briefing", annotations=READ_ONLY)
 def get_sandbox_briefing(sandbox_id: str) -> str:
     """Return a short briefing for the agent about the sandbox it works in.
 

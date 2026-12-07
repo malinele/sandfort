@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 IDEMPOTENCY_TTL = timedelta(days=1)
 MAX_KEY_LENGTH = 255
+OMIT_WHEN_DEFAULT_ATTR = "IDEMPOTENCY_OMIT_WHEN_DEFAULT"  # class attribute a request model may set
 MAX_STORED_KEY_LENGTH = 255  # width of the ``idempotency_keys.key`` column
 
 
@@ -46,6 +47,16 @@ def canonical_body_hash(raw: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _hashed_fields(body: BaseModel) -> dict[str, Any]:
+    """The JSON dump of ``body`` without the fields it lists in ``OMIT_WHEN_DEFAULT_ATTR``."""
+    dumped = body.model_dump(mode="json")
+    fields = type(body).model_fields
+    for name in getattr(type(body), OMIT_WHEN_DEFAULT_ATTR, frozenset()):
+        if getattr(body, name) == fields[name].get_default(call_default_factory=True):
+            dumped.pop(name, None)
+    return dumped
+
+
 def model_body_hash(operation: str, body: BaseModel) -> str:
     """sha256 over the canonical JSON of a validated request model and the operation it is for.
 
@@ -54,8 +65,12 @@ def model_body_hash(operation: str, body: BaseModel) -> str:
     leaves it out. ``operation`` (the route's path template) keeps two routes that take the
     same fields apart. The hash is stored in ``request_hash`` like the raw-body hash was;
     ``begin`` still accepts that older hash (``legacy_hashes``) for the records written before.
+
+    A model can name fields in ``IDEMPOTENCY_OMIT_WHEN_DEFAULT`` that were added after the hash
+    was introduced. Such a field is left out while it holds its default, so a retry of a request
+    that does not use it still matches a record stored before the field existed.
     """
-    document = {"operation": operation, "body": body.model_dump(mode="json")}
+    document = {"operation": operation, "body": _hashed_fields(body)}
     payload = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(payload.encode()).hexdigest()
 

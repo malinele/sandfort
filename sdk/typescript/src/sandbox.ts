@@ -12,6 +12,7 @@ import {
 import type { BinaryChannel } from "./fs.js";
 import { Fs } from "./fs.js";
 import { Git } from "./git.js";
+import { Issues } from "./issues.js";
 import type { EgressTlsRule } from "./egress-tls.js";
 import type { SandboxErrorCode } from "./error-codes.js";
 import type { Resources, SandboxInfo, VolumeMountInfo } from "./models.js";
@@ -85,6 +86,7 @@ export class Sandbox implements SandboxInfo {
   readonly #git: Git;
   readonly #contexts: CodeContexts;
   readonly #ops: SandboxOps;
+  readonly #issues: Issues;
 
   constructor(info: SandboxInfo, transport: Transport, binary: BinaryChannel) {
     this.id = info.id;
@@ -116,11 +118,21 @@ export class Sandbox implements SandboxInfo {
     this.#git = new Git(transport, toolboxPath);
     this.#contexts = new CodeContexts(transport, toolboxPath);
     this.#ops = new SandboxOps(transport, (next) => new Sandbox(next, transport, binary));
+    this.#issues = new Issues(transport, sandboxPath(info.id));
   }
 
   /** Git toolbox: `clone`, `status`, `add`, `commit`, `push`, `pull` (credential per call). */
   get git(): Git {
     return this.#git;
+  }
+
+  /**
+   * Issue reports: `report({ category, summary, detail })` files a problem this sandbox found in
+   * its own isolation, `list()` reads the stored reports. The text is untrusted and redacted
+   * best effort by the server. A report records a problem and does not fix it.
+   */
+  get issues(): Issues {
+    return this.#issues;
   }
 
   createSession(options: CreateSessionOptions = {}): Promise<SessionInfo> {

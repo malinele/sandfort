@@ -129,6 +129,7 @@ COMMAND_FIELDS = (
     "egress_allowlist",
     "isolation",
     "egress_tls",
+    "snapshot_only",
 )
 
 COMMAND_DEFAULTS = (
@@ -148,6 +149,7 @@ COMMAND_DEFAULTS = (
     None,
     None,
     None,
+    False,
 )
 
 MOVED_NAMES = (
@@ -165,9 +167,7 @@ MOVED_NAMES = (
     ("sandbox_create_rules", "MIN_AUTO_MINUTES"),
 )
 
-MOVED_PRIVATE_NAMES = frozenset(
-    {"_live_by_scanning", "_live_in_scope", "_key_cap_error", "_ENV_NAME"}
-)
+MOVED_PRIVATE_NAMES = {"_live_by_scanning", "_live_in_scope", "_key_cap_error", "_ENV_NAME"}
 
 MIXIN_METHODS = (
     "get",

@@ -1,23 +1,40 @@
 """Request/response models for ``/v1/webhooks``.
 
-The signing secret appears in exactly one response: the one that creates the endpoint.
+The signing secret appears in two responses only: the one that creates the endpoint and the one
+that rotates its secret (B78), each with the secret that call made.
 """
 
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StrictInt, StringConstraints, field_validator
 
 from sandfort.api.schemas.common import RequestModel
 from sandfort.db.repositories.ports import WebhookDeliveryRecord, WebhookEndpointRecord
+from sandfort.services.emitted_events import admits_any_emitted
 
 ATTEMPT_KIND = "attempt"  # the history kind of an entry that does not name one
 MAX_URL_LENGTH = 2048
 MAX_FILTERS = 32
 EVENT_PATTERN = r"^(\*|[a-z_]+\.(\*|[a-z_]+))$"
+DEFAULT_ROTATION_WINDOW_S = 86400  # one day
+MAX_ROTATION_WINDOW_S = 604800  # seven days
 
 EventFilter = Annotated[str, StringConstraints(pattern=EVENT_PATTERN, max_length=64)]
+
+
+def _require_emitted(filters: list[str] | None) -> list[str] | None:
+    """Refuse a filter entry that matches no event type the server emits (B73).
+
+    Only a request is checked. A filter stored before the rule is read back as it is.
+    """
+    if filters is None:
+        return None
+    dead = list(dict.fromkeys(entry for entry in filters if not admits_any_emitted(entry)))
+    if dead:
+        raise ValueError(f"entries that match no event type the server emits: {', '.join(dead)}")
+    return filters
 
 
 class CreateEndpointRequest(RequestModel):
@@ -25,11 +42,15 @@ class CreateEndpointRequest(RequestModel):
     event_types: list[EventFilter] = Field(default_factory=list, max_length=MAX_FILTERS)
     enabled: bool = True
 
+    _emitted = field_validator("event_types")(_require_emitted)
+
 
 class UpdateEndpointRequest(RequestModel):
     url: str | None = Field(default=None, min_length=1, max_length=MAX_URL_LENGTH)
     event_types: list[EventFilter] | None = Field(default=None, max_length=MAX_FILTERS)
     enabled: bool | None = None
+
+    _emitted = field_validator("event_types")(_require_emitted)
 
 
 class EndpointResponse(BaseModel):
@@ -39,10 +60,35 @@ class EndpointResponse(BaseModel):
     event_types: list[str]
     failure_count: int
     created_at: datetime
+    previous_secret_expires_at: datetime | None = Field(
+        default=None,
+        description="While a secret rotation window is open, the moment it ends: until then "
+        "deliveries carry a second `v1` signature made with the replaced secret. Null when no "
+        "window is open, and on the create and delete answers.",
+    )
 
 
 class EndpointWithSecretResponse(EndpointResponse):
     secret: str
+
+
+class RotateSecretRequest(RequestModel):
+    expires_in_s: StrictInt = Field(
+        default=DEFAULT_ROTATION_WINDOW_S,
+        ge=0,
+        le=MAX_ROTATION_WINDOW_S,
+        description="How long deliveries keep a second signature made with the replaced "
+        "secret, in seconds (default one day, at most seven days). 0 ends the old secret at "
+        "once.",
+    )
+
+
+class RotatedSecretResponse(EndpointWithSecretResponse):
+    secret: str = Field(description="The new signing secret (`whsec_...`), returned only here.")
+    previous_secret_expires_at: datetime | None = Field(
+        description="Until this moment deliveries carry a second `v1` signature made with the "
+        "replaced secret; null when `expires_in_s` was 0."
+    )
 
 
 class AttemptEntryResponse(BaseModel):
@@ -99,7 +145,10 @@ class DeliveryResponse(BaseModel):
     updated_at: datetime
 
 
-def endpoint_response(endpoint: WebhookEndpointRecord) -> EndpointResponse:
+def endpoint_response(
+    endpoint: WebhookEndpointRecord, window_ends: datetime | None = None
+) -> EndpointResponse:
+    """The wire form of an endpoint; ``window_ends`` is the end of an open rotation window."""
     return EndpointResponse(
         id=endpoint.id,
         url=endpoint.url,
@@ -107,12 +156,20 @@ def endpoint_response(endpoint: WebhookEndpointRecord) -> EndpointResponse:
         event_types=list(endpoint.event_types),
         failure_count=endpoint.failure_count,
         created_at=endpoint.created_at,
+        previous_secret_expires_at=window_ends,
     )
 
 
 def created_endpoint_response(endpoint: WebhookEndpointRecord) -> EndpointWithSecretResponse:
     fields = endpoint_response(endpoint).model_dump()
     return EndpointWithSecretResponse(**fields, secret=endpoint.secret)
+
+
+def rotated_secret_response(
+    endpoint: WebhookEndpointRecord, secret: str, previous_secret_expires_at: datetime | None
+) -> RotatedSecretResponse:
+    fields = endpoint_response(endpoint, previous_secret_expires_at).model_dump()
+    return RotatedSecretResponse(**fields, secret=secret)
 
 
 def _text(value: Any) -> str | None:

@@ -39,8 +39,15 @@ export {
 export type { CallOptions, ResilienceOptions, SleepFn } from "./resilience.js";
 export type { FetchLike } from "./transport.js";
 export type { EgressTlsRule } from "./egress-tls.js";
+export { WebhookVerificationError, verifyWebhook } from "./webhook-verify.js";
+export type { VerifyWebhookOptions, WebhookHeaders } from "./webhook-verify.js";
 export { SANDBOX_ERROR_CODES } from "./error-codes.js";
 export { INSECURE_BASE_URL_WARNING } from "./insecure-url.js";
+export { INSECURE_GIT_URL_WARNING } from "./insecure-git-url.js";
+export { ISSUE_CATEGORIES } from "./issues.js";
+export type { IssueCategory, IssueReport, Issues, ReportIssueOptions } from "./issues.js";
+export { SCOPES } from "./scopes.js";
+export type { Scope } from "./scopes.js";
 export type { SandboxErrorCode } from "./error-codes.js";
 export type {
   DeleteResult,
@@ -131,6 +138,7 @@ export type { ImageFile, ImageSpec, PackageArg } from "./image.js";
 export type { BuildLogEvent, BuildSnapshotOptions, ImageSpecInput } from "./image-builds.js";
 export { SNAPSHOT_EXPORT_MIN_TIMEOUT_MS } from "./snapshot-export.js";
 export type { SnapshotExportRequest } from "./snapshot-export.js";
+export { KeyRotationError } from "./api-keys.js";
 export type {
   ApiKeyInfo,
   ApiKeyListStatus,
@@ -140,6 +148,7 @@ export type {
   ListApiKeysOptions,
   RevokeApiKeyOptions,
   RevokedApiKey,
+  RotateApiKeyOptions,
 } from "./api-keys.js";
 export type {
   CreateWebhookOptions,
@@ -147,6 +156,8 @@ export type {
   DeliveryState,
   ListDeliveriesFilters,
   ListDeliveriesOptions,
+  RotatedWebhookSecret,
+  RotateWebhookSecretOptions,
   UpdateWebhookOptions,
   WebhookDelivery,
   WebhookEndpoint,

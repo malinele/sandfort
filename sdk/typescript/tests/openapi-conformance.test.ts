@@ -8,6 +8,7 @@ import {
   type CreateFields,
   type VolumeMount,
 } from "../src/create-body.js";
+import { API_KEY_LIST_STATUSES } from "../src/api-keys.js";
 
 type Json = Record<string, unknown>;
 
@@ -66,6 +67,7 @@ const FULL: CreateFields = {
   egressAllowlist: ["pypi.org"],
   egressTls: [{ host: "pypi.org", methods: ["GET"], pathPrefixes: ["/simple/"] }],
   inheritResources: true,
+  snapshotOnly: true,
 };
 const MOUNTS = [{ volumeId: "vol_1", mountPath: "/d", readOnly: true }] as const;
 
@@ -178,5 +180,15 @@ describe("create enums and limits match the spec", () => {
     const resolve = (n: number): Promise<unknown> => resolveMounts([{ volumeId: "v".repeat(n), mountPath: "/d" }], async () => "x");
     await expect(resolve(idLimit)).resolves.toBeDefined();
     await expect(resolve(idLimit + 1)).rejects.toThrow();
+  });
+  it("lists the api key status filter values and the platform_admin field of the spec", () => {
+    const spec = record(specFile, "spec");
+    const get = record(record(record(spec["paths"], "paths")["/v1/api-keys"], "path")["get"], "get");
+    const params = (get["parameters"] as Json[]).map((p) => record(p, "parameter"));
+    const status = params.find((p) => p["name"] === "status");
+    if (status === undefined) throw new Error("the list has no status parameter");
+    const branch = value(record(status["schema"], "schema"));
+    expect([...(branch["enum"] as string[])].sort()).toEqual([...API_KEY_LIST_STATUSES].sort());
+    expect(value(property(schema("ApiKeyResponse"), "platform_admin"))["type"]).toBe("boolean");
   });
 });

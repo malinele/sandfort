@@ -129,7 +129,7 @@ describe("the free functions without an org", () => {
     expect(headResult.ok).toBe(true);
     const calls = unboundWarnings(spy);
     expect(calls).toHaveLength(2);
-    expect(String(calls[0]?.[0])).toMatch(/0\.3\.0/);
+    expect(String(calls[0]?.[0])).toMatch(/later minor release/);
     expect(String(calls[0]?.[0])).toMatch(/expectedOrgId/);
   });
 

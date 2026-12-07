@@ -155,7 +155,8 @@ tr.protection td{border-bottom-color:#d29922}
 """
 
 AUDIT_BODY = (
-    '<h2>Audit (newest 20)</h2><table id="audit"></table>\n'
+    '<h2>Audit (newest 20)<span class="panel-status" id="audit-status"></span></h2>'
+    '<table id="audit"></table>\n'
     '<p id="audit-note">'
     "A list or verify of audit events writes at most one audit.read row per key, "
     "route and hour in each server process (a restart empties the limit), "

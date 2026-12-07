@@ -23,6 +23,7 @@ from fastapi import FastAPI  # noqa: E402
 from sandfort_sdk.git import Git  # noqa: E402
 from sandfort_sdk.git import GitCredential as SdkCredential  # noqa: E402
 
+from git_toolbox_support import SYNC_VERBS  # noqa: E402
 from sandfort.api.app import create_app  # noqa: E402
 from sandfort.api.schemas.toolbox_git import GitCredential  # noqa: E402
 from sandfort.config import Settings  # noqa: E402
@@ -200,7 +201,8 @@ async def test_matching_remote_runs_git_against_the_callers_url(
     await post_git(client, key, sandbox_id, action, bound(branch="main"))
 
     # B120, B109: the tracking ref is deleted first, in an exec with no helper
-    lookup, check, dropped, mkdir, write, run, remove, *after = handler.seen
+    lookup, check, swept, dropped, mkdir, write, run, remove, *after = handler.seen
+    assert subcommand(swept.argv) == "for-each-ref"  # B132: the sweep lists symrefs
     assert subcommand(dropped.argv) == "update-ref" and "GIT_ASKPASS" not in dropped.env
     push_flag = ["--push"] if action == "push" else []
     get_url = ["remote", "get-url", *push_flag, "origin"]
@@ -213,11 +215,15 @@ async def test_matching_remote_runs_git_against_the_callers_url(
     assert write.stdin == render_askpass(GitCredential(username=USERNAME, token=TOKEN), URL)
     flags = ["--no-recurse-submodules"]  # submodule config is never listed
     refspec = BOUND_REFSPECS[action]
-    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, action, *flags, URL, refspec]
+    verb = subcommand(run.argv)
+    assert verb in SYNC_VERBS[action]  # B97b: a credentialed pull may be a fetch
+    expected = [*ISOLATE, "git", "-C", REPO, *HARDENING, *TARGET_PINS, verb, *flags, URL, refspec]
     assert list(run.argv) == expected
-    assert [subcommand(request.argv) for request in after] == (
-        ["update-ref"] if action == "push" else []
-    )
+    if action == "push":
+        assert [subcommand(request.argv) for request in after] == ["update-ref"]
+    else:  # whatever follows the fetch (merge or rebase) runs without the helper
+        assert all("GIT_ASKPASS" not in request.env for request in after)
+        assert verb != "pull" or after == []
     assert run.env["GIT_ASKPASS"] == remove.argv[-1]
     assert_token_absent(handler.seen)
 

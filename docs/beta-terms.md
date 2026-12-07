@@ -67,6 +67,10 @@ curl -s https://api.sandfort.dev/v1/status
 - The hash chain of the audit events is verifiable with `GET /v1/audit-events/verify`. Export and
   verify need the `audit:read` scope and an organisation-wide key (a key with `sandbox_labels`
   gets 403).
+- The audit events of commands and code runs hold digests of what ran and not the command text.
+  From release 0.1.0b97 (`GET /v1/status` shows the running version) the operator can store the command text in
+  them for an organisation that asks for it, with the setting `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`.
+  It is off by default, and section 10 says what is stored then.
 - Do not process production secrets or sensitive data in the beta.
 - Do not put personal data of any person into sandboxes, files, snapshots, volumes, image specs
   or environment values; use synthetic data instead. The beta is an evaluation instance and
@@ -175,12 +179,13 @@ key, and direct access to the beta VM.
   like any other change. A refused call leaves a `request.denied` event: the setup check that
   `operator-audit-follow` gets 403 elsewhere left two. Most reads leave no event. On `0.1.0b91`
   (tag `v0.1.0-beta.91`) that includes listing, verifying and exporting audit events, while
-  reads of sandbox content, such as file downloads, do leave events. From the next release,
-  listing and verifying audit events leave at most one `audit.read` event per key, call type and
-  hour (more than one when the server runs several api processes or restarts), and each export
-  leaves one `audit.exported` event, so the monitoring shows up in your audit events too. Listing
-  sandboxes, snapshots, volumes, jobs and usage and reading session command logs still leave no
-  event.
+  reads of sandbox content, such as file downloads, do leave events. From `0.1.0b92`, listing and verifying audit events leave at most one `audit.read` event per
+  key, call type and hour (more than one when the server runs several api processes or
+  restarts), and each export leaves one `audit.exported` event, so the monitoring shows up in
+  your audit events too. From release 0.1.0b97 (`GET /v1/status` shows the running version), listing the issue
+  reports of a sandbox leaves one too, per key and hour across all sandboxes, without naming the
+  sandbox. Listing sandboxes, snapshots, volumes, jobs and usage and reading session command
+  logs still leave no event.
 - Your own keys do not carry platform-admin access. A key issued to you cannot change the
   organisation's quota.
 
@@ -200,9 +205,25 @@ This section is the privacy notice for the hosted beta under the Serbian data pr
   maintainer's computer, which is normally in Serbia. They are the events the follower reads
   (section 9), the export taken at setup and notes from support checks of sandbox containers. Audit events hold the actor, action and target of each call, details such as
   file paths, sandbox names, labels, allowlists, environment variable names, working directories
-  and command digests (never the command text or file content), and the IP address and user
-  agent of the call. The same computer keeps the operator's keys and, until delivery, the copy of your
+  and command digests (never file content), and the IP address and user
+  agent of the call. Those events do not hold the command text unless the operator has listed
+  your organisation as described in the next bullet. The same computer keeps the operator's keys and, until delivery, the copy of your
   first key (section 9). The disk of that computer is encrypted.
+- Command text, off unless an organisation asks. From release 0.1.0b97 (`GET /v1/status` shows the running version) the audit event of a command or a code run holds the command text only for an
+  organisation the operator has listed in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`. The list is empty
+  by default, and the operator lists an organisation only when that organisation asks for it.
+  The text is redacted by a pattern list and cut at 512 characters. Control characters other
+  than tab and newline, and a fixed list of characters that a viewer shows as nothing, are
+  written as visible escapes. A character outside that list, and a look-alike letter from
+  another script, are stored as sent. The pattern list does not know every form of secret, so a
+  secret in a form the list does not know is stored. For a listed organisation the digest in the
+  event describes the stored text, not what ran. Stdin, environment variable values and output
+  are not stored as text. For a listed organisation the server also writes a second event after
+  the call, `toolbox.process.execute.completed` or `toolbox.process.code_run.completed`, with
+  the result and no output. For a command that exited the result carries the exit code, and a
+  timeout, a disconnect, a failure or a cancel carries no exit code. The second event is
+  written on a best effort basis, and a replay of a call made with an idempotency key writes
+  none. Every other organisation keeps digests only.
 - Use of the copy: it is used to monitor the security of the beta and the integrity of your
   audit chain, and to answer your support requests. It is not used for marketing. Until
   2026-11-29 the follower also prepared a redacted copy for a demo film. That film was deleted

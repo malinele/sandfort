@@ -112,6 +112,7 @@ MARKDOWN_PAGES = (
     MarkdownPage("docs/governance.md", "governance.html"),
     MarkdownPage("docs/connect-guide.md", "guide.html"),
     MarkdownPage("docs/audit-for-reviewers.md", "audit-reviewers.html"),
+    MarkdownPage("docs/sandbox-review-checklist.md", "sandbox-review-checklist.html"),
 )
 
 SANS = (

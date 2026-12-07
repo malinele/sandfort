@@ -16,7 +16,8 @@ shares a bucket) and on the key id otherwise. When the map outgrows ``MAX_BUCKET
 recently used buckets are dropped down to ``SWEEP_TARGET``, so memory stays bounded.
 
 ``ExchangeRateLimitMiddleware`` is the pre-authentication limiter for the sign-on exchange
-route: one bucket per connection peer address (never a forwarded header).
+route: one bucket per connection peer address (never a forwarded header), an IPv6 peer counted
+as its /64 and an IPv4-mapped IPv6 peer as its IPv4 address (``peer_bucket_key``, B174).
 """
 
 import math
@@ -28,6 +29,7 @@ from fastapi import FastAPI, Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sandfort.api.errors import REQUEST_ID_ATTR, error_response
+from sandfort.api.peer_key import peer_bucket_key
 from sandfort.auth.authenticate import authenticate
 from sandfort.auth.principal import Principal
 from sandfort.clock import Clock, SystemClock
@@ -140,7 +142,9 @@ class ExchangeRateLimitMiddleware:
             await self.app(scope, receive, send)
             return
         client = scope.get("client")
-        decision = await limiter.acquire(client[0] if client else UNKNOWN_PEER)
+        decision = await limiter.acquire(
+            peer_bucket_key(str(client[0])) if client else UNKNOWN_PEER
+        )
         if decision.allowed:
             await self.app(scope, receive, send)
             return

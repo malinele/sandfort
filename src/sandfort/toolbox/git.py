@@ -4,26 +4,25 @@ Every operation runs ``git`` through the driver exec primitive as an argv list (
 shell string). Repository paths are validated like fs toolbox paths and handed to git with
 ``-C`` (clone takes its target as the final argument). Each call guards the sandbox and
 writes its audit row before the driver is touched (intent-then-act); audit details carry
-the url or remote with any userinfo stripped and never a credential. Credentialed clone,
-push and pull run inside ``ephemeral_askpass``: the helper exists only around that one git
-exec, sandbox credential helpers are disabled for it, and surfaced text is ``redact``-ed.
-Credentialed execs are also hardened against sandbox-written config and env
-(``toolbox.git_hardening``): they run under ``env -u`` for the git env names that would
-add, hide or override config, with command-line pins for hooks, fsmonitor, proxy, TLS,
-alternate refs, signing, gpg programs, automatic maintenance and transports, a no-op
-editor, and a null global and system config. A credentialed clone also skips templates.
-Every exec of a credentialed call sets ``PINNED_EXEC_ENV`` (Docker's default ``PATH``, empty
-``LD_*`` names) so the image cannot pick its programs, but not the driver's timeout kill exec.
-Command-line settings do not beat url-scoped repository keys, so a credentialed push or
-pull first lists the repository config and refuses (422) keys that can redirect the
-credential or run a program (``toolbox.git_config_guard``). A credentialed push or pull is
-bound to the caller's ``remote_url``: the repository's remote must name the same scheme,
-host and path, and git receives that url, not the remote name, and never recurses into
-submodules. With ``remote_url`` the branch is required and the refspecs are explicit, and a
-push then moves ``refs/remotes/<remote>/<branch>`` itself (``toolbox.git_refs``, B109).
+the url or remote with any userinfo stripped and never a credential. A credentialed clone,
+push, or pull's fetch runs inside ``ephemeral_askpass`` (the helper exists only around that
+one exec, sandbox credential helpers are off, surfaced text is ``redact``-ed), and the pull
+then merges or rebases with the helper gone (``toolbox.git_pull_run``, B97b). Credentialed
+execs run under the ``env -u`` prefix and the command-line pins of ``toolbox.git_hardening``
+(hooks, fsmonitor, proxy, TLS, alternate refs, signing, gpg programs, maintenance,
+transports, a no-op editor, a null global and system config; a clone also skips templates),
+and each sets ``PINNED_EXEC_ENV`` (Docker's default ``PATH``, empty ``LD_*`` names) so the
+image cannot pick its programs, except the driver's timeout kill exec. Url-scoped repository
+keys beat ``-c``, so a credentialed push or pull first lists the repository config and
+refuses (422) keys that can redirect the credential or run a program
+(``toolbox.git_config_guard``). It is bound to the caller's ``remote_url``: the remote must
+name the same scheme, host and path, git receives that url and never recurses into
+submodules, the branch is required, the refspecs are explicit, and a push then moves
+``refs/remotes/<remote>/<branch>`` itself (``toolbox.git_refs``, B109).
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from typing import Any
 
 from sandfort.clock import Clock
@@ -79,7 +78,8 @@ from sandfort.toolbox.git_output import (
 )
 
 # isort: on
-from sandfort.toolbox.git_refs import SyncTarget, check_arg
+from sandfort.toolbox.git_pull_run import merge_fetched, pull_entries
+from sandfort.toolbox.git_refs import SyncTarget, check_arg, sweep_remote_refs
 from sandfort.toolbox.guards import load_started_sandbox
 from sandfort.toolbox.paths import normalize_path
 
@@ -181,11 +181,7 @@ class GitToolbox:
         credential: Credential | None,
         url: str,
     ) -> str:
-        """Run a network operation, with an askpass helper around it when credentialed.
-
-        ``url`` is the remote the credential may be used for; ``argv_for`` receives the
-        config overrides to place after the global options (empty when uncredentialed).
-        """
+        """A network exec (``argv_for`` gets the ``-c`` overrides), in a helper for ``url``."""
         if credential is None:
             result = await self._run(
                 sandbox, argv_for(()), action=action, timeout_s=REMOTE_TIMEOUT_S, env=REMOTE_ENV
@@ -206,10 +202,7 @@ class GitToolbox:
             return _text(result, hidden)
 
     async def _remote_url(self, sandbox: Sandbox, repo: str, remote: str, action: str) -> str:
-        """The url the repository says ``remote`` is: ``remote`` itself or its config.
-
-        Sandbox code controls this value, so it is only compared with the caller's url.
-        """
+        """``remote`` itself or its configured url (sandbox-controlled: only compared)."""
         if ":" in remote:  # ref names cannot contain ':', so this is a url
             return remote
         push = ["--push"] if action == "push" else []
@@ -367,17 +360,22 @@ class GitToolbox:
         if bound is not None:
             resolved = await self._remote_url(sandbox, repo, target.remote, action)
             require_same_target(resolved, bound)
+        entries = None  # a credentialed pull's config, for the merge after the fetch (B97b)
         if target.credential is not None:  # url-scoped repo keys beat ``-c`` (B69)
             listed = await self._run(
                 sandbox, config_list_argv(GIT, repo), action="config-check", env=_LISTING_ENV
             )
             refuse_unsafe_config(listed.stdout, truncated=listed.truncated)
+            entries = pull_entries(listed.stdout) if action == "pull" else None  # 422 here
+            sweep = partial(self._run, sandbox, env=_LISTING_ENV)  # other remotes' refs (B132)
+            await sweep_remote_refs(sweep, repo, target, listed.stdout)
 
         def argv_for(overrides: Sequence[str]) -> list[str]:
             where = target.remote if bound is None else bound
             # A submodule's own config is never listed, so a credentialed call never recurses.
             flags = ["--no-recurse-submodules"] if target.credential is not None else []
-            return [GIT, "-C", repo, *overrides, action, *flags, where, *target.refspecs(action)]
+            verb = action if entries is None else "fetch"  # the merge runs without the helper
+            return [GIT, "-C", repo, *overrides, verb, *flags, where, *target.refspecs(action)]
 
         dropped = target.tracking_delete_argv(action, repo)  # no update via a symref (B120, B109)
         if dropped is not None:
@@ -385,6 +383,9 @@ class GitToolbox:
         output = await self._remote(
             sandbox, argv_for, action=action, credential=target.credential, url=bound or ""
         )
+        if entries is not None and target.credential is not None:  # the helper is gone now
+            run = partial(self._exec, sandbox, action=action, env=_CREDENTIALED_ENV)
+            output += await merge_fetched(run, sandbox, repo, entries, target.credential.token)
         tracking = target.tracking_update_argv(action, repo)  # git left refs/remotes/* alone
         if tracking is not None:  # runs after the helper is removed
             await self._run(sandbox, tracking, action="update-ref", env=_LISTING_ENV)

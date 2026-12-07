@@ -54,7 +54,8 @@ SECRET_FRAGMENTS = (SECRET_ENV, SECRET_STDIN, "code-secret-value-c0de", "cmd-sec
 
 
 @pytest.fixture
-async def app(tmp_path: Path) -> AsyncIterator[FastAPI]:
+async def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[FastAPI]:
+    monkeypatch.delenv("SANDFORT_AUDIT_CHAIN_KEY", raising=False)  # rows below assume none (B192)
     pytest.importorskip("aiosqlite")
     pytest.importorskip("greenlet")
     url = f"sqlite+aiosqlite:///{tmp_path / 'audit.db'}"
@@ -357,13 +358,11 @@ async def test_secrets_never_reach_audit_details(
     for fragment in SECRET_FRAGMENTS:
         assert fragment not in serialized
 
-    assert events["sandbox.create"].details["env"] == {
-        "keys": ["API_TOKEN", "MODE"],
-        "value_count": 2,
-    }
+    create_env = events["sandbox.create"].details["env"]
+    assert create_env == {"keys": ["API_TOKEN", "MODE"], "value_count": 2}
     execute = events["toolbox.process.execute"].details
     assert execute["env"] == {"keys": ["DB_PASS"], "value_count": 1}
-    assert execute["stdin"] == digest_of(SECRET_STDIN)
+    assert execute["stdin"] == {"length": len(SECRET_STDIN.encode())}  # no chain key (B192)
     assert execute["command"] == digest_of(SECRET_CMD)
     code_run = events["toolbox.process.code_run"].details
     assert code_run["code"] == digest_of(SECRET_CODE)

@@ -5,15 +5,19 @@ org-wide, so a label-scoped key gets 403 (``Forbidden``). The signing secret is 
 the server and comes back on the answer of ``create`` only (``WebhookEndpoint.secret``, kept
 out of its repr); no later call returns it. ``deliveries`` pages through the history of one
 endpoint, ``iter_deliveries`` follows the cursors, and ``redeliver`` requeues a ``failed`` or
-``disabled`` delivery.
+``disabled`` delivery. ``rotate_secret`` replaces the signing secret and returns the new one
+once, with the end of the window in which deliveries are signed with the old secret too.
 """
 
 from collections.abc import AsyncIterator, Iterator, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 
 from sandfort_sdk._requests import segment
 from sandfort_sdk._transport import AsyncTransport, Reply, SyncTransport
-from sandfort_sdk.models import _as_list, require_int_range
+from sandfort_sdk.exceptions import InvalidResponseError
+from sandfort_sdk.models import _as_dict, _as_list, _timestamp, require_int_range
 from sandfort_sdk.models_webhooks import DeliveryPage, WebhookDelivery, WebhookEndpoint
 
 WEBHOOKS_PATH = "/v1/webhooks"
@@ -22,6 +26,25 @@ MIN_LIMIT = 1
 MAX_LIMIT = 100
 DeliveryState = Literal["pending", "delivered", "failed", "disabled"]
 DELIVERY_STATES: tuple[str, ...] = ("pending", "delivered", "failed", "disabled")
+MAX_ROTATION_WINDOW_S = 604800  # the server's upper bound for ``expires_in_s`` (seven days)
+
+
+@dataclass(frozen=True, slots=True)
+class RotatedSecret:
+    """The answer of ``rotate_secret``: the endpoint with its new secret, and the window end.
+
+    Until ``previous_secret_expires_at`` every delivery carries a second ``v1`` signature made
+    with the replaced secret; ``None`` when the rotation kept no window. The secret stays out
+    of every repr (it is ``endpoint.secret``, which ``WebhookEndpoint`` hides).
+    """
+
+    endpoint: WebhookEndpoint
+    previous_secret_expires_at: datetime | None = None
+
+    @property
+    def secret(self) -> str:
+        """The new signing secret (``whsec_...``); no later answer returns it."""
+        return self.endpoint.secret or ""
 
 
 def endpoint_path(endpoint_id: str) -> str:
@@ -89,6 +112,22 @@ def deliveries_params(
     return params
 
 
+def rotate_body(expires_in_s: int | None) -> dict[str, Any]:
+    """``{}`` for the server default (one day), else the checked window in seconds."""
+    if expires_in_s is None:
+        return {}
+    window = require_int_range(expires_in_s, "expires_in_s", 0, MAX_ROTATION_WINDOW_S)
+    return {"expires_in_s": window}
+
+
+def _rotated(reply: Reply) -> RotatedSecret:
+    raw = _as_dict(reply.data, "webhook rotation")
+    if raw.get("secret") is None:
+        raise InvalidResponseError("the webhook rotate answer carries no signing secret")
+    ends = _timestamp(raw.get("previous_secret_expires_at"), "the rotation window end")
+    return RotatedSecret(WebhookEndpoint.from_created_payload(raw), ends)
+
+
 def _endpoints(reply: Reply) -> tuple[WebhookEndpoint, ...]:
     items = _as_list(reply.data, "webhook endpoints")
     return tuple(WebhookEndpoint.from_payload(item) for item in items)
@@ -111,13 +150,16 @@ class Webhooks:
         """Register an endpoint; the answer carries the signing ``secret``, shown once.
 
         ``events``: event type filters such as ``"sandbox.started"``, ``"sandbox.*"`` or
-        ``"*"``; an empty list is sent as is and the server decides what that selects.
+        ``"*"``; an empty list is sent as is and selects every event. The server answers 422
+        (``ValidationFailed``) on ``event_types`` when an entry matches no event type it emits,
+        for example ``"snapshot.*"`` or ``"volume.created"``, and the message names every such
+        entry. ``"*"``, ``"sandbox.*"`` and the six exact names it emits stay valid.
         ``enabled`` is left out unless given (the server default applies). The server
         generates the secret, so the call takes none.
         """
         body = create_body(url, events, enabled)
         reply = self._transport.request("POST", WEBHOOKS_PATH, json=body)
-        return WebhookEndpoint.from_payload(reply.data)
+        return WebhookEndpoint.from_created_payload(reply.data)
 
     def list(self) -> tuple[WebhookEndpoint, ...]:
         return _endpoints(self._transport.request("GET", WEBHOOKS_PATH))
@@ -134,7 +176,12 @@ class Webhooks:
         events: Sequence[str] | None = None,
         enabled: bool | None = None,
     ) -> WebhookEndpoint:
-        """Change the given fields only; re-enabling an endpoint resets its failure count."""
+        """Change the given fields only; re-enabling an endpoint resets its failure count.
+
+        ``events`` is checked like the ``events`` of ``create`` (422 for an entry that matches no
+        emitted event type). A call that does not pass ``events`` is not checked, so an endpoint
+        stored with such a filter before the rule can still be changed.
+        """
         body = update_body(url, events, enabled)
         reply = self._transport.request("PATCH", endpoint_path(endpoint_id), json=body)
         return WebhookEndpoint.from_payload(reply.data)
@@ -143,6 +190,18 @@ class Webhooks:
         """Delete an endpoint; the answer is the endpoint as it was."""
         reply = self._transport.request("DELETE", endpoint_path(endpoint_id))
         return WebhookEndpoint.from_payload(reply.data)
+
+    def rotate_secret(self, endpoint_id: str, *, expires_in_s: int | None = None) -> RotatedSecret:
+        """Replace the signing secret; the answer carries the new ``secret``, shown once.
+
+        The old secret keeps signing (a second ``v1`` entry) for ``expires_in_s`` seconds, 0 to
+        604800, default one day on the server; 0 switches at once. A rotation inside an open
+        window drops the oldest secret. ``ValueError`` for a bad ``expires_in_s``, before any
+        request. 409 (``Conflict``) when another rotation won a race; retry.
+        """
+        body = rotate_body(expires_in_s)
+        path = f"{endpoint_path(endpoint_id)}/rotate-secret"
+        return _rotated(self._transport.request("POST", path, json=body))
 
     def deliveries(
         self,
@@ -205,7 +264,7 @@ class AsyncWebhooks:
         """Register an endpoint; the answer carries the signing ``secret``, shown once."""
         body = create_body(url, events, enabled)
         reply = await self._transport.request("POST", WEBHOOKS_PATH, json=body)
-        return WebhookEndpoint.from_payload(reply.data)
+        return WebhookEndpoint.from_created_payload(reply.data)
 
     async def list(self) -> tuple[WebhookEndpoint, ...]:
         return _endpoints(await self._transport.request("GET", WEBHOOKS_PATH))
@@ -222,7 +281,12 @@ class AsyncWebhooks:
         events: Sequence[str] | None = None,
         enabled: bool | None = None,
     ) -> WebhookEndpoint:
-        """Change the given fields only; re-enabling an endpoint resets its failure count."""
+        """Change the given fields only; re-enabling an endpoint resets its failure count.
+
+        ``events`` is checked like the ``events`` of ``create`` (422 for an entry that matches no
+        emitted event type). A call that does not pass ``events`` is not checked, so an endpoint
+        stored with such a filter before the rule can still be changed.
+        """
         body = update_body(url, events, enabled)
         reply = await self._transport.request("PATCH", endpoint_path(endpoint_id), json=body)
         return WebhookEndpoint.from_payload(reply.data)
@@ -231,6 +295,14 @@ class AsyncWebhooks:
         """Delete an endpoint; the answer is the endpoint as it was."""
         reply = await self._transport.request("DELETE", endpoint_path(endpoint_id))
         return WebhookEndpoint.from_payload(reply.data)
+
+    async def rotate_secret(
+        self, endpoint_id: str, *, expires_in_s: int | None = None
+    ) -> RotatedSecret:
+        """Replace the signing secret; see :meth:`Webhooks.rotate_secret`."""
+        body = rotate_body(expires_in_s)
+        path = f"{endpoint_path(endpoint_id)}/rotate-secret"
+        return _rotated(await self._transport.request("POST", path, json=body))
 
     async def deliveries(
         self,

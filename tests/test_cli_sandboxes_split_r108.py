@@ -95,6 +95,8 @@ SANDBOX_COMMAND_ORDER = (
     ("rm", False),
     ("delete", True),
     ("brief", False),
+    ("report-issue", False),
+    ("issues", False),
     ("resize", False),
     ("egress", False),
 )

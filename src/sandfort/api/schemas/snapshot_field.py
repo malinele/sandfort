@@ -21,3 +21,13 @@ SNAPSHOT_FIELD_DESCRIPTION = (
     "reference may name (422 at create otherwise), and when it is empty any registry is "
     "allowed."
 )
+
+SNAPSHOT_ONLY_DESCRIPTION = (
+    "When true, `snapshot` must name a snapshot: a value without the `snap_` prefix that "
+    "matches no snapshot name visible to the key (a deleted snapshot, a mistyped name, or one "
+    "outside a label scoped key) is refused at create with 404 instead of being pulled as an "
+    "image reference, and no job, sandbox or quota reservation is made. A `snap_` id and a "
+    "visible snapshot name behave as without the flag. When false (the default) the image "
+    "reference fallback described on `snapshot` applies. Has no effect when no snapshot is "
+    "given."
+)

@@ -78,7 +78,8 @@ async def test_every_exec_of_a_credentialed_sync_runs_with_the_pinned_env(
     await post_git(client, key, sandbox_id, action, payload)
 
     # B120, B109: the tracking ref is deleted first, in an exec with no helper
-    lookup, check, dropped, mkdir, write, run, remove, *after = handler.seen
+    lookup, check, swept, dropped, mkdir, write, run, remove, *after = handler.seen
+    assert subcommand(swept.argv) == "for-each-ref"  # B132: the sweep lists symrefs
     assert subcommand(dropped.argv) == "update-ref" and "GIT_ASKPASS" not in dropped.env
     for request in handler.seen:
         assert request.env.items() >= PINNED_EXEC.items(), request.argv[:1]

@@ -163,6 +163,13 @@ class ApiKeyResponse(BaseModel):
     expires_at: datetime | None
     revoked_at: datetime | None
     status: ApiKeyStatus = Field(description=STATUS_DESCRIPTION)
+    platform_admin: bool = Field(
+        description=(
+            "True for a platform-admin key, which only the host operator can mint (`sandfort-admin"
+            " bootstrap`, or `create-org` or `create-key` with `--platform-admin`). Keys created"
+            " through this API are always false."
+        )
+    )
     created_by: str | None = Field(
         description=(
             "Id of the key that minted this one. Null when the caller is a label-scoped key: "
@@ -223,6 +230,7 @@ def api_key_response(
         expires_at=key.expires_at,
         revoked_at=key.revoked_at,
         status=key_status(key, now),
+        platform_admin=key.is_platform_admin,
         created_by=None if caller_label_scoped else key.created_by,
     )
 

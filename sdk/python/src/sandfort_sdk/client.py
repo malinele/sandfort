@@ -3,7 +3,7 @@
 import logging
 import time
 from collections.abc import Iterable, Iterator, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import TracebackType
 from typing import Any, Literal, Self
 
@@ -71,15 +71,12 @@ STATUS_PATH = "/v1/status"
 DESTROYED_STATE = "destroyed"
 ERROR_STATE = "error"
 API_KEYS_PATH = "/v1/api-keys"
-ApiKeyListStatus = Literal["active", "revoked"]
-API_KEY_STATUSES: tuple[str, ...] = ("active", "revoked")
+ApiKeyListStatus = Literal["active", "expired", "revoked"]
+API_KEY_STATUSES: tuple[str, ...] = ("active", "expired", "revoked")
 
 
 def api_key_list_params(status: str | None) -> dict[str, Any] | None:
-    """The query for a key list: ``status`` when given, else none.
-
-    Raises ``ValueError`` for any other string, before a request is made.
-    """
+    """The query of a key list: ``status`` when given; another string is a ``ValueError`` unsent."""
     if status is None:
         return None
     if status not in API_KEY_STATUSES:
@@ -131,15 +128,14 @@ def settled(reply: Reply) -> tuple[SandboxInfo, bool]:
 class Client:
     """``max_retries``: resends of a call that is safe to repeat (0 disables).
 
-    GET, HEAD, DELETE and a POST that carries an ``Idempotency-Key`` (``create_sandbox``
-    with ``idempotency_key``) are resent on 429 (after ``Retry-After``, at most 30 s), 503
-    and a connection or timeout error (after 0.5 s, 1 s, 2 s, ... with full jitter: a random
-    pause between half and all of that delay). ``Retry-After`` may be seconds or an HTTP-date.
-    Any other call (a POST without a key) is resent only after a 429 ``RATE_LIMITED``: the
-    server did not process it. A 429 ``QUOTA_EXCEEDED`` is never resent (a quota does not
-    free itself). A POST carrying an
-    ``Idempotency-Key`` is also resent on a 409 ``in_progress`` (the first create is still
-    running). Streams are never resent. The last attempt's error is raised as is.
+    GET, HEAD, DELETE and a POST that carries an ``Idempotency-Key`` (``create_sandbox`` with
+    ``idempotency_key``) are resent on 429 (after ``Retry-After``, at most 30 s), 503 and a
+    connection or timeout error (after 0.5 s, 1 s, 2 s, ... with full jitter: a random pause between
+    half and all of that delay). ``Retry-After`` may be seconds or an HTTP-date. Any other call (a
+    POST without a key) is resent only after a 429 ``RATE_LIMITED``: the server did not process it.
+    A 429 ``QUOTA_EXCEEDED`` is never resent (a quota does not free itself). A POST carrying an
+    ``Idempotency-Key`` is also resent on a 409 ``in_progress`` (the first create is still running).
+    Streams are never resent. The last attempt's error is raised as is.
 
     ``allow_insecure_http=True`` declares that an ``http://`` ``base_url`` to a host that is not
     loopback is intended (a trusted private network) and silences the
@@ -241,6 +237,7 @@ class Client:
         isolation: str | None = None,
         inherit_resources: bool = False,
         egress_tls: Sequence[EgressTlsRule] | None = None,
+        snapshot_only: bool = False,
         idempotency_key: str | None = None,
         wait: bool = True,
         wait_timeout_s: float = DEFAULT_WAIT_TIMEOUT_S,
@@ -269,6 +266,9 @@ class Client:
         ``inherit_resources``: ``True`` asks the server to fill the resource fields you leave
         unset from the snapshot's recorded resources (a field you set always wins); ``False``
         leaves the key out.
+
+        ``snapshot_only``: ``True`` makes the server answer 404 at create for a ``snapshot`` name
+        that no snapshot visible to the key has, instead of pulling it as an image reference.
 
         ``idempotency_key``: sent as the ``Idempotency-Key`` header. Retrying with the same
         key and the same arguments returns the same sandbox instead of creating another (the
@@ -309,6 +309,7 @@ class Client:
             isolation=isolation,
             inherit_resources=inherit_resources,
             egress_tls=egress_tls,
+            snapshot_only=snapshot_only,
         )
         if mounts is not None:
             body["volumes"] = mounts_wire(mounts)
@@ -366,12 +367,11 @@ class Client:
     ) -> CreatedApiKey:
         """Create an API key (needs ``api_keys:admin``); the plaintext ``key`` is shown once.
 
-        ``sandbox_labels`` restricts the key to sandboxes with all those labels;
-        ``max_sandboxes`` caps its live sandboxes (needs ``sandbox_labels``; a create at the
-        cap answers 429 ``QUOTA_EXCEEDED``). ``shared_volume_labels`` (needs ``sandbox_labels``)
-        also lets the key list, get and mount read-only the volumes carrying those labels, e.g.
-        a class dataset; it can never write or delete them. ``expires_at`` must be
-        timezone-aware.
+        ``sandbox_labels`` restricts the key to sandboxes with all those labels; ``max_sandboxes``
+        caps its live sandboxes (needs ``sandbox_labels``; a create at the cap answers 429
+        ``QUOTA_EXCEEDED``). ``shared_volume_labels`` (needs ``sandbox_labels``) also lets the key
+        list, get and mount read-only the volumes carrying those labels, e.g. a class dataset; it
+        can never write or delete them. ``expires_at`` must be timezone-aware.
         """
         return self._api_keys.create(
             name,
@@ -385,8 +385,8 @@ class Client:
     def list_api_keys(self, *, status: ApiKeyListStatus | None = None) -> tuple[ApiKeyInfo, ...]:
         """The org's API keys, metadata only (revoked ones included unless filtered).
 
-        ``status`` ("active" or "revoked") asks the server to filter; any other string raises
-        ``ValueError`` before a request is sent.
+        ``status`` ("active", "expired" or "revoked") asks the server to filter; any other
+        string raises ``ValueError`` before a request is sent.
         """
         params = api_key_list_params(status)
         return api_key_infos(self._transport.request("GET", API_KEYS_PATH, params=params))
@@ -398,6 +398,22 @@ class Client:
         and the answer lists them in ``dependants``.
         """
         return self._api_keys.revoke(key_id, cascade=cascade)
+
+    def rotate_api_key(
+        self,
+        old_id: str,
+        *,
+        name: str | None = None,
+        expires_in: timedelta | None = None,
+        no_expiry: bool = False,
+    ) -> CreatedApiKey:
+        """Mint a replacement for ``old_id`` with its scopes and limits, then revoke ``old_id``.
+
+        Needs ``api_keys:admin`` and a client whose own key is not ``old_id`` (``ValueError``
+        before any write). The plaintext ``key`` of the answer is shown once. See
+        :meth:`sandfort_sdk.api_keys.ApiKeys.rotate` for what is copied and for the errors.
+        """
+        return self._api_keys.rotate(old_id, name=name, expires_in=expires_in, no_expiry=no_expiry)
 
     def export_snapshot(self, snapshot_id: str, path: PathArg) -> int:
         """Stream a ready snapshot to ``path`` as an image tar; returns the bytes written."""

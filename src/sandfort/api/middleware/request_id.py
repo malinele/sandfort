@@ -224,7 +224,8 @@ class DeferredAudit:
         self._held = self._intent = self._intent_id = None
         if row is None:
             return
-        outcome, extra = audit_outcome_for(error)
+        # The handler that answers ``error`` logs an unexpected one; the row only states it (B195).
+        outcome, extra = audit_outcome_for(error, log_unknown=False)
         link = {} if supersedes is None else {"supersedes": supersedes}
         async with uow:
             await self._recorder.record(

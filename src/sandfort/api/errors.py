@@ -14,7 +14,11 @@ from sandfort.api.deps import UOW_FACTORY_ATTR, get_audit_recorder
 from sandfort.api.envelope import fail
 from sandfort.api.path_redaction import redact_path
 from sandfort.api.safe_json import SafeJSONResponse
-from sandfort.api.security_headers import CONTENT_TYPE_OPTIONS_HEADER, CONTENT_TYPE_OPTIONS_VALUE
+from sandfort.api.security_headers import (
+    CONTENT_TYPE_OPTIONS_HEADER,
+    CONTENT_TYPE_OPTIONS_VALUE,
+    UNHANDLED_LOGGED_KEY,
+)
 from sandfort.auth.authenticate import (
     PRINCIPAL_STATE_ATTR,
     REFUSED_KEY_STATE_ATTR,
@@ -136,7 +140,9 @@ def register_exception_handlers(app: FastAPI) -> None:
 
 async def _handle(request: Request, exc: Exception) -> SafeJSONResponse:
     request_id = getattr(request.state, REQUEST_ID_ATTR, None)
-    described = _describe(exc)
+    # The security headers middleware already logged an error it answered (B178).
+    logged = getattr(request.state, UNHANDLED_LOGGED_KEY, False) is True
+    described = _describe(exc, log_unknown=not logged)
     if described.status == METHOD_NOT_ALLOWED_STATUS:
         described = _with_allow(request, described)
     response = _response(described, request_id)
@@ -262,18 +268,21 @@ def _outcome_details(described: _Described) -> dict[str, Any]:
     return details
 
 
-def audit_outcome_for(exc: Exception) -> tuple[AuditOutcome, dict[str, Any]]:
+def audit_outcome_for(
+    exc: Exception, *, log_unknown: bool = True
+) -> tuple[AuditOutcome, dict[str, Any]]:
     """The audit outcome and details (status, error code, reason) of the answer ``exc`` produces.
 
     For a route that audits its own row after the work ran, so the row carries what the client
     was told. A 503 CAPACITY maps to ``denied``, as in the handler; a status the handlers never
-    raise as an error maps to ``error``.
+    raise as an error maps to ``error``. ``log_unknown`` false leaves the log line of an
+    unexpected error to the handler that answers it (B178).
     """
-    described = _describe(exc)
+    described = _describe(exc, log_unknown=log_unknown)
     return _refusal_outcome(described) or AuditOutcome.ERROR, _outcome_details(described)
 
 
-def _describe(exc: Exception) -> _Described:
+def _describe(exc: Exception, *, log_unknown: bool = True) -> _Described:
     if isinstance(exc, SandfortError):
         return _Described(exc.status, exc.code, exc.message, exc.details, _retry_headers(exc))
     if isinstance(exc, DriverError):
@@ -287,7 +296,8 @@ def _describe(exc: Exception) -> _Described:
     if isinstance(exc, StarletteHTTPException):
         code = _HTTP_CODES.get(exc.status_code, f"HTTP_{exc.status_code}")
         return _Described(exc.status_code, code, str(exc.detail), headers=dict(exc.headers or {}))
-    logger.error("unhandled error", exc_info=exc)
+    if log_unknown:
+        logger.error("unhandled error", exc_info=exc)
     return _Described(InternalError.status, InternalError.code, INTERNAL_MESSAGE)
 
 

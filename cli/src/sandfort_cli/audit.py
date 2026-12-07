@@ -19,11 +19,11 @@ from sandfort_cli.audit_verify_cmd import (
     key_fingerprint,
     register_verify_head,
 )
-from sandfort_cli.audit_verify_cmd import (
-    REASONS as REASONS,  # noqa: PLC0414  (re-exported: tests import it from here)
-)
 from sandfort_cli.audit_verify_cmd import cell as _cell
 from sandfort_cli.audit_verify_read import SingleValueCommand
+from sandfort_cli.audit_verify_reasons import (
+    REASONS as REASONS,  # noqa: PLC0414  (re-exported: tests import it from here)
+)
 from sandfort_cli.config import open_client
 from sandfort_cli.output import (
     EXIT_FAILURE,

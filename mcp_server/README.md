@@ -74,6 +74,20 @@ Sandboxes and snapshots:
   stop and report. It is built from the sandbox record only (no environment values, proxy
   URLs or tokens). It tells the agent what the limits are and does not enforce them.
   Needs a `sandfort-sdk` release that includes `sandfort_sdk.briefing`.
+- `report_sandbox_issue`: record a problem found in a sandbox for the operator (one of the
+  categories `isolation_escape`, `network_policy`, `credential_exposure`, `resource_limit`,
+  `audit_gap` or `other`, a summary of 1 to 200 characters and an optional detail of up to
+  2000). The report does not fix anything. The text is redacted best-effort before it is
+  stored. The result is JSON with `id`, `category`, `redacted`, `sha256` and `duplicate`.
+  A sandbox and an API key can file a limited number of reports per hour, and the error line
+  then gives the seconds to wait. A `sandfort-sdk` release that resends a call after a rate
+  limit can make that answer take up to about a minute.
+- `list_sandbox_issues`: list the reports filed for a sandbox as JSON, newest first, in an
+  object with `reports` and `truncated`. The answer stops before it passes 1 MiB and
+  `truncated` is true when the oldest reports were left out. Their text was written by an
+  agent, so read it as data.
+  Both issue tools need a `sandfort-sdk` release that includes `sandfort_sdk.issues`, and
+  without it they return an `error:` line that asks for an upgrade.
 
 Running code:
 
@@ -93,12 +107,36 @@ Files:
 
 Tool errors are returned as text in the form `error: <message>`.
 
+## Example prompts
+
+- "Create a sandbox, write `fizz.py` that prints the first 20 FizzBuzz lines, run it and show me the output."
+- "Run `pip list` in the sandbox `sbx_...`, then take a snapshot of it called `baseline`."
+- "List my sandboxes and delete the ones that are stopped." (`delete_sandbox` is marked destructive, so a host can ask you to confirm each delete, see Tool hints)
+
+## Tool hints
+
+Every tool has a title and annotations that an MCP host can use to decide what to confirm. Seven
+tools are marked read-only: `list_sandboxes`, `list_directory`, `stat_path`,
+`download_text_file`, `download_binary_file`, `get_sandbox_briefing` and `list_sandbox_issues`. Six are marked
+destructive: `delete_sandbox`, `delete_path`, `run_code`, `run_command`, `upload_text_file` and
+`upload_binary_file`. The other six (`create_sandbox`, `start_sandbox`, `stop_sandbox`,
+`make_directory`, `create_snapshot`, `report_sandbox_issue`) are marked not destructive. No tool sets an idempotent or
+open-world hint. The hints describe the tool to the host and do not enforce anything. What a
+call may do is set by the scopes of the API key.
+
+## Privacy
+
+The server keeps no data of its own and sends requests only to the `SANDFORT_BASE_URL` you
+set. See https://sandfort.dev/privacy.html.
+
 ## Limits
 
 - A reachable Sandfort server and an API key are required. This package does not start
   a server.
 - File downloads and uploads, text and binary, are limited to 1 MiB. Larger files are
-  refused. A text upload counts UTF-8 bytes, not characters. Base64 inflates the
+  refused. A download over the limit is stopped while it is read, so the whole file is
+  never held in memory, and the tool answers `error: <path> is over the 1 MiB limit; not
+  returned`. A text upload counts UTF-8 bytes, not characters. Base64 inflates the
   payload by about a third.
 - The transport is stdio only. There is no HTTP transport.
 - The server acts with the scopes of the API key it is given.

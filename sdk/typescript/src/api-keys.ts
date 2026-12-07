@@ -4,7 +4,8 @@
  * else; a key can only grant scopes its creator holds.
  */
 
-import { InvalidResponseError, ValidationError } from "./errors.js";
+import { WHOAMI_PATH } from "./audit-org.js";
+import { InvalidResponseError, NotFound, SandfortError, ValidationError } from "./errors.js";
 import {
   asArray,
   asRecord,
@@ -21,11 +22,12 @@ import {
   requireInteger,
   requireNonBlank,
   requirePathSegment,
+  requirePositiveFinite,
   requireStringList,
 } from "./validation.js";
 
 export const API_KEYS_PATH = "/v1/api-keys";
-export const API_KEY_LIST_STATUSES = ["active", "revoked"] as const;
+export const API_KEY_LIST_STATUSES = ["active", "expired", "revoked"] as const;
 export type ApiKeyListStatus = (typeof API_KEY_LIST_STATUSES)[number];
 
 /** Bounds of `CreateApiKeyRequest` in the OpenAPI spec. */
@@ -48,12 +50,19 @@ export interface ApiKeyInfo {
   expiresAt: Date | null;
   revokedAt: Date | null;
   createdBy: string | null;
+  /** Volume labels the key may list, get and mount read-only; null when it has none. */
+  sharedVolumeLabels: Record<string, string> | null;
   /**
    * `revoked` once `revokedAt` is set, else `expired` once `expiresAt` has passed, else
    * `active`. A plain string so that a value a newer server adds still loads as sent; a server
    * that predates the field leaves it at `active`.
    */
   status: string;
+  /**
+   * True for a platform-admin key, which only the host operator can mint. False for every key
+   * created through the API, and against a server that predates the field.
+   */
+  platformAdmin: boolean;
 }
 
 /** The create answer: the metadata plus the plaintext `key` (shown this once). */
@@ -76,11 +85,44 @@ export interface CreateApiKeyOptions extends CallOptions {
   sandboxLabels?: Record<string, string>;
   /** Caps the key's live sandboxes (1 to 1000); needs non-empty `sandboxLabels`. */
   maxSandboxes?: number;
+  /** Also lets the key list, get and mount read-only the volumes with these labels. */
+  sharedVolumeLabels?: Record<string, string>;
   expiresAt?: Date;
 }
 
+export interface RotateApiKeyOptions extends CallOptions {
+  /** Name of the new key; default: the old key's name. */
+  name?: string;
+  /**
+   * The new key expires this many milliseconds from now. Default: the old key's lifetime
+   * (`expiresAt - createdAt`), or never when the old key never expired.
+   */
+  expiresInMs?: number;
+  /** The new key never expires, even if the old key did; not together with `expiresInMs`. */
+  noExpiry?: boolean;
+}
+
+/**
+ * The replacement key was created, but revoking the old key failed or its outcome is unknown.
+ * `newKey` is the replacement (its `key` is still readable, and the message never carries it):
+ * store it, then check `oldKeyId` and revoke it again if it still works. `cause` is the
+ * failure.
+ */
+export class KeyRotationError extends SandfortError {
+  readonly newKey: CreatedApiKey;
+  readonly newKeyId: string;
+  readonly oldKeyId: string;
+
+  constructor(message: string, newKey: CreatedApiKey, oldKeyId: string, cause: unknown) {
+    super(message, { cause });
+    this.newKey = newKey;
+    this.newKeyId = newKey.id;
+    this.oldKeyId = oldKeyId;
+  }
+}
+
 export interface ListApiKeysOptions extends CallOptions {
-  /** Only `active` (neither revoked nor expired) or only `revoked` keys; default: all. */
+  /** Only `active` (neither revoked nor expired), `expired` or `revoked` keys; default: all. */
   status?: ApiKeyListStatus;
 }
 
@@ -112,7 +154,9 @@ export function apiKeyFromPayload(data: unknown): ApiKeyInfo {
     expiresAt: timestampOrNull(raw["expires_at"], what),
     revokedAt: timestampOrNull(raw["revoked_at"], what),
     createdBy: stringOrNull(raw["created_by"]),
+    sharedVolumeLabels: labelsOrNull(raw["shared_volume_labels"]),
     status: typeof status === "string" ? status : DEFAULT_STATUS,
+    platformAdmin: raw["platform_admin"] === true,
   };
 }
 
@@ -164,10 +208,21 @@ export function apiKeyCreateBody(
       throw new ValidationError("'maxSandboxes' needs a non-empty 'sandboxLabels'");
     }
   }
+  const shared = options.sharedVolumeLabels ?? {};
+  for (const [label, value] of Object.entries(shared)) {
+    if (typeof value !== "string") {
+      throw new ValidationError(`sharedVolumeLabels '${label}' value must be a string`);
+    }
+  }
+  const sharedCount = Object.keys(shared).length;
+  if (sharedCount > 0 && labelCount === 0) {
+    throw new ValidationError("'sharedVolumeLabels' needs a non-empty 'sandboxLabels'");
+  }
   return {
     name,
     scopes: [...scopes],
     ...(labelCount === 0 ? {} : { sandbox_labels: { ...labels } }),
+    ...(sharedCount === 0 ? {} : { shared_volume_labels: { ...shared } }),
     ...(maxSandboxes === undefined ? {} : { max_sandboxes: maxSandboxes }),
     ...(options.expiresAt === undefined
       ? {}
@@ -177,6 +232,86 @@ export function apiKeyCreateBody(
 
 function keyPath(keyId: string): string {
   return `${API_KEYS_PATH}/${requirePathSegment(keyId, "keyId")}`;
+}
+
+/** Warn when a revoke without cascade left live keys that the revoked key minted. */
+function warnDependants(revoked: RevokedApiKey): void {
+  if (revoked.cascade || revoked.dependants.length === 0) return;
+  const ids = revoked.dependants.map((key) => key.id).join(", ");
+  process.emitWarning(
+    `api key ${revoked.id} was revoked, but ${revoked.dependants.length} live dependant key(s) ` +
+      `it minted still work: ${ids}. Revoke them too, or revoke with cascade: true.`,
+    { type: "DependantKeysWarning", code: "SANDFORT_DEPENDANT_KEYS" },
+  );
+}
+
+/** `ValidationError` when `GET /v1/auth/whoami` says the caller's key is `oldId`. */
+function refuseOwnKey(whoami: unknown, oldId: string): void {
+  const caller = asRecord(whoami, "whoami")["key_id"];
+  if (typeof caller !== "string" || caller === "") {
+    throw new InvalidResponseError("whoami returned no key_id");
+  }
+  if (caller === oldId) {
+    throw new ValidationError(
+      `cannot rotate the key making the call (${oldId}): rotate it with another admin key`,
+    );
+  }
+}
+
+/** `ValidationError` for a key that is revoked, expired or a platform admin. */
+function checkRotatable(old: ApiKeyInfo, now: number): void {
+  if (old.revokedAt !== null) throw new ValidationError(`api key ${old.id} is already revoked`);
+  const lapsed = old.expiresAt !== null && old.expiresAt.getTime() <= now;
+  if (old.status === "expired" || lapsed) {
+    throw new ValidationError(`api key ${old.id} is already expired: mint a new key with create`);
+  }
+  if (old.platformAdmin) {
+    throw new ValidationError(
+      `api key ${old.id} is a platform-admin key and the API cannot mint one: rotate it on the ` +
+        "host with create-key --platform-admin and revoke-key",
+    );
+  }
+}
+
+/** Milliseconds until the replacement expires: given, none when asked, else the old lifetime. */
+function newLifetimeMs(old: ApiKeyInfo, options: RotateApiKeyOptions): number | undefined {
+  if (options.expiresInMs !== undefined) return options.expiresInMs;
+  if (options.noExpiry === true || old.expiresAt === null) return undefined;
+  return old.expiresAt.getTime() - old.createdAt.getTime();
+}
+
+/** The create body of the replacement: the old key's scopes, limits and lifetime. */
+function rotationBody(
+  keys: readonly ApiKeyInfo[],
+  oldId: string,
+  options: RotateApiKeyOptions,
+): Record<string, unknown> {
+  const old = keys.find((key) => key.id === oldId);
+  if (old === undefined)
+    throw new NotFound(`api key ${oldId} is not in the key list`, { status: 404 });
+  const now = Date.now();
+  checkRotatable(old, now);
+  const lifetimeMs = newLifetimeMs(old, options);
+  return apiKeyCreateBody(options.name ?? old.name, old.scopes, {
+    ...(old.sandboxLabels === null ? {} : { sandboxLabels: old.sandboxLabels }),
+    ...(old.maxSandboxes === null ? {} : { maxSandboxes: old.maxSandboxes }),
+    ...(old.sharedVolumeLabels === null ? {} : { sharedVolumeLabels: old.sharedVolumeLabels }),
+    ...(lifetimeMs === undefined ? {} : { expiresAt: new Date(now + lifetimeMs) }),
+  });
+}
+
+/** Refuse bad local options before any request. */
+function checkRotateOptions(oldId: string, options: RotateApiKeyOptions): void {
+  keyPath(oldId);
+  const { expiresInMs } = options;
+  if (expiresInMs === undefined) return;
+  if (options.noExpiry === true) {
+    throw new ValidationError("'expiresInMs' and 'noExpiry' cannot be used together");
+  }
+  requirePositiveFinite(expiresInMs, "expiresInMs");
+  if (Number.isNaN(new Date(Date.now() + expiresInMs).getTime())) {
+    throw new ValidationError("'expiresInMs' is too large");
+  }
 }
 
 export class ApiKeys {
@@ -224,6 +359,41 @@ export class ApiKeys {
       query: { cascade: options.cascade === true ? true : undefined },
       ...callArgs(options),
     });
-    return revokedKeyFromPayload(reply);
+    const revoked = revokedKeyFromPayload(reply);
+    warnDependants(revoked);
+    return revoked;
+  }
+
+  /**
+   * Mint a replacement for `oldId` with its scopes and limits, then revoke `oldId` without
+   * cascade. Reads `GET /v1/auth/whoami` first and throws `ValidationError` before any write
+   * when the caller's own key is `oldId`, or when the old key is revoked, expired or a
+   * platform admin. The replacement keeps the old name unless `name` is given, copies
+   * `sandboxLabels`, `maxSandboxes` and `sharedVolumeLabels`, and expires after `expiresInMs`
+   * when given, never with `noExpiry`, and otherwise after the old key's lifetime (a
+   * never-expiring key gets a never-expiring replacement). Keys the old key minted stay alive
+   * and a warning lists them. If the revoke fails or its outcome is unknown after the mint,
+   * `KeyRotationError` carries the new key.
+   */
+  async rotate(oldId: string, options: RotateApiKeyOptions = {}): Promise<CreatedApiKey> {
+    checkRotateOptions(oldId, options);
+    const call = callArgs(options);
+    refuseOwnKey(await this.#transport.request("GET", WHOAMI_PATH, call), oldId);
+    const listed = await this.#transport.request("GET", API_KEYS_PATH, call);
+    const body = rotationBody(asArray(listed, "api keys").map(apiKeyFromPayload), oldId, options);
+    const minted = await this.#transport.request("POST", API_KEYS_PATH, { json: body, ...call });
+    const created = createdKeyFromPayload(minted);
+    try {
+      await this.revoke(oldId, call);
+    } catch (error) {
+      const detail =
+        error instanceof SandfortError
+          ? `failed (${error.message}): the old key still works, so revoke ${oldId} again`
+          : `ended with an unexpected error (${String(error)}): the old key may still work, so ` +
+            `check ${oldId} and revoke it again if it does`;
+      const message = `the new key ${created.id} was created, but revoking ${oldId} ${detail}`;
+      throw new KeyRotationError(message, created, oldId, error);
+    }
+    return created;
   }
 }

@@ -72,9 +72,19 @@ PINNED_EXEC_ENV: Mapping[str, str] = {
 }
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-_SCHEME_USERINFO = re.compile(r"^(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)[^/]*@")
+# curl skips two or three slashes after ``scheme:`` (``https:///tok@host`` carries the user), and
+# ``git_url_policy`` skips any run. The pattern takes any run of two or more slashes and, for
+# http(s) only, a single slash (``host:/path@v1`` stays a path): a wider reach than git reads, on
+# purpose, because it only over-redacts. The slash run is kept as written and only the userinfo
+# is dropped (B133). The scheme matches in any case, and a leading blank is kept as written: the
+# url fields refuse control characters only, so `` https://tok@host`` reached the audit row.
+# ``strip_userinfo`` ends the userinfo at the first ``/``, ``?`` or ``#``, where git, curl and
+# ``git_url_policy`` end the authority: ``https://h?@evil/r`` names ``h``, and the url git is
+# given must name it too (round 116 review of B87). ``redact`` keeps the wider reach.
+_SCHEME_START = r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*:/{2,}|(?i:https?):/)"
+_SCHEME_USERINFO = re.compile(rf"^(?P<lead>\s*){_SCHEME_START}[^/?#]*@")
 _SCP_USERINFO = re.compile(r"^[^/:]*@(?=[^/]*:)")
-_TEXT_USERINFO = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)[^/\s'\"]*@")
+_TEXT_USERINFO = re.compile(rf"{_SCHEME_START}[^/\s'\"]*@")
 
 
 class Credential(Protocol):
@@ -150,6 +160,34 @@ def require_same_target(resolved: str, expected: str) -> None:
             "(scheme, host and path must be equal)",
             details={"field": "remote_url"},
         )
+
+
+_DEFAULT_PORTS = {"http": ":80", "https": ":443"}
+
+
+def _repo_key(url: str) -> tuple[str, str, str] | None:
+    """A loose key for "the same repository": ``None`` for a url that is not http(s)."""
+    try:
+        scheme, host = _target(url)
+        path = urlsplit(url).path
+    except (Unprocessable, ValueError):
+        return None
+    host = host.lower().removesuffix(_DEFAULT_PORTS[scheme])
+    path = unquote(path).rstrip("/").removesuffix(".git").rstrip("/").lower()
+    return scheme, host, path
+
+
+def same_target(found: str, expected: str) -> bool:
+    """True when ``found`` (sandbox config) may name the repository of ``expected``.
+
+    A superset of what ``require_same_target`` accepts, on purpose: it picks the remotes whose
+    tracking refs are deleted before a credentialed push or pull (B132), and deleting one too
+    many only costs a refetch. Scheme and host compare without case and without the default
+    port; userinfo, query and fragment are ignored; the path compares percent-decoded, without
+    case, without trailing slashes and without one ``.git`` suffix.
+    """
+    key = _repo_key(found)
+    return key is not None and key == _repo_key(expected)
 
 
 def _prompt_path(url: str) -> str:
@@ -229,7 +267,7 @@ def new_askpass_path() -> str:
 
 def strip_userinfo(url: str) -> str:
     """``url`` without a ``user[:password]@`` part (scheme URLs and scp-like ``user@host:``)."""
-    stripped = _SCHEME_USERINFO.sub(r"\g<scheme>", url, count=1)
+    stripped = _SCHEME_USERINFO.sub(r"\g<lead>\g<scheme>", url, count=1)
     if stripped != url or "://" in url:
         return stripped
     return _SCP_USERINFO.sub("", url, count=1)

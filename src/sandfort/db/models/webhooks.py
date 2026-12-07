@@ -47,6 +47,12 @@ class WebhookEndpointRow(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
+    # Secret rotation window (B78, migration 0031): the replaced secret, sealed like ``secret``,
+    # and when it stops signing. Both NULL when no window is open.
+    previous_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
+    previous_secret_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class WebhookDeliveryRow(TimestampMixin, Base):

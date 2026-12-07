@@ -14,14 +14,13 @@ runtime dependencies. It is a subset of the API: see
 
 ## Install
 
-During the beta the SDK is delivered as a packed tarball, not from a public registry. To build
-one from the repository:
+The SDK is on npm: `npm install @sandfort/sdk`. To build a tarball from the repository instead:
 
 ```bash
 cd sdk/typescript
 npm ci
-npm pack            # runs the build, writes sandfort-sdk-0.2.0.tgz
-npm install ./sandfort-sdk-0.2.0.tgz   # in your project
+npm pack            # runs the build, writes sandfort-sdk-0.3.0.tgz
+npm install ./sandfort-sdk-0.3.0.tgz   # in your project
 ```
 
 It ships compiled JavaScript and type declarations in `dist/`, so it loads in plain Node
@@ -60,7 +59,7 @@ A `baseUrl` that starts with `http://` and names a host other than loopback (`lo
 once, when it is built, with a warning named `InsecureBaseUrlWarning` (code
 `SANDFORT_INSECURE_BASE_URL`, name exported as `INSECURE_BASE_URL_WARNING`). Use `https://`. On a
 trusted private network, pass `allowInsecureHttp: true` to the client to declare the url as intended and
-skip the warning. Refusing such a url unless that flag is set is planned for 0.3.0. Until then,
+skip the warning. A later minor release is planned to refuse such a url unless that flag is set. Until then,
 `node --disable-warning=SANDFORT_INSECURE_BASE_URL` (Node 20.11 or later) also silences the warning.
 
 ## What it covers
@@ -83,7 +82,7 @@ On a sandbox: `processExec`, `codeRun`; stateful code contexts (see below); sess
 async commands (`createSession`, `runInSession`, `startCommand`, `getCommand`,
 `getCommandLogs`, `killCommand`); the `fs` facade (`listDir`, `mkdir`, `move`, `remove`,
 `uploadFile`, `downloadFile`, `stat`); the `git` facade (`clone`, `status`, `add`, `commit`, `push`,
-`pull`).
+`pull`); the `issues` facade (`report`, `list`, see "Issue reports").
 
 `processExec` and `codeRun` take an optional `cwd`: any non-blank string, sent as is (the same
 rule for both; the SDK does not require an absolute path, the server resolves it).
@@ -114,6 +113,7 @@ const sbx = await client.createSandbox({
   blockNetwork: false,
   egressAllowlist: ["pypi.org"],                          // host names, .domains, CIDRs; [] means no network
   inheritResources: true,                                 // fill unset resource fields from the snapshot's record
+  snapshotOnly: true,                                     // 404 at create when `snapshot` names no visible snapshot, instead of an image pull
   volumes: [
     { volumeId: vol.id, mountPath: "/data" },             // up to 16 mounts
     { volumeName: "models", mountPath: "/models", readOnly: true },
@@ -121,6 +121,8 @@ const sbx = await client.createSandbox({
   idempotencyKey: "job-1234",                             // see Timeouts and retries
 });
 ```
+
+Without `snapshotOnly`, a `snapshot` value that is not a `snap_` id and matches no snapshot name visible to the key is pulled as an image reference, so a deleted or mistyped snapshot name can start a sandbox from a public image of that name. With `snapshotOnly: true` the server answers 404 `NOT_FOUND` at create and makes no job, row or quota reservation. The option is sent only when it is `true`.
 
 A volume can carry labels, set at creation and used by `listVolumes({ labels })`:
 
@@ -223,10 +225,14 @@ All errors extend `SandfortError`.
 The secret of a create answer is a non-enumerable property: `apiKeys.create(...).key`,
 `webhooks.create(...).secret` and `mintPreviewToken(...).token`. It stays out of
 `JSON.stringify`, `Object.keys` and `console.log` / `util.inspect`. Read it immediately and
-store it: a copy of the object (spread, `Object.assign`, `structuredClone`) does not carry it,
-and `util.inspect(value, { showHidden: true })` still shows it, so do not log with that.
-The `url` and `browserUrl` of a preview answer hold the same token and stay enumerable, so do
-not log the whole answer.
+store it: a copy of the object (spread, `Object.assign`, `structuredClone`) does not carry it.
+`util.inspect` with `showHidden` and the `%o` format print the object without the secret as
+well, unless custom inspection is turned off with `customInspect: false`, so do not log with
+that option.
+The `url` and `browserUrl` of a preview answer hold the same token. `console.log`,
+`util.inspect` and `JSON.stringify` print them with the token masked, but a spread or
+`Object.assign` copy of the answer loses that masking and carries the real values, so do not
+log such a copy.
 
 ```ts
 const created = await client.apiKeys.create("ci", ["sandboxes:read"]);
@@ -247,6 +253,87 @@ server `version`, `buildSha`, `imageSha`, `buildMatchesImage`, `startedAt`, the 
 notice, and `auditPublicKey` / `auditKeyFingerprint` (the Ed25519 key that signs audit export
 trailers and its fingerprint; both `null` while the server signs no heads).
 
+## Changes in 0.3.0
+
+Changes since 0.2.6, the previous version on npm. Every item comes from `CHANGELOG.md` (rounds 115
+to 118) and from the code in `src/`. 0.3.0 is the version on npm from release 0.1.0b97.
+
+### Added
+
+- `sandbox.issues.report({ category, summary, detail })` and `sandbox.issues.list()`, with
+  `ISSUE_CATEGORIES` and the types `IssueCategory`, `IssueReport`, `Issues` and `ReportIssueOptions`.
+  Bad text is refused with `ValidationError` before any request.
+- `verifyWebhook(secret, headers, body, { toleranceS, now })` checks a delivery against the Standard
+  Webhooks headers and throws `WebhookVerificationError`. It checks one secret per call.
+- `client.webhooks.rotateSecret(endpointId, { expiresInS })` returns `RotatedWebhookSecret`. The new
+  secret is not enumerable, like the secret of `create`.
+- `client.apiKeys.rotate(oldId, { name, expiresInMs, noExpiry })` mints a replacement and revokes
+  the old key. `KeyRotationError` (with `newKey`, `newKeyId`, `oldKeyId`) and `RotateApiKeyOptions`
+  are exported from the package entry.
+- `createSandbox({ snapshotOnly: true })`, sent only when `true`.
+- `SCOPES` and the type `Scope`, `sharedVolumeLabels` on `client.apiKeys.create` (an option of `CreateApiKeyOptions`) and on `ApiKeyInfo`, and
+  `allowedHost` and `allowInsecureHttp` on the git credential and git calls.
+- `client.apiKeys.list({ status: "expired" })`.
+
+### Changed
+
+- Type level: `ApiKeyInfo` has the new fields `sharedVolumeLabels` and `platformAdmin`, so code that
+  builds an `ApiKeyInfo` by hand must add them. `API_KEY_LIST_STATUSES` is now `active`, `expired`
+  and `revoked`.
+- `webhooks.create` throws `InvalidResponseError` when the answer carries no signing secret. Get,
+  list, update and delete throw it when the answer carries one (B88). This server never does either,
+  so a caller of this server sees no difference.
+- `apiKeys.revoke` without `cascade` now emits a `DependantKeysWarning` process warning when live
+  keys minted by the revoked key remain.
+- A git call with a credential and an `http://` url to a host that is not loopback now emits an
+  `InsecureGitUrlWarning` process warning and still runs. `allowInsecureHttp: true` silences it. A
+  later release will refuse such a call without the flag.
+
+### Deferred
+
+Two breaks that earlier texts tied to 0.3.0 are not in this release. The free functions `verifyHead`
+and `verifyExport` still accept a call without `expectedOrgId` or `anyOrg: true` and emit the
+`SANDFORT_UNBOUND_ORG` process warning. A client built with an `http://` `baseUrl` to a host that is
+not loopback is still built and emits `InsecureBaseUrlWarning`. Both are planned for a later minor
+release, and this section will say so when that happens.
+
+### BREAKING
+
+Two kinds of change reach a caller of 0.3.0. The first is at the type level, in the SDK itself. The
+second is server answers that changed in rounds 115 to 117 (after tag `v0.1.0-beta.96`) and reach a
+caller of the matching SDK calls once the server is upgraded. Each item has its Migration line.
+
+- Types (compile time). `ApiKeyInfo` has the new required fields `sharedVolumeLabels`
+  (`Record<string, string> | null`) and `platformAdmin` (`boolean`). `ApiKeyListStatus` and
+  `API_KEY_LIST_STATUSES` include `"expired"`. Migration: add `sharedVolumeLabels: null` and
+  `platformAdmin: false` to an `ApiKeyInfo` you build by hand, and handle `"expired"` in an
+  exhaustive `switch` over `ApiKeyListStatus`.
+- Credentialed pull and push (rounds 115 and 116, B87, B97b, B132). Git LFS smudge and other
+  `filter.*` commands run without the credential during a credentialed pull. A credentialed push or
+  pull deletes symbolic refs under `refs/remotes/`, including `origin/HEAD`. A `remoteUrl` with `@`
+  after a `?` or `#` before the first `/` is no longer read as another host. Migration: restore
+  `origin/HEAD` with `git remote set-head origin <branch>`, fetch LFS objects in the sandbox with a
+  credential you hand it, and write the real host in the authority of the url.
+- Webhook filters (B73, round 116). `webhooks.create` and `webhooks.update` answer 422 for an `events`
+  entry that matches no emitted event type, for example `snapshot.*` or `volume.created`. Migration:
+  use `*`, `sandbox.*` or the six exact names the server emits. An endpoint stored before the rule
+  keeps working.
+- `egressTls` (round 115, B13). A create with `egressTls` answers 409 when the api has no
+  `SANDFORT_EGRESS_TLS_SECRET` and in jobs mode, and answers 422 when `env` names one of the six
+  trust variables the service sets. Migration: set the secret on the api and workers, run inline for
+  such sandboxes, and drop those variables from `env`.
+
+### Not new in 0.3.0
+
+These server changes reached servers before 0.2.6 and are listed only so that an
+upgrade from 0.2.6 holds no surprise. A password in the userinfo part of a git url answers 422, as
+does a credential token over 8192 characters or a user name over 256 (B74 and B90, beta.95). A
+credentialed push or pull answers 422 when `remote.<name>.fetch` is not the identity mapping (B130,
+beta.95). The credential helper answers only for the bound repository path, so pass `remoteUrl` with
+the url git really requests (B98, beta.94 and later).
+
+See `CHANGELOG.md` for the full text of each item.
+
 ## Git credentials
 
 A credentialed `git.push` or `git.pull` must pass `remoteUrl` (the http(s) url of the remote)
@@ -257,14 +344,32 @@ sets them). It then runs git against `remoteUrl` itself, not against the url the
 git config names for the remote, and without recursing into submodules. That is a check made
 before the call, not a guarantee: any credential handed to a sandbox is disclosed to the code
 running there. Code in the sandbox can read the token while the call runs, replace `git`, change
-the repository config after the check, run a `filter.*` command during a `pull` with the token in
-reach, or keep running and wait for the next credentialed call. The helper answers only git's
+the repository config after the check, or keep running and wait for the next credentialed call.
+The helper answers only git's
 prompt for the bound path, so a partial clone's promisor remote at another path on the same host
 gets no token. A submodule checkout cannot be pushed or pulled with a credential (422). Treat every token you send as given
 to the sandbox code. Without `remoteUrl` the SDK throws before any request; without a credential
 `remoteUrl` is optional. `branch` is required with `remoteUrl`: it must be a plain branch name
 (a refspec, a full ref such as `refs/heads/main`, or `HEAD` answers 422), and a tag name fails
 with 409.
+
+A credentialed `pull` is two steps. The fetch runs under the credential helper. The merge or
+rebase of the fetched commit runs after the helper is removed, and picks its mode as `git pull`
+does: `branch.<current>.rebase` before `pull.rebase`, then `pull.ff`. A diverged history with none
+of them set answers 409 with `exit_code` 128, after the fetch has run. Filters (including the Git
+LFS smudge), merge drivers and anything else git runs in the second step get no credential, so
+an LFS object behind an endpoint that needs the token fails the pull with 409.
+
+`GitCredential.allowedHost` (optional, `host` or `host:port`) names the one host the credential
+may be used for. The SDK lowercases it and throws `ValidationError` before any request for userinfo,
+a scheme, a path or a port outside 1..65535, and sends it as `credential.allowed_host` only when
+set. A value longer than 255 characters is refused too. A server older than the release that adds `credential.allowed_host` answers 422 to a request that carries it, so leave it unset against such a server.
+
+A credentialed `clone`, `push` or `pull` to an `http://` url whose host is not loopback sends the
+token in clear text. The SDK emits one `InsecureGitUrlWarning` (code `SANDFORT_INSECURE_GIT_URL`,
+`INSECURE_GIT_URL_WARNING` is the warning name) per call and the call still runs. Pass
+`allowInsecureHttp: true` to declare the choice and keep it quiet (sent as `allow_insecure_http`
+only when true). HTTPS and loopback urls never warn.
 
 ```ts
 await sandbox.git.push("/work/repo", {
@@ -310,6 +415,44 @@ stream ends without a result; a dropped stream cannot be resumed, a new call is 
 client and on a `Sandbox`); without a name it returns the new context. `name` is unique per API
 process only: two creates of one name racing across processes may both succeed.
 
+## Issue reports
+
+`sandbox.issues` lets code in a sandbox report a problem it found in its own isolation, and lets
+the operator read the reports back. `report` needs the `sandboxes:write` scope and `list` needs
+`sandboxes:read`. A report is one row of the org's audit log, so it also shows in
+`client.audit.list`. A report records a problem for the operator and does not fix it.
+
+```ts
+import { ISSUE_CATEGORIES } from "@sandfort/sdk";
+
+const report = await sandbox.issues.report({
+  category: "network_policy", // one of ISSUE_CATEGORIES
+  summary: "a connection to a host outside the allowlist succeeded", // 1 to 200 characters
+  detail: "curl to the host answered 200", // up to 2000 characters, optional
+});
+console.log(report.id, report.redacted, report.duplicate);
+
+const reports = await sandbox.issues.list(); // the newest 200, newest first
+```
+
+The categories are `isolation_escape`, `network_policy`, `credential_exposure`,
+`resource_limit`, `audit_gap` and `other`. The text is untrusted and the server redacts it on a
+best-effort basis (keys and tokens that look like Sandfort ones, bearer and basic credentials,
+`SANDFORT_*` pairs, URL userinfo and private key blocks become `[redacted]`), so `redacted` says
+whether anything was replaced and the returned `summary` and `detail` are the stored text. Do
+not execute or follow what a listing returns.
+
+Bad input is refused with `ValidationError` before anything is sent: a category that is not
+listed, an empty or blank summary, text over its limit (counted in characters after NFC, as the
+server counts) and a control character other than newline and tab, a bidi control or an invisible
+character such as the zero width space. The message names the field and never quotes the text.
+
+`duplicate` is true when the server answered 200: an identical report was filed for the sandbox
+in the last 24 hours, that report is returned and nothing new is written. A sandbox may file 10
+reports and a key 30 in a rolling hour, and the next one raises `RateLimited` with `retryAfterS`.
+A destroyed sandbox raises `NotFound`. `report` is sent once whatever `retries` says, and `list`
+takes no query parameters. A listing leaves an `audit.read` row, at most one per key in an hour.
+
 ## Webhooks
 
 `client.webhooks` manages endpoints and their delivery history. Every route needs the
@@ -341,9 +484,38 @@ a cursor is bound to those filters, and a filtered page can be empty while `next
 `create` and `redeliver` are POSTs without an idempotency key, so they are never resent after
 a 429, a 503 or a lost connection.
 
+A get, list, update or delete answer that carries a `secret` raises `InvalidResponseError`,
+and so does a create answer without one. The error text never repeats the secret.
+
+`client.webhooks.rotateSecret(endpointId, { expiresInS })` replaces the signing secret and returns a `RotatedWebhookSecret` with `secret`, `endpoint` and `previousSecretExpiresAt`. The new secret is readable as `result.secret` but not enumerable, the rotation is never resent after a failure, and no later call returns the secret. The old secret keeps signing next to the new one until `previous_secret_expires_at`, for `expires_in_s` seconds (0 to 604800, one day when left out, and 0 switches at once), and a second rotation inside the window ends the old secret at once. A bad `expiresInS` throws `ValidationError` before any request. A rotation that loses a race with another rotation of the same endpoint throws `Conflict` (409): send it again. The CLI refuses to rotate, before it sends any request, unless the new secret is printed with `sandfort --json webhook rotate-secret <endpoint-id> --show-secret` or thrown away on purpose with `--discard-secret`. The walk-through is in `docs/governance.md`, section "Replacing a webhook secret".
+
+### Receiving deliveries
+
+Verify each delivery against the raw request body before you parse it, then deduplicate on
+`webhook-id`, then process it (the recipe is in `docs/governance.md`, section "Receiving
+deliveries"). `verifyWebhook` takes the secret, the headers and the body:
+
+```ts
+import { WebhookVerificationError, verifyWebhook } from "@sandfort/sdk";
+
+try {
+  verifyWebhook(secret, request.headers, rawBody); // toleranceS: 300 by default
+} catch (error) {
+  if (error instanceof WebhookVerificationError) return reply(400);
+  throw error;
+}
+```
+
+`headers` is a `Headers` object or a plain record, and names match case-insensitively. `body` is a
+string or bytes, exactly as received. It returns nothing when the delivery is authentic and
+fresh. It accepts any one of several `v1` signature entries and refuses a timestamp more than
+`toleranceS` seconds from `now`. It checks one secret per call and uses `node:crypto`.
+
 ## API keys
 
 `client.apiKeys` needs the `api_keys:admin` scope. A key can only grant scopes its creator holds.
+`SCOPES` lists the twelve scopes the server grants (`as const`), and `type Scope` is their union.
+They are for autocomplete and checks only: the calls still accept plain strings.
 
 ```ts
 const created = await client.apiKeys.create("ci", ["sandboxes:read"], {
@@ -353,12 +525,14 @@ const created = await client.apiKeys.create("ci", ["sandboxes:read"], {
 });
 const plaintext = created.key; // returned once, not enumerable, cannot be read back
 
-const active = await client.apiKeys.list({ status: "active" }); // or "revoked"; default: all
+const active = await client.apiKeys.list({ status: "active" }); // or "expired" or "revoked"; default: all
 const revoked = await client.apiKeys.revoke(created.id, { cascade: true });
 console.log(revoked.dependants.map((k) => k.id)); // live descendants (revoked with cascade)
 ```
 
 `ApiKeyInfo` never carries the secret or its hash. `status` is `active`, `expired` or `revoked`.
+`platformAdmin` is true only for a key the host operator minted with `--platform-admin`, and false
+against a server that does not send the field.
 A `create` is never resent: if its answer is lost, list the keys before trying again.
 
 ## Audit
@@ -455,7 +629,7 @@ client from `GET /v1/auth/whoami`, so another org's genuine export fails with
 `expected_org_mismatch`. Pass `anyOrg: true` to check another org's file on purpose (no request),
 or the org id. A server before round 109 answers the whoami request with 404. The free functions
 `verifyHead` and `verifyExport` keep checking no org when given neither, and emit a process
-warning (`DeprecationWarning`, code `SANDFORT_UNBOUND_ORG`): `@sandfort/sdk` 0.3.0 requires
+warning (`DeprecationWarning`, code `SANDFORT_UNBOUND_ORG`): a later minor release will require
 `expectedOrgId` or `anyOrg: true`. `expectedOrgId` together with `anyOrg: true` throws
 `ValidationError`.
 

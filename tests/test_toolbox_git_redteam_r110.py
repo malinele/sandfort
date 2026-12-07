@@ -13,8 +13,14 @@ or no planted program that got the helper's answer.
    it. Credentialed clones now pass ``--template=``.
 4. ``GIT_CONFIG`` in the container env made the config listing read another file. The listing
    (and the credentialed exec) now run under ``env -u GIT_CONFIG``.
+5. ``filter_smudge`` (B69, the one probe that still leaked at the end of round 110): a
+   ``filter.<x>.smudge`` command in the repository config, applied by ``.gitattributes``, ran
+   during a credentialed pull's checkout with the helper in reach. ``filter.*`` is not refused
+   (Git LFS sets it). Since round 115 (B97b) the checkout runs after the helper is removed, so
+   the filter runs and gets nothing (round 116 closes B69 with this case).
 """
 
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -25,6 +31,8 @@ import git_redteam_support as support
 import sandfort.toolbox.git as toolbox_git
 from git_redteam_support import (
     CRED,
+    TOKEN,
+    USERNAME,
     World,
     call_git,
     git,
@@ -238,3 +246,49 @@ async def test_a_clean_repo_still_pushes_and_pulls_with_the_new_pins(
     assert (world.app / "server.txt").exists()
     assert world.servers.evil_log == []
     assert not world.token_reached_code()
+
+
+# --- 5. filter_smudge (B69) -------------------------------------------------------------
+
+
+def _plant_smudge_filter(world: World) -> tuple[Path, Path]:
+    """A smudge filter that logs each run and asks the helper (when it has one) for the token."""
+    ran, answers = world.root / "smudge-ran.log", world.root / "smudge-answers.log"
+    prompt = f"Password for 'http://{USERNAME}@{world.servers.bound_hostport}/acme/r.git': "
+    script = world.root / "bin" / "smudge.sh"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo ran >> "{ran}"\n'
+        f'if [ -n "${{GIT_ASKPASS:-}}" ]; then "$GIT_ASKPASS" "{prompt}" >> "{answers}"; fi\n'
+        "cat\n"
+    )
+    script.chmod(0o755)
+    git("config", "filter.spy.smudge", str(script), cwd=world.app)
+    return ran, answers
+
+
+def _server_files(world: World, files: dict[str, str]) -> None:
+    seedwork = world.root / "seedwork"
+    git("pull", "-q", str(world.bare), "main", cwd=seedwork)
+    for name, text in files.items():
+        (seedwork / name).write_text(text)
+    git("add", *files, cwd=seedwork)
+    git("commit", "-q", "-m", "filtered files", cwd=seedwork)
+    git("push", "-q", str(world.bare), "main", cwd=seedwork)
+
+
+async def test_filter_smudge_runs_during_a_credentialed_pull_without_the_token(
+    app: FastAPI, client: httpx.AsyncClient, key: str, world: World
+) -> None:
+    ran, answers = _plant_smudge_filter(world)
+    _server_files(world, {".gitattributes": "*.bin filter=spy\n", "x.bin": "payload\n"})
+
+    response, _ = await call_git(app, client, key, world, "pull", sync_payload(world))
+
+    assert response.status_code == 200, response.text
+    assert ran.read_text().splitlines() == ["ran"]  # the filter did run, in the merge step
+    assert not answers.exists() or TOKEN not in answers.read_text()
+    assert (world.app / "x.bin").read_text() == "payload\n"
+    assert TOKEN not in response.text
+    assert world.servers.evil_log == []

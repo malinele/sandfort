@@ -5,10 +5,11 @@ Run: SANDFORT_BASE_URL=http://127.0.0.1:8000 SANDFORT_API_KEY=sf_... \
 
 stdout belongs to the MCP protocol; every diagnostic in this package goes to stderr.
 
-This is the entry module. The tools live in ``sandfort_mcp_sandboxes``, ``sandfort_mcp_run``
-and ``sandfort_mcp_files``, the shared parts in ``sandfort_mcp_core``. Importing the tool
-modules registers their tools on ``mcp``. ``HOLDER`` stays here: tools read it from this
-module at call time, so replacing ``sandfort_mcp.HOLDER`` swaps the client for every tool.
+This is the entry module. The tools live in ``sandfort_mcp_sandboxes``, ``sandfort_mcp_run``,
+``sandfort_mcp_issues`` and ``sandfort_mcp_files``, the shared parts in ``sandfort_mcp_core``.
+Importing the tool modules registers their tools on ``mcp``. ``HOLDER`` stays here: tools read
+it from this module at call time, so replacing ``sandfort_mcp.HOLDER`` swaps the client for
+every tool.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from sandfort_mcp_files import (  # noqa: F401
     upload_binary_file,
     upload_text_file,
 )
+from sandfort_mcp_issues import list_sandbox_issues, report_sandbox_issue  # noqa: F401
 from sandfort_mcp_run import run_code, run_command  # noqa: F401
 from sandfort_mcp_sandboxes import (  # noqa: F401
     create_sandbox,

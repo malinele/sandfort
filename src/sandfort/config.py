@@ -7,23 +7,98 @@ No secret has a usable default (the key pepper defaults to empty and must be
 supplied by the operator).
 """
 
-import ipaddress
 import logging
 import math
 import os
-import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 
 from sandfort.audit_signing import AUDIT_SIGNING_KEY_ENV, HeadSigner, signer_from_text
+from sandfort.config_auth import (
+    AUDIT_CHAIN_ACCEPT_UNKEYED_ENV,
+    AUDIT_CHAIN_KEY_ENV,
+    FALSE_WORDS,
+    LOCAL_HOSTS,
+    MAX_SESSION_TTL_S,
+    METRICS_TOKEN_ENV,
+    METRICS_TOKEN_PATTERN,
+    MIN_AUDIT_CHAIN_KEY_BYTES,
+    MIN_SESSION_SECRET_CHARS,
+    MIN_SESSION_TTL_S,
+    NODE_INTERNAL_URL_PATTERN,
+    SIGNING_WITHOUT_CHAIN_KEY,
+    TRUE_WORDS,
+    _check_routing_settings,
+    _check_session_settings,
+    audit_chain_accept_unkeyed_from,
+    audit_chain_key_from,
+    audit_signer_of,
+    audit_signing_key_from,
+    metrics_token_from,
+)
+from sandfort.config_egress import (
+    DEFAULT_EGRESS_ALLOWED_PORTS,
+    DEFAULT_EGRESS_DENIED_CIDRS,
+    DEFAULT_EGRESS_IDLE_TIMEOUT_S,
+    DEFAULT_EGRESS_MAX_CONNECTIONS,
+    DEFAULT_EGRESS_TOKEN_TTL_S,
+    MAX_EGRESS_TOKEN_TTL_S,
+    MIN_EGRESS_TOKEN_TTL_S,
+    EgressLimits,
+    egress_limits_from,
+)
+from sandfort.config_parse import (
+    DNS_SINK_ADDRESS_VAR,
+    DNS_SINK_PORT,
+    ENV_PREFIX,
+    FAULT_RESIZE_COMMIT_FAIL,
+    FAULT_RESIZE_CREATE_FAIL,
+    FAULT_RESTORE_EXTRACT_HOLD,
+    FAULT_VOLUME_RECOVERY_CLEAR_FAIL,
+    GVISOR_DNS_SEPARATOR,
+    GVISOR_RUNTIME_PREFIX,
+    KATA_RUNTIME_MARKER,
+    LIST_SEPARATOR,
+    MAX_PORT,
+    TIER_LIST_SEPARATOR,
+    VALID_FAULTS,
+    brings_own_network_stack,
+    is_reserved_env_name,
+    parse_cidrs,
+    parse_dns_sink_address,
+    parse_fault_injection,
+    parse_nameservers,
+    parse_ports,
+    parse_tier_list,
+)
+from sandfort.config_runtime import (
+    ALLOWED_REGISTRIES_ENV,
+    BUILD_NETWORK_ENV,
+    BUILD_NETWORK_PATTERN,
+    CGROUP_PARENT_PATTERN,
+    DEFAULT_ALLOW_DEFAULT_RUNTIME_TIER,
+    DEFAULT_ALLOW_ROOT_SHARED_KERNEL,
+    DEFAULT_GVISOR_DNS,
+    DEFAULT_REQUIRE_BUILD_RUNTIME,
+    DEFAULT_USERNS_HOST_TIERS,
+    MAX_PREVIEW_IDLE_S,
+    PREVIEW_DOMAIN_PATTERN,
+    PREVIEW_URL_SCHEMES,
+    PUBLIC_API_URL_PATTERN,
+    REGISTRY_HOST_PATTERN,
+    REGISTRY_LIST_SEPARATOR,
+    RUNC_VERSION_PATTERN,
+    _check_public_preview_url,
+    _isolation_settings,
+    check_tier_families,
+    parse_allowed_registries,
+)
 from sandfort.domain.isolation import (
     DEFAULT_TIER,
     GVISOR,
     MICROVM,
-    TIERS,
     TierRuntimes,
     available_runtimes,
     check_default_tier,
@@ -32,252 +107,51 @@ from sandfort.domain.isolation import (
 from sandfort.domain.node import DEFAULT_NODE_ID
 from sandfort.domain.quota import OrgQuota
 from sandfort.domain.user import OrgRole
+from sandfort.egress.tls_secret import egress_secrets_from
+from sandfort.exec_transcript import exec_transcript_org_ids_from
 
-ENV_PREFIX = "SANDFORT_"
-MIN_SESSION_SECRET_CHARS = 32
-MIN_SESSION_TTL_S = 60
-MAX_SESSION_TTL_S = 86400
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
-# The preview host parser expects ``<port>-<sandbox-id>.preview.<domain>``.
-PREVIEW_DOMAIN_PATTERN = re.compile(r"preview(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
-PREVIEW_URL_SCHEMES = ("http", "https")
-# Where browsers reach the API: scheme, authority and an optional path prefix, no query.
-PUBLIC_API_URL_PATTERN = re.compile(r"(?:https?|wss?)://[^\s/?#]+(?:/[^\s?#]*)?", re.IGNORECASE)
-# Where peer nodes forward toolbox calls: ``http://host:port`` only; no path, query or userinfo.
-NODE_INTERNAL_URL_PATTERN = re.compile(
-    r"http://(?:[A-Za-z0-9][A-Za-z0-9_.-]*|\[[0-9A-Fa-f:.]+\]):(?P<port>[0-9]{1,5})"
+# fmt: off
+__all__ = (
+    # Re-exported from sandfort.config_parse (B47), the same objects.
+    "DNS_SINK_ADDRESS_VAR", "DNS_SINK_PORT", "ENV_PREFIX", "FAULT_RESIZE_COMMIT_FAIL",
+    "FAULT_RESIZE_CREATE_FAIL", "FAULT_RESTORE_EXTRACT_HOLD",
+    "FAULT_VOLUME_RECOVERY_CLEAR_FAIL", "GVISOR_DNS_SEPARATOR", "GVISOR_RUNTIME_PREFIX",
+    "KATA_RUNTIME_MARKER", "LIST_SEPARATOR", "MAX_PORT", "TIER_LIST_SEPARATOR", "VALID_FAULTS",
+    "brings_own_network_stack", "is_reserved_env_name", "parse_cidrs",
+    "parse_dns_sink_address", "parse_fault_injection", "parse_nameservers", "parse_ports",
+    "parse_tier_list",
+    # Re-exported from sandfort.config_egress, sandfort.config_auth and sandfort.config_runtime
+    # (B47 part 2), the same objects.
+    "DEFAULT_EGRESS_ALLOWED_PORTS", "DEFAULT_EGRESS_DENIED_CIDRS",
+    "DEFAULT_EGRESS_IDLE_TIMEOUT_S", "DEFAULT_EGRESS_MAX_CONNECTIONS",
+    "DEFAULT_EGRESS_TOKEN_TTL_S", "MAX_EGRESS_TOKEN_TTL_S", "MIN_EGRESS_TOKEN_TTL_S",
+    "EgressLimits", "egress_limits_from",
+    "AUDIT_CHAIN_ACCEPT_UNKEYED_ENV", "AUDIT_CHAIN_KEY_ENV", "AUDIT_SIGNING_KEY_ENV",
+    "FALSE_WORDS", "LOCAL_HOSTS", "MAX_SESSION_TTL_S", "METRICS_TOKEN_ENV",
+    "METRICS_TOKEN_PATTERN", "MIN_AUDIT_CHAIN_KEY_BYTES", "MIN_SESSION_SECRET_CHARS",
+    "MIN_SESSION_TTL_S", "NODE_INTERNAL_URL_PATTERN", "SIGNING_WITHOUT_CHAIN_KEY",
+    "TRUE_WORDS", "audit_chain_accept_unkeyed_from", "audit_chain_key_from",
+    "audit_signer_of", "audit_signing_key_from", "metrics_token_from", "signer_from_text",
+    "ALLOWED_REGISTRIES_ENV", "BUILD_NETWORK_ENV", "BUILD_NETWORK_PATTERN",
+    "CGROUP_PARENT_PATTERN", "DEFAULT_ALLOW_DEFAULT_RUNTIME_TIER",
+    "DEFAULT_ALLOW_ROOT_SHARED_KERNEL", "DEFAULT_GVISOR_DNS", "DEFAULT_REQUIRE_BUILD_RUNTIME",
+    "DEFAULT_USERNS_HOST_TIERS", "MAX_PREVIEW_IDLE_S", "PREVIEW_DOMAIN_PATTERN",
+    "PREVIEW_URL_SCHEMES", "PUBLIC_API_URL_PATTERN", "REGISTRY_HOST_PATTERN",
+    "REGISTRY_LIST_SEPARATOR", "RUNC_VERSION_PATTERN", "check_tier_families",
+    "parse_allowed_registries",
+    # Names config.py always exposed from the domain layer.
+    "DEFAULT_TIER", "GVISOR", "MICROVM", "TierRuntimes", "available_runtimes",
+    "check_default_tier", "parse_tier_runtimes",
 )
-MAX_PORT = 65535
+# fmt: on
+
 VALID_ROLES = ("all", "api", "worker")
 VALID_DRIVERS = ("docker", "fake")
 VALID_TRACE_EXPORTERS = ("none", "console")  # "none": spans stay in process (no export)
-# A systemd slice name: components of letters, digits, "_", "@", ":" and "." (never starting with
-# a dot) joined by single hyphens, ending in exactly one ".slice". No "/" (path), no ".." (parent
-# reference), no whitespace or control chars; the root slice "-.slice" and a leading, trailing or
-# doubled hyphen are rejected.
-CGROUP_PARENT_PATTERN = re.compile(
-    r"(?!.*\.\.)(?!.*\.slice\.slice)"
-    r"[A-Za-z0-9_@:][A-Za-z0-9_@:.]*(?:-[A-Za-z0-9_@:][A-Za-z0-9_@:.]*)*\.slice"
-)
-BUILD_NETWORK_ENV = ENV_PREFIX + "BUILD_NETWORK"  # also read by the docker build module
-BUILD_NETWORK_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*")
-ALLOWED_REGISTRIES_ENV = ENV_PREFIX + "ALLOWED_REGISTRIES"
-REGISTRY_LIST_SEPARATOR = ","
-REGISTRY_HOST_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?::[0-9]{1,5})?")
-
-
-def parse_allowed_registries(raw: str) -> tuple[str, ...]:
-    """The registry hosts of a comma separated allowlist, lowercased, blanks dropped.
-
-    An entry must be a bare ``host[:port]``: a scheme (``https://``), a path or whitespace is a
-    ``ValueError`` naming the entry, so a typo fails at startup instead of matching nothing.
-    """
-    hosts: list[str] = []
-    for item in raw.split(REGISTRY_LIST_SEPARATOR):
-        entry = item.strip()
-        if not entry:
-            continue
-        if "://" in entry:
-            raise ValueError(
-                f"{ALLOWED_REGISTRIES_ENV} entries are registry hosts such as ghcr.io or"
-                f" registry.example.com:5000; remove the scheme from {entry!r}"
-            )
-        host = entry.lower()
-        if REGISTRY_HOST_PATTERN.fullmatch(host) is None:
-            raise ValueError(
-                f"{ALLOWED_REGISTRIES_ENV} entries must be a registry host with an optional"
-                f" port (no path or whitespace), got {entry!r}"
-            )
-        hosts.append(host)
-    return tuple(hosts)
-
-
-# The env default of REQUIRE_BUILD_RUNTIME. The dataclass field stays False so a Settings built
-# directly (tests, tools) does not pick up a prod refusal it never asked for.
-DEFAULT_REQUIRE_BUILD_RUNTIME = True
-# The env default of ALLOW_ROOT_SHARED_KERNEL; the dataclass field is True for the same reason.
-DEFAULT_ALLOW_ROOT_SHARED_KERNEL = False
-# The env default of ALLOW_DEFAULT_RUNTIME_TIER; the dataclass field is True for the same reason.
-DEFAULT_ALLOW_DEFAULT_RUNTIME_TIER = False
-RUNC_VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?")  # MIN_RUNC_VERSION, e.g. 1.1.12
-GVISOR_RUNTIME_PREFIX = "runsc"  # a gvisor tier's runtime name starts with this
-KATA_RUNTIME_MARKER = "kata"  # a microvm tier's runtime name contains this
 PROD_ENVIRONMENT = "prod"
 VALID_ENVIRONMENTS = ("dev", PROD_ENVIRONMENT)  # prod refuses to start on a weakly isolated host
-TRUE_WORDS = ("1", "true", "yes", "on")
-FALSE_WORDS = ("0", "false", "no", "off")
-AUDIT_CHAIN_KEY_ENV = ENV_PREFIX + "AUDIT_CHAIN_KEY"
-AUDIT_CHAIN_ACCEPT_UNKEYED_ENV = ENV_PREFIX + "AUDIT_CHAIN_ACCEPT_UNKEYED"
-MIN_AUDIT_CHAIN_KEY_BYTES = 32
-METRICS_TOKEN_ENV = ENV_PREFIX + "METRICS_TOKEN"
-METRICS_TOKEN_PATTERN = re.compile(r"[\x21-\x7e]+")  # printable ASCII, no whitespace
-SIGNING_WITHOUT_CHAIN_KEY = (
-    f"{AUDIT_SIGNING_KEY_ENV} is set without {AUDIT_CHAIN_KEY_ENV}: signing needs the chain"
-    f" key, so audit heads would not be signed; set {AUDIT_CHAIN_KEY_ENV} as well"
-)
 _LOG = logging.getLogger(__name__)
 VALID_SCIM_ROLES = tuple(role.value for role in OrgRole)
-DEFAULT_GVISOR_DNS = "1.1.1.1,8.8.8.8"  # public resolvers written into gVisor sandboxes
-GVISOR_DNS_SEPARATOR = ","
-# Tiers whose runtime cannot run under daemon-wide user-namespace remapping (Kata): their
-# containers opt out per container with the host user namespace mode.
-DEFAULT_USERNS_HOST_TIERS: tuple[str, ...] = (MICROVM,)
-TIER_LIST_SEPARATOR = ","
-# Test hooks of ``SANDFORT_FAULT_INJECTION`` (never for production; see docs/operations.md).
-FAULT_RESIZE_COMMIT_FAIL = "resize_commit_fail"  # a DriverError instead of the resize commit
-FAULT_RESIZE_CREATE_FAIL = "resize_create_fail"  # a DriverError instead of the create after it
-# The docker restore upload stalls after its first piece went to the daemon (extraction began).
-FAULT_RESTORE_EXTRACT_HOLD = "restore_extract_hold"
-# The start-up restore recovery fails to empty every marked volume, without calling the driver.
-FAULT_VOLUME_RECOVERY_CLEAR_FAIL = "volume_recovery_clear_fail"
-VALID_FAULTS = (
-    FAULT_RESIZE_COMMIT_FAIL,
-    FAULT_RESIZE_CREATE_FAIL,
-    FAULT_RESTORE_EXTRACT_HOLD,
-    FAULT_VOLUME_RECOVERY_CLEAR_FAIL,
-)
-# Egress proxy limits (read by the proxy process and by Settings; see sandfort.egress.proxy).
-DEFAULT_EGRESS_DENIED_CIDRS: tuple[str, ...] = (
-    "127.0.0.0/8",
-    "::1/128",
-    "169.254.0.0/16",
-    "fe80::/10",
-    "10.0.0.0/8",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "fc00::/7",
-)
-DEFAULT_EGRESS_ALLOWED_PORTS: tuple[int, ...] = (443, 80)
-DEFAULT_EGRESS_MAX_CONNECTIONS = 64
-DEFAULT_EGRESS_IDLE_TIMEOUT_S = 300
-MAX_PREVIEW_IDLE_S = 86_400
-DEFAULT_EGRESS_TOKEN_TTL_S = 7 * 24 * 3600
-MIN_EGRESS_TOKEN_TTL_S = 60
-MAX_EGRESS_TOKEN_TTL_S = 400 * 24 * 3600
-LIST_SEPARATOR = ","
-
-
-def parse_fault_injection(raw: str) -> tuple[str, ...]:
-    """The fault names of a comma separated list, blanks dropped; an unknown name is refused.
-
-    A typo must fail at startup: a hook that silently matches nothing would look like a passing
-    fault-injection test.
-    """
-    faults: list[str] = []
-    for item in raw.split(TIER_LIST_SEPARATOR):
-        name = item.strip().lower()
-        if not name:
-            continue
-        if name not in VALID_FAULTS:
-            raise ValueError(
-                f"{ENV_PREFIX}FAULT_INJECTION: unknown fault {name!r}; known: {VALID_FAULTS}"
-            )
-        if name not in faults:
-            faults.append(name)
-    return tuple(faults)
-
-
-def parse_cidrs(raw: str) -> tuple[str, ...]:
-    """Parse a comma-separated CIDR list (blank = none) into canonical text forms."""
-    entries = [part.strip() for part in raw.split(LIST_SEPARATOR) if part.strip()]
-    try:
-        return tuple(str(ipaddress.ip_network(entry, strict=False)) for entry in entries)
-    except ValueError as exc:
-        raise ValueError(f"not a CIDR list: {raw!r}") from exc
-
-
-def parse_ports(raw: str) -> tuple[int, ...]:
-    """Parse a comma-separated port list; every entry must be 1..65535."""
-    ports: list[int] = []
-    for part in (piece.strip() for piece in raw.split(LIST_SEPARATOR)):
-        if not (part.isascii() and part.isdigit() and 1 <= int(part) <= MAX_PORT):
-            raise ValueError(f"not a port list: {raw!r}")
-        ports.append(int(part))
-    return tuple(ports)
-
-
-DNS_SINK_PORT = "53"  # the sink serves port 53 only, so ``addr:53`` is the one allowed suffix
-DNS_SINK_ADDRESS_VAR = ENV_PREFIX + "EGRESS_DNS_SINK_ADDRESS"
-
-
-def parse_dns_sink_address(raw: str, variable: str = DNS_SINK_ADDRESS_VAR) -> str:
-    """The canonical text of one IPv4 sink address; blank = unset. Anything else is refused.
-
-    ``addr`` and ``addr:53`` are accepted (the sink binds port 53 only; deploy/egress-dns-sink.sh
-    takes the same two forms). The egress network is IPv4-only (egress v2 design 4.5), so an
-    IPv6 address cannot be a sink. ``variable`` names the environment variable in the error.
-    """
-    value = raw.strip()
-    if not value:
-        return ""
-    host, sep, port = value.partition(":")
-    try:
-        if sep and port != DNS_SINK_PORT:
-            raise ValueError(port)
-        return str(ipaddress.IPv4Address(host))
-    except ValueError:
-        raise ValueError(
-            f"{variable} {value!r} is not a single IPv4 address (optionally with :{DNS_SINK_PORT})"
-        ) from None
-
-
-def brings_own_network_stack(runtime: str) -> bool:
-    """True for the runtime families ``check_tier_families`` pins to a tier: runsc and kata.
-
-    Those runtimes run their own kernel and network stack, so Docker's embedded resolver does
-    not serve them. Every other runtime name (runc, crun, nvidia, a custom alias, anything
-    unrecognised) is treated as sharing the host stack, which is the fail-closed side.
-    """
-    name = runtime.strip().lower()
-    return name.startswith(GVISOR_RUNTIME_PREFIX) or KATA_RUNTIME_MARKER in name
-
-
-def parse_nameservers(raw: str) -> tuple[str, ...]:
-    """Parse a comma-separated IPv4/IPv6 list; blank means no entries.
-
-    Each entry is returned in its canonical text form. A bad entry (empty, not an address, or
-    an IPv6 zone id) raises ``ValueError`` naming it, so nothing odd reaches ``resolv.conf``.
-    """
-    if not raw.strip():
-        return ()
-    nameservers: list[str] = []
-    for part in raw.split(GVISOR_DNS_SEPARATOR):
-        entry = part.strip()
-        try:
-            if "%" in entry:
-                raise ValueError(entry)
-            nameservers.append(str(ipaddress.ip_address(entry)))
-        except ValueError:
-            raise ValueError(
-                f"{ENV_PREFIX}GVISOR_DNS entry {entry!r} is not an IPv4 or IPv6 address"
-            ) from None
-    return tuple(nameservers)
-
-
-def parse_tier_list(raw: str, variable: str) -> tuple[str, ...]:
-    """Parse a comma-separated list of isolation tier names; blank means none.
-
-    Duplicates collapse (first position wins). An unknown tier raises ``ValueError`` naming
-    the variable, so a typo cannot silently leave a tier remapped or opted out.
-    """
-    tiers: list[str] = []
-    for part in raw.split(TIER_LIST_SEPARATOR):
-        tier = part.strip().lower()
-        if not tier:
-            continue
-        if tier not in TIERS:
-            raise ValueError(
-                f"{ENV_PREFIX}{variable} entry {tier!r} is not a tier;"
-                f" valid tiers: {', '.join(TIERS)}"
-            )
-        if tier not in tiers:
-            tiers.append(tier)
-    return tuple(tiers)
-
-
-def is_reserved_env_name(name: str) -> bool:
-    """True for names in the server-only ``SANDFORT_`` namespace."""
-    return name.upper().startswith(ENV_PREFIX)
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,7 +246,8 @@ class Settings:
     allow_unbounded_host: bool = False  # prod may start with no host capacity configured
     egress_allowlist_max_entries: int = 16  # hosts one sandbox's egress allowlist may name
     egress_proxy_address: str = ""  # host:port sandboxes reach the egress proxy on; "" = off
-    egress_secret: str = ""  # signs egress tokens; "" = allowlisted creates are refused
+    egress_secret: str = field(default="", repr=False)  # signs egress tokens; "" = refuse
+    egress_tls_secret: str = field(default="", repr=False)  # per-sandbox TLS CA; "" = off
     # Mounts the internal egress policy route the proxy reads (needs egress_secret too); off = 404.
     egress_policy_route_enabled: bool = False
     # Proxy targets refused after DNS resolution (the node's own addresses are always added).
@@ -386,6 +261,8 @@ class Settings:
     audit_chain_key: str = ""
     # Explicit override: prod may start with no audit chain key (the unkeyed SHA-256 chain).
     unkeyed_audit_chain_acknowledged: bool = False
+    # Orgs whose exec audit rows carry the redacted command text (B1); empty = digests only.
+    exec_transcript_org_ids: frozenset[str] = frozenset()
     # Ed25519 private key (raw urlsafe base64 or PEM) signing the audit head; "" = HMAC head only.
     audit_signing_key: str = field(default="", repr=False)
     # With a key set, verify still accepts unkeyed rows written before the key existed.
@@ -639,11 +516,7 @@ class Settings:
         _check_session_settings(
             session_secret, session_ttl_s, oidc_issuer, oidc_jwks_url, oidc_jwks_cache_s
         )
-        egress_secret = text("EGRESS_SECRET", defaults.egress_secret)
-        if egress_secret and len(egress_secret) < MIN_SESSION_SECRET_CHARS:
-            raise ValueError(
-                f"{ENV_PREFIX}EGRESS_SECRET must be at least {MIN_SESSION_SECRET_CHARS} characters"
-            )
+        egress_secret, egress_tls_secret = egress_secrets_from(source)
         egress_limits = egress_limits_from(source)
         # Unset keeps None (on in prod only); a set variable is an explicit choice either way.
         egress_probe = (
@@ -811,6 +684,7 @@ class Settings:
                 "EGRESS_PROXY_ADDRESS", defaults.egress_proxy_address
             ).strip(),
             egress_secret=egress_secret,
+            egress_tls_secret=egress_tls_secret,
             egress_policy_route_enabled=boolean(
                 "EGRESS_POLICY_ROUTE_ENABLED", defaults.egress_policy_route_enabled
             ),
@@ -826,6 +700,7 @@ class Settings:
             audit_signing_key=audit_signing_key,
             audit_chain_accept_unkeyed=audit_chain_accept_unkeyed_from(source),
             metrics_token=metrics_token_from(source),
+            exec_transcript_org_ids=exec_transcript_org_ids_from(source),
             audit_retention_days=integer("AUDIT_RETENTION_DAYS", defaults.audit_retention_days),
             audit_retention_interval_s=integer(
                 "AUDIT_RETENTION_INTERVAL_S", defaults.audit_retention_interval_s
@@ -874,211 +749,3 @@ class Settings:
         )
         check_tier_families(settings.isolation_tiers())
         return settings
-
-
-def audit_chain_key_from(source: Mapping[str, str]) -> str:
-    """The audit chain HMAC key in ``source`` ("" = unset); at least 32 bytes when set."""
-    key = source.get(AUDIT_CHAIN_KEY_ENV, "").strip()
-    if key and len(key.encode()) < MIN_AUDIT_CHAIN_KEY_BYTES:
-        raise ValueError(
-            f"{AUDIT_CHAIN_KEY_ENV} must be at least {MIN_AUDIT_CHAIN_KEY_BYTES} bytes when set"
-        )
-    return key
-
-
-def metrics_token_from(source: Mapping[str, str]) -> str:
-    """The /metrics bearer token in ``source`` ("" = open); 32+ printable ASCII chars when set."""
-    token = source.get(METRICS_TOKEN_ENV, "").strip()
-    if not token:
-        return ""
-    if len(token) < MIN_SESSION_SECRET_CHARS:
-        raise ValueError(f"{METRICS_TOKEN_ENV} must be at least {MIN_SESSION_SECRET_CHARS} chars")
-    if not METRICS_TOKEN_PATTERN.fullmatch(token):
-        raise ValueError(f"{METRICS_TOKEN_ENV} must be printable ASCII without whitespace")
-    return token
-
-
-def audit_signing_key_from(source: Mapping[str, str]) -> str:
-    """The audit head signing key in ``source`` ("" = unset); an Ed25519 key when set.
-
-    Only strips the value: ``Settings.__post_init__`` validates it (``audit_signer_of``).
-    """
-    return source.get(AUDIT_SIGNING_KEY_ENV, "").strip()
-
-
-def audit_signer_of(text: str) -> HeadSigner | None:
-    """The head signer of a signing key value (``None`` when blank).
-
-    Raises ``ValueError`` naming the variable (never the value) when it is malformed.
-    """
-    try:
-        return signer_from_text(text)
-    except ValueError as exc:
-        raise ValueError(f"{AUDIT_SIGNING_KEY_ENV} {exc}") from None
-
-
-def audit_chain_accept_unkeyed_from(source: Mapping[str, str]) -> bool:
-    """Whether verify accepts unkeyed rows next to keyed ones (default true)."""
-    raw = source.get(AUDIT_CHAIN_ACCEPT_UNKEYED_ENV)
-    if raw is None:
-        return True
-    lowered = raw.strip().lower()
-    if lowered in TRUE_WORDS:
-        return True
-    if lowered in FALSE_WORDS:
-        return False
-    raise ValueError(f"{AUDIT_CHAIN_ACCEPT_UNKEYED_ENV} must be a boolean, got {raw!r}")
-
-
-def check_tier_families(tiers: Mapping[str, str]) -> None:
-    """Refuse a gvisor tier off a runsc runtime and a microvm tier off a kata runtime."""
-    for tier, runtime in tiers.items():
-        name = runtime.strip().lower()
-        if tier == GVISOR and not name.startswith(GVISOR_RUNTIME_PREFIX):
-            wanted = f"a runtime whose name starts with {GVISOR_RUNTIME_PREFIX!r}"
-        elif tier == MICROVM and KATA_RUNTIME_MARKER not in name:
-            wanted = f"a runtime whose name contains {KATA_RUNTIME_MARKER!r}"
-        else:
-            continue
-        raise ValueError(
-            f"isolation tier {tier!r} needs {wanted}, got runtime {runtime!r}"
-            f" ('' = the daemon default); fix {ENV_PREFIX}ISOLATION_RUNTIMES"
-            f" (or {ENV_PREFIX}CONTAINER_RUNTIME when no tier map is set)"
-        )
-
-
-def _isolation_settings(raw_runtimes: str, raw_default: str) -> tuple[TierRuntimes, str]:
-    """Parse the tier map and the default tier; reject a bad pair or an unavailable default."""
-    try:
-        pairs = parse_tier_runtimes(raw_runtimes)
-    except ValueError as exc:
-        raise ValueError(f"{ENV_PREFIX}ISOLATION_RUNTIMES: {exc}") from None
-    default = raw_default.strip()
-    try:
-        check_default_tier(pairs, default)
-    except ValueError as exc:
-        raise ValueError(f"{ENV_PREFIX}DEFAULT_ISOLATION: {exc}") from None
-    return pairs, default
-
-
-def _check_public_preview_url(raw: str, preview_domain: str) -> str:
-    """Return the normalized public preview origin, or raise ``ValueError`` when it is not one.
-
-    An origin is ``http(s)://<preview domain>[:<port>]``: the host must be exactly the preview
-    domain and nothing may follow the authority. One trailing slash is dropped; scheme and host
-    are lower-cased. Empty means "not set".
-    """
-    name = f"{ENV_PREFIX}PUBLIC_PREVIEW_URL"
-    value = raw.strip()
-    if not value:
-        return ""
-    value = value.removesuffix("/")
-    scheme, sep, rest = value.partition("://")
-    scheme = scheme.lower()
-    if not sep or scheme not in PREVIEW_URL_SCHEMES:
-        raise ValueError(f"{name} must start with http:// or https://, got {raw!r}")
-    if any(char in rest for char in "/?#"):
-        raise ValueError(f"{name} must be an origin without a path, query or fragment, got {raw!r}")
-    host, has_port, port = rest.partition(":")
-    if host.lower() != preview_domain:
-        raise ValueError(f"{name} host must be the preview domain {preview_domain!r}, got {raw!r}")
-    if not has_port:
-        return f"{scheme}://{preview_domain}"
-    if not (port.isascii() and port.isdigit() and 1 <= int(port) <= MAX_PORT):
-        raise ValueError(f"{name} port must be a number from 1 to {MAX_PORT}, got {raw!r}")
-    return f"{scheme}://{preview_domain}:{int(port)}"
-
-
-def _check_session_settings(
-    secret: str, ttl_s: int, issuer: str, jwks_url: str, jwks_cache_s: int
-) -> None:
-    """Reject weak session and sign-on settings at load time."""
-    if secret and len(secret) < MIN_SESSION_SECRET_CHARS:
-        raise ValueError(
-            f"{ENV_PREFIX}SESSION_SECRET must be at least {MIN_SESSION_SECRET_CHARS} characters"
-        )
-    if not issuer:
-        return
-    parts = urlsplit(jwks_url)
-    local_http = parts.scheme == "http" and parts.hostname in LOCAL_HOSTS
-    if parts.scheme != "https" and not local_http:
-        raise ValueError(
-            f"{ENV_PREFIX}OIDC_JWKS_URL must start with https (http only for localhost),"
-            f" got {jwks_url!r}"
-        )
-    if jwks_cache_s < 1:
-        raise ValueError(f"{ENV_PREFIX}OIDC_JWKS_CACHE_S must be at least 1, got {jwks_cache_s}")
-    if not MIN_SESSION_TTL_S <= ttl_s <= MAX_SESSION_TTL_S:
-        raise ValueError(
-            f"{ENV_PREFIX}SESSION_TTL_S must be between {MIN_SESSION_TTL_S} and"
-            f" {MAX_SESSION_TTL_S} seconds, got {ttl_s}"
-        )
-
-
-def _check_routing_settings(internal_url: str, secret: str) -> None:
-    """Reject a weak routing secret, a malformed node address and an address with no secret.
-
-    The address is never echoed back: a mistyped value can carry userinfo credentials.
-    """
-    if secret and len(secret) < MIN_SESSION_SECRET_CHARS:
-        raise ValueError(
-            f"{ENV_PREFIX}ROUTING_SECRET must be at least {MIN_SESSION_SECRET_CHARS} characters"
-        )
-    if not internal_url:
-        return
-    match = NODE_INTERNAL_URL_PATTERN.fullmatch(internal_url)
-    if match is None or not 1 <= int(match.group("port")) <= MAX_PORT:
-        raise ValueError(
-            f"{ENV_PREFIX}NODE_INTERNAL_URL must be http://host:port with no path, query or"
-            " userinfo"
-        )
-    if not secret:
-        raise ValueError(f"{ENV_PREFIX}NODE_INTERNAL_URL needs {ENV_PREFIX}ROUTING_SECRET")
-
-
-@dataclass(frozen=True, slots=True)
-class EgressLimits:
-    """The egress proxy limits, as read from ``SANDFORT_EGRESS_*`` variables."""
-
-    denied_cidrs: tuple[str, ...]
-    allowed_ports: tuple[int, ...]
-    max_connections: int
-    idle_timeout_s: int
-    token_ttl_s: int
-
-
-def egress_limits_from(source: Mapping[str, str]) -> EgressLimits:
-    """Read and validate the egress proxy limits; unset variables take the safe defaults."""
-
-    def number(name: str, default: int, low: int, high: int) -> int:
-        raw = source.get(ENV_PREFIX + name)
-        if raw is None:
-            return default
-        text = raw.strip()
-        if not (text.isascii() and text.isdigit()) or not low <= int(text) <= high:
-            raise ValueError(f"{ENV_PREFIX}{name} must be an integer {low}..{high}, got {raw!r}")
-        return int(text)
-
-    def listed[T](name: str, default: T, parse: Callable[[str], T]) -> T:
-        raw = source.get(ENV_PREFIX + name)
-        if raw is None:
-            return default
-        try:
-            return parse(raw)
-        except ValueError as exc:
-            raise ValueError(f"{ENV_PREFIX}{name} is invalid: {exc}") from exc
-
-    return EgressLimits(
-        denied_cidrs=listed("EGRESS_DENIED_CIDRS", DEFAULT_EGRESS_DENIED_CIDRS, parse_cidrs),
-        allowed_ports=listed("EGRESS_ALLOWED_PORTS", DEFAULT_EGRESS_ALLOWED_PORTS, parse_ports),
-        max_connections=number(
-            "EGRESS_MAX_CONNECTIONS_PER_SANDBOX", DEFAULT_EGRESS_MAX_CONNECTIONS, 1, 100_000
-        ),
-        idle_timeout_s=number("EGRESS_IDLE_TIMEOUT_S", DEFAULT_EGRESS_IDLE_TIMEOUT_S, 1, 86_400),
-        token_ttl_s=number(
-            "EGRESS_TOKEN_TTL_S",
-            DEFAULT_EGRESS_TOKEN_TTL_S,
-            MIN_EGRESS_TOKEN_TTL_S,
-            MAX_EGRESS_TOKEN_TTL_S,
-        ),
-    )

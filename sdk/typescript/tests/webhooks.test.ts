@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, NotFound, ValidationError } from "../src/index.js";
+import { ApiError, InvalidResponseError, NotFound, ValidationError } from "../src/index.js";
 import { at, clientFor, queryOf, failure, ok, recordingSleep } from "./helpers.js";
 
 const ENDPOINT = {
@@ -59,12 +59,12 @@ describe("webhooks.create", () => {
   });
 
   it("omits enabled unless given", async () => {
-    const { client, requests } = clientFor([ok(ENDPOINT)]);
+    const { client, requests } = clientFor([ok({ ...ENDPOINT, secret: "whsec_abc" })]);
 
     const endpoint = await client.webhooks.create(ENDPOINT.url, []);
 
     expect(JSON.parse(at(requests, 0).body ?? "")).toEqual({ url: ENDPOINT.url, event_types: [] });
-    expect(endpoint.secret).toBeUndefined();
+    expect(endpoint.secret).toBe("whsec_abc");
   });
 
   it("rejects a blank url, a lone string and a blank event before sending", async () => {
@@ -238,5 +238,58 @@ describe("webhooks deliveries", () => {
     const { client } = clientFor([ok({ ...DELIVERY, state: "pending" })]);
 
     expect((await client.webhooks.redeliver("wh_1", "dlv_1")).state).toBe("pending");
+  });
+});
+
+describe("webhooks secret (B88)", () => {
+  const SECRET = "whsec_b88_leaked_secret_value";
+  const WITH_SECRET = { ...ENDPOINT, secret: SECRET };
+
+  async function refused(run: Promise<unknown>): Promise<void> {
+    const error = await run.then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(InvalidResponseError);
+    const shown = `${String(error)}${JSON.stringify(error)}`;
+    expect(shown).not.toContain(SECRET);
+    expect(shown).not.toContain(SECRET.slice("whsec_".length));
+  }
+
+  it("create without a secret is an invalid response", async () => {
+    const { client } = clientFor([ok(ENDPOINT)]);
+
+    await refused(client.webhooks.create(ENDPOINT.url, ["*"]));
+  });
+
+  it("create with a secret returns the endpoint and its secret", async () => {
+    const { client } = clientFor([ok(WITH_SECRET)]);
+
+    const created = await client.webhooks.create(ENDPOINT.url, ["*"]);
+
+    expect(created.secret).toBe(SECRET);
+    expect(JSON.stringify(created)).not.toContain(SECRET);
+  });
+
+  it("get, list, update and delete refuse a secret without repeating it", async () => {
+    const { client } = clientFor([
+      ok(WITH_SECRET),
+      ok([ENDPOINT, WITH_SECRET]),
+      ok(WITH_SECRET),
+      ok(WITH_SECRET),
+    ]);
+
+    await refused(client.webhooks.get("wh_1"));
+    await refused(client.webhooks.list());
+    await refused(client.webhooks.update("wh_1", { enabled: false }));
+    await refused(client.webhooks.delete("wh_1"));
+  });
+
+  it("get, list and update without a secret still parse, and a null secret is accepted", async () => {
+    const { client } = clientFor([ok(ENDPOINT), ok([ENDPOINT]), ok({ ...ENDPOINT, secret: null })]);
+
+    expect((await client.webhooks.get("wh_1")).secret).toBeUndefined();
+    expect((await client.webhooks.list())[0]?.secret).toBeUndefined();
+    expect((await client.webhooks.update("wh_1", { enabled: true })).secret).toBeUndefined();
   });
 });

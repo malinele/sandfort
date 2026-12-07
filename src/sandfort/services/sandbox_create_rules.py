@@ -17,7 +17,8 @@ from sandfort.domain.sandbox import (
     take_egress_allowlist,
 )
 from sandfort.egress.env import compose_proxy_env
-from sandfort.errors import Forbidden, InvalidState, Unprocessable
+from sandfort.egress.trust_bundle import TRUST_ENV, trust_env
+from sandfort.errors import Forbidden, InvalidState, NotFound, Unprocessable
 from sandfort.ids import new_sandbox_id
 from sandfort.services.egress_provision import without_proxy_variables
 from sandfort.services.egress_update import NETWORK_POLICY_MESSAGE
@@ -36,6 +37,8 @@ from sandfort.services.volumes import (
 )
 
 MIN_AUTO_MINUTES = -1  # -1 disables the timer
+TLS_NO_SECRET = "egress TLS secret is not configured"
+TLS_IN_JOBS = "egress TLS is not supported when sandboxes are created by jobs"
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _S = SandboxState
@@ -54,6 +57,19 @@ class SandboxCreateRulesMixin(SandboxServiceBase):
             return command
         labels, carried = take_mount_requests(command.labels)
         return dataclasses.replace(command, labels=labels, volumes=(*command.volumes, *carried))
+
+    @staticmethod
+    def _require_named_snapshot(command: CreateSandboxCommand) -> None:
+        """B61: with ``snapshot_only``, a snapshot value that is still a name is a 404.
+
+        Runs after the name was resolved to an id, so a value without the id prefix that is
+        left names no snapshot visible to the caller (deleted, mistyped, or outside the label
+        scope, which look the same). Nothing is written before this, so a refusal leaves no
+        row, job or quota reservation. A value with the id prefix is checked by the id steps.
+        """
+        snapshot = command.snapshot
+        if command.snapshot_only and snapshot and not snapshot.startswith(SNAPSHOT_ID_PREFIX):
+            raise NotFound(f"snapshot {snapshot} not found")
 
     def _with_default_network(self, command: CreateSandboxCommand) -> CreateSandboxCommand:
         """Block the network of a create that names no policy, when the deployment says so.
@@ -176,6 +192,12 @@ class SandboxCreateRulesMixin(SandboxServiceBase):
                 f"environment variable names starting with {ENV_PREFIX} are reserved",
                 details={"names": reserved},
             )
+        taken = sorted(name for name in command.env if name in TRUST_ENV)
+        if taken and command.egress_tls is not None:
+            raise Unprocessable(
+                "environment variable names set by egress_tls are reserved when egress_tls is set",
+                details={"names": taken},
+            )
         malformed = sorted(name for name in command.env if not _ENV_NAME.fullmatch(name))
         if malformed:
             raise Unprocessable("invalid environment variable names", details={"names": malformed})
@@ -200,6 +222,12 @@ class SandboxCreateRulesMixin(SandboxServiceBase):
         configured = self._settings.egress_proxy_address and self._settings.egress_secret
         if command.egress_allowlist and not configured:
             raise InvalidState("egress proxy address and secret are not configured")
+        if command.egress_tls is not None and self._use_jobs:
+            # Until placement advertises the TLS secret. Asked first: the secret does nothing in
+            # jobs mode, so an operator who set it must not meet a second, different 409.
+            raise InvalidState(TLS_IN_JOBS)
+        if command.egress_tls is not None and not self._settings.egress_tls_secret:
+            raise InvalidState(TLS_NO_SECRET)
 
     def _sandbox_env(
         self, sandbox_id: str, command: CreateSandboxCommand, now: datetime
@@ -221,6 +249,8 @@ class SandboxCreateRulesMixin(SandboxServiceBase):
                 epoch=0,
             )
             env.update(proxy_env)
+        if command.egress_tls is not None:
+            env.update(trust_env())  # the files are written between create and start
         return env
 
     @staticmethod

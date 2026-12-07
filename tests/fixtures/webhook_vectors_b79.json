@@ -1,0 +1,40 @@
+{
+  "secret": "whsec_AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+  "now": 1780000000,
+  "tolerance_s": 300,
+  "vectors": [
+    {
+      "name": "ascii json",
+      "message_id": "msg_b79_ascii",
+      "timestamp": 1779999995,
+      "body": "{\"type\":\"sandbox.started\",\"data\":{\"sandbox_id\":\"sbx_1\"}}",
+      "headers": {
+        "webhook-id": "msg_b79_ascii",
+        "webhook-timestamp": "1779999995",
+        "webhook-signature": "v1,pfZjQWO8TitqRFUgJURGsnw27teHSmYQyEqpTfb6CBI="
+      }
+    },
+    {
+      "name": "unicode body",
+      "message_id": "msg_b79_unicode",
+      "timestamp": 1780000000,
+      "body": "{\"note\":\"café ✓\",\"n\":1}",
+      "headers": {
+        "webhook-id": "msg_b79_unicode",
+        "webhook-timestamp": "1780000000",
+        "webhook-signature": "v1,XNmTd2hgQFeWcBRRV77ig3HRJrsT+ePVRPLHlHHk48s="
+      }
+    },
+    {
+      "name": "empty body",
+      "message_id": "msg_b79_empty",
+      "timestamp": 1779999700,
+      "body": "",
+      "headers": {
+        "webhook-id": "msg_b79_empty",
+        "webhook-timestamp": "1779999700",
+        "webhook-signature": "v1,XHlnOXyT0p4IXzSF/nwURcnt/uHYaTHUVtANQIWAwto="
+      }
+    }
+  ]
+}

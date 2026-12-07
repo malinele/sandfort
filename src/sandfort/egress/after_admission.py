@@ -9,16 +9,17 @@ moved out of ``sandfort.egress.proxy`` to make room, behaviour is unchanged.
 
 The three ``tally`` calls (allowed, denied, dropped) are here and nowhere else. They replaced the
 three ``metrics`` calls one for one (B5, docs/egress-v2-design.md section 16.8): the tally forwards
-each decision to the B21 counters and counts it per sandbox (``sandfort.egress.summary``). A later
-TLS-terminating branch (credential-injection-design.md section 4.1) replaces the ``relay`` call
-in ``serve_admitted`` for a terminated host.
+each decision to the B21 counters and counts it per sandbox (``sandfort.egress.summary``). For a
+terminated host (phase 1f, credential-injection-design.md section 4.1) the TLS bridge
+(``sandfort.egress.tls_bridge``) replaces the ``relay`` call in ``serve_admitted``; without the
+TLS secret the proxy builds no bridge, so admission refuses such a host before this point.
 """
 
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 
-from sandfort.egress.admission import Seen
+from sandfort.egress.admission import TERMINATION_REFUSED, Seen
 from sandfort.egress.deny_log import DenyLog
 from sandfort.egress.logname import redacted_name
 from sandfort.egress.pinning import PinStore
@@ -26,6 +27,7 @@ from sandfort.egress.proxy_limits import IpNetwork
 from sandfort.egress.relay import Connection, Deny, close_writer, relay, send_error
 from sandfort.egress.slots import ConnectionSlots
 from sandfort.egress.summary import EgressTally
+from sandfort.egress.tls_bridge import TlsBridge
 from sandfort.egress.tunnels import TunnelRegistry
 from sandfort.egress.upstream import AddressCheck, Resolver, open_pinned, vet_address
 from sandfort.webhooks.ssrf import IpAddress
@@ -73,11 +75,25 @@ async def serve_admitted(
     *,
     tally: EgressTally,
     idle_timeout_s: float | None,
+    bridge: TlsBridge | None = None,
 ) -> None:
-    """Log and count the allow, answer 200, then relay both ways."""
+    """Log and count the allow, answer 200, then relay both ways (or bridge a terminated host).
+
+    A terminated tunnel is prepared before the 200 (its refusals are still answered) and never
+    relayed as plain bytes. From the 200 to the client handshake there is no await, so the
+    client's ClientHello cannot land in the plain reader buffer.
+    """
+    context = None
+    if seen.terminate:
+        if bridge is None:  # admission refuses first; never a plain tunnel to a TLS host
+            raise Deny(403, "Forbidden", TERMINATION_REFUSED)
+        context = await bridge.prepare(reader, upstream, seen)
     _log.info("allow sandbox=%s host=%r gen=%s", seen.sandbox_id, seen.host, seen.gen)
     tally.allowed(seen)
     writer.write(ESTABLISHED)
+    if bridge is not None and context is not None:
+        await bridge.serve((reader, writer), upstream, context, seen, idle_timeout_s)
+        return
     await writer.drain()
     await relay((reader, writer), upstream, idle_timeout_s)
 

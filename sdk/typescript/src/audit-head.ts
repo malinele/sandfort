@@ -311,7 +311,7 @@ function namesOtherKey(record: HeadRecord, trusted: string): boolean {
  * `ValidationError`. The server signs every org's heads with one key, so only the org inside the
  * signed head tells them apart. `anyOrg: true` accepts a head of any org on purpose. Without
  * either a head of any org verifies, as before, and a process warning with code
- * `SANDFORT_UNBOUND_ORG` says that `@sandfort/sdk` 0.3.0 requires one of them.
+ * `SANDFORT_UNBOUND_ORG` says that a later minor release will require one of them.
  *
  * A signed and dated head without a content binding gives `ok: false` with reason
  * `"not_content_bound"`, checked last, unless `requireContentBound: false`.

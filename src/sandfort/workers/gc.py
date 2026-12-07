@@ -13,6 +13,12 @@ memory, no table) and re-check the database right before removing. Removals writ
 events ``gc.image_removed`` and ``gc.volume_removed``. A snapshot tag carries no org, so the
 org of an image removal comes from the audit trail of its snapshot id; an image with no trail
 is still removed, just not audited. One item failing never ends the pass.
+
+Each pass first clears the previous secret of every webhook endpoint whose rotation window has
+ended, in every org (B184, ``ExpiredSecretSweep``). That sweep runs whatever the driver,
+touches no current secret and no open window, and a failure of it is counted in ``errors``
+like any other item. The webhook dispatcher runs the same sweep on its own cadence, so the
+clearing does not depend on ``SANDFORT_GC_ENABLED``.
 """
 
 import contextlib
@@ -34,6 +40,7 @@ from sandfort.drivers.docker.image_volumes import scratch_identity
 from sandfort.drivers.errors import DriverConflict, DriverNotFound
 from sandfort.services.audit import AuditRecorder
 from sandfort.services.volumes import ORG_ID_LABEL, PROVIDER_PREFIX, VOLUME_ID_LABEL
+from sandfort.services.webhook_rotation import ExpiredSecretSweep
 from sandfort.workers.reconciler import (
     GraceTracker,
     PassLoop,
@@ -52,6 +59,7 @@ class GcReport:
     images_removed: tuple[str, ...] = ()  # image tags
     volumes_removed: tuple[str, ...] = ()  # provider volume names
     errors: int = 0
+    webhook_secrets_cleared: int = 0  # endpoints whose expired previous secret was cleared
 
 
 class GarbageCollector:
@@ -70,6 +78,7 @@ class GarbageCollector:
         self._node_id = node_id  # only this node's sandboxes keep an image alive; None means all
         self._session_factory = session_factory
         self._driver = driver
+        self._secret_sweep = ExpiredSecretSweep(uow_factory, clock)
         self._audit = AuditRecorder(clock)
         self._image_grace = GraceTracker(clock, grace_s)
         self._volume_grace = GraceTracker(clock, grace_s)
@@ -87,13 +96,15 @@ class GarbageCollector:
         await self._loop.stop()
 
     async def collect_once(self) -> GcReport:
+        cleared, sweep_errors = await self._secret_sweep.run()
         inventory = self._driver
         if not isinstance(inventory, InventoryDriver):
             logger.info("driver %s has no inventory; gc pass skipped", self._driver.name)
-            return GcReport()
+            return GcReport(errors=sweep_errors, webhook_secrets_cleared=cleared)
         images, image_errors = await self._collect_images(inventory)
         volumes, volume_errors = await self._collect_volumes(inventory)
-        return GcReport(tuple(images), tuple(volumes), image_errors + volume_errors)
+        errors = image_errors + volume_errors + sweep_errors
+        return GcReport(tuple(images), tuple(volumes), errors, cleared)
 
     # -- images --------------------------------------------------------------------------
 

@@ -7,7 +7,8 @@
 #
 # Umami listens on 127.0.0.1:3000 only (UMAMI_BIND changes the address, see README.md section 8).
 # Put a reverse proxy in front of it and terminate TLS there; do not publish port 3000 on a
-# public interface.
+# public interface. The proxy also sends the header "X-Robots-Tag: noindex" (snippets for Caddy,
+# nginx and ingress-nginx are in README.md section 8). Nothing here applies it.
 #
 # Image pin: Umami v3.5.0 (GitHub release 2026-11-12). The registry (ghcr.io) publishes no
 # versioned tag after `postgresql-3.0.0` (tags checked 2026-11-22: `postgresql-3`, `-3.0`,

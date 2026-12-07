@@ -2,8 +2,12 @@
 
 A bad key always costs a key lookup and an HMAC, and nothing answers 429 for it: the per-key
 limiter runs after ``authenticate``. This middleware counts the 401 answers to requests that
-carry an ``Authorization`` header, per client address (``scope["client"][0]``, else
-``UNKNOWN_PEER``), in a fixed 60 second window that opens at the first failure. Once an address
+carry an ``Authorization`` header, per client key (``peer_bucket_key(scope["client"][0])``,
+else ``UNKNOWN_PEER``), in a fixed 60 second window that opens at the first failure. An IPv6
+client counts as its /64 and an IPv6 address that carries an IPv4 address as that IPv4 address
+(B190, ``sandfort.api.peer_key``), so rotating addresses inside one routed prefix does not give
+a fresh budget. The counts live in each api process, and behind a proxy that
+``SANDFORT_FORWARDED_ALLOW_IPS`` does not name, the proxy is the peer. Once an address
 has ``limit_per_minute`` failures in its open window, every http request from it that carries an
 ``Authorization`` header answers 429 ``RATE_LIMITED`` with ``Retry-After`` (the whole seconds
 left in the window, at least 1) before any key lookup, a valid key included. Requests without
@@ -43,6 +47,7 @@ from sandfort.api.middleware.rate_limit import (
     UNKNOWN_PEER,
     RateDecision,
 )
+from sandfort.api.peer_key import peer_bucket_key
 from sandfort.api.safe_json import SafeJSONResponse
 from sandfort.api.scim.errors import describe_failure
 from sandfort.api.scim.resources import SCIM_MEDIA_TYPE
@@ -165,7 +170,7 @@ class AuthFailureLimitMiddleware:
             await self.app(scope, receive, send)
             return
         client = scope.get("client")
-        address = str(client[0]) if client else UNKNOWN_PEER
+        address = peer_bucket_key(str(client[0])) if client else UNKNOWN_PEER
         decision = limiter.check(address)
         if decision.allowed:
             await self.app(scope, receive, _counting(send, limiter, address))

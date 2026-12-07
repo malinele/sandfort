@@ -32,10 +32,10 @@
       href="mailto:office@sandfort.dev?subject=Sandfort%20beta%20access&amp;body=Team%20%2F%20company%3A%0AWhat%20your%20agent%20runs%3A%0AHosted%20beta%20or%20self-hosted%3A%0AStack%20(Python%2C%20TypeScript%2C%20MCP%2C%20CLI)%3A%0A">Request beta access</a>
   </div>
 </header>
-<div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations" aria-current="page">Runbook</a><a href="/security">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a></nav></div>
+<div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations" aria-current="page">Runbook</a><a href="/security">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a><a href="/sandbox-review-checklist">Sandbox review checklist</a></nav></div>
 <main id="main">
 <div class="frame"><div class="doc has-toc">
-<details class="toc"><summary>On this page</summary><ul><li><a href="#supported-topology">Supported topology</a></li><li><a href="#prerequisites">Prerequisites</a></li><li><a href="#node-preparation">Node preparation</a><ul><li><a href="#daemon-settings-beyond-node-setupsh">Daemon settings beyond node-setup.sh</a></li></ul></li><li><a href="#first-deploy">First deploy</a></li><li><a href="#recovering-a-lost-api-key-create-key">Recovering a lost API key: <code>create-key</code></a><ul><li><a href="#revoking-from-the-host-revoke-key">Revoking from the host: <code>revoke-key</code></a></li></ul></li><li><a href="#backup">Backup</a></li><li><a href="#restore">Restore</a></li><li><a href="#backup-and-restore-of-node-data">Backup and restore of node data</a></li><li><a href="#upgrade-and-rollback">Upgrade and rollback</a></li><li><a href="#monitoring-and-alerting">Monitoring and alerting</a><ul><li><a href="#metrics-the-server-exports">Metrics the server exports</a></li><li><a href="#example-alert-rules">Example alert rules</a></li><li><a href="#what-to-watch-outside-metrics">What to watch outside metrics</a></li><li><a href="#keyed-audit-chain-and-the-export-head">Keyed audit chain and the export head</a></li><li><a href="#signing-the-audit-export">Signing the audit export</a></li><li><a href="#acknowledging-historical-audit-findings-audit-reanchor">Acknowledging historical audit findings: <code>audit-reanchor</code></a></li><li><a href="#audit-growth-and-archiving">Audit growth and archiving</a></li></ul></li><li><a href="#capacity-and-sizing">Capacity and sizing</a><ul><li><a href="#controls-that-cap-a-node">Controls that cap a node</a></li><li><a href="#measured-facts-that-exist">Measured facts that exist</a></li><li><a href="#a-method-to-size-a-node">A method to size a node</a></li></ul></li><li><a href="#scaling">Scaling</a><ul><li><a href="#docker-driver-threads-and-shutdown">Docker driver threads and shutdown</a></li></ul></li><li><a href="#multi-node">Multi-node</a><ul><li><a href="#cross-node-toolbox-routing">Cross-node toolbox routing</a></li></ul></li><li><a href="#egress-proxy">Egress proxy</a><ul><li><a href="#egress-in-jobs-mode-and-multi-node">Egress in jobs mode and multi-node</a></li><li><a href="#egress-proxy-limits">Egress proxy limits</a></li><li><a href="#egress-decision-counters">Egress decision counters</a></li><li><a href="#controlled-dns-the-sink">Controlled DNS: the sink</a></li><li><a href="#egress-rules-on-the-host-host-setupsh">Egress rules on the host: <code>host-setup.sh</code></a></li></ul></li><li><a href="#doctor-python--m-sandfortadmin_cli-doctor">Doctor: <code>python -m sandfort.admin_cli doctor</code></a></li><li><a href="#production-start-gate">Production start gate</a><ul><li><a href="#two-instances-or-a-dev-box-next-to-a-rig-on-one-docker-daemon">Two instances, or a dev box next to a rig, on one Docker daemon</a></li></ul></li><li><a href="#operator-policy-settings">Operator policy settings</a><ul><li><a href="#fault-injection-test-hook">Fault injection test hook</a></li></ul></li><li><a href="#release-page">Release page</a></li><li><a href="#scim-provisioning">SCIM provisioning</a><ul><li><a href="#mint-and-revoke-the-scim-token">Mint and revoke the SCIM token</a></li><li><a href="#identity-provider-configuration">Identity provider configuration</a></li><li><a href="#what-is-supported">What is supported</a></li><li><a href="#deactivation">Deactivation</a></li></ul></li><li><a href="#behind-a-tls-terminating-proxy">Behind a TLS-terminating proxy</a><ul><li><a href="#edge-transport-policy">Edge transport policy</a></li></ul></li><li><a href="#client-facing-errors">Client-facing errors</a><ul><li><a href="#codes-and-statuses">Codes and statuses</a></li><li><a href="#exec-stop-reasons">Exec stop reasons</a></li><li><a href="#sandbox-error_code-values">Sandbox <code>error_code</code> values</a></li><li><a href="#sandbox-stop_cause-values">Sandbox <code>stop_cause</code> values</a></li><li><a href="#the-sandboxfailed-audit-row">The <code>sandbox.failed</code> audit row</a></li><li><a href="#find-a-request-in-the-server-logs">Find a request in the server logs</a></li></ul></li><li><a href="#snapshot-export">Snapshot export</a></li><li><a href="#volume-export-and-restore">Volume export and restore</a><ul><li><a href="#examples">Examples</a></li><li><a href="#semantics">Semantics</a></li><li><a href="#archive-policy-on-restore">Archive policy on restore</a></li><li><a href="#export-notes-and-failures">Export notes and failures</a></li></ul></li><li><a href="#status-notice">Status notice</a><ul><li><a href="#deploy-notice-practice">Deploy notice practice</a></li></ul></li><li><a href="#where-to-look">Where to look</a></li><li><a href="#mcp-server">MCP server</a></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#supported-topology">Supported topology</a></li><li><a href="#prerequisites">Prerequisites</a></li><li><a href="#node-preparation">Node preparation</a><ul><li><a href="#daemon-settings-beyond-node-setupsh">Daemon settings beyond node-setup.sh</a></li></ul></li><li><a href="#first-deploy">First deploy</a></li><li><a href="#recovering-a-lost-api-key-create-key">Recovering a lost API key: <code>create-key</code></a><ul><li><a href="#revoking-from-the-host-revoke-key">Revoking from the host: <code>revoke-key</code></a></li></ul></li><li><a href="#backup">Backup</a></li><li><a href="#restore">Restore</a></li><li><a href="#backup-and-restore-of-node-data">Backup and restore of node data</a></li><li><a href="#upgrade-and-rollback">Upgrade and rollback</a></li><li><a href="#monitoring-and-alerting">Monitoring and alerting</a><ul><li><a href="#metrics-the-server-exports">Metrics the server exports</a></li><li><a href="#example-alert-rules">Example alert rules</a></li><li><a href="#what-to-watch-outside-metrics">What to watch outside metrics</a></li><li><a href="#keyed-audit-chain-and-the-export-head">Keyed audit chain and the export head</a></li><li><a href="#keeping-the-head-off-the-database-host-audit-heads">Keeping the head off the database host: <code>audit-heads</code></a></li><li><a href="#signing-the-audit-export">Signing the audit export</a></li><li><a href="#acknowledging-historical-audit-findings-audit-reanchor">Acknowledging historical audit findings: <code>audit-reanchor</code></a></li><li><a href="#audit-growth-and-archiving">Audit growth and archiving</a></li></ul></li><li><a href="#capacity-and-sizing">Capacity and sizing</a><ul><li><a href="#controls-that-cap-a-node">Controls that cap a node</a></li><li><a href="#measured-facts-that-exist">Measured facts that exist</a></li><li><a href="#a-method-to-size-a-node">A method to size a node</a></li></ul></li><li><a href="#scaling">Scaling</a><ul><li><a href="#docker-driver-threads-and-shutdown">Docker driver threads and shutdown</a></li></ul></li><li><a href="#multi-node">Multi-node</a><ul><li><a href="#cross-node-toolbox-routing">Cross-node toolbox routing</a></li></ul></li><li><a href="#egress-proxy">Egress proxy</a><ul><li><a href="#egress-in-jobs-mode-and-multi-node">Egress in jobs mode and multi-node</a></li><li><a href="#egress-proxy-limits">Egress proxy limits</a></li><li><a href="#egress-decision-counters">Egress decision counters</a></li><li><a href="#controlled-dns-the-sink">Controlled DNS: the sink</a></li><li><a href="#egress-rules-on-the-host-host-setupsh">Egress rules on the host: <code>host-setup.sh</code></a></li></ul></li><li><a href="#doctor-python--m-sandfortadmin_cli-doctor">Doctor: <code>python -m sandfort.admin_cli doctor</code></a></li><li><a href="#production-start-gate">Production start gate</a><ul><li><a href="#two-instances-or-a-dev-box-next-to-a-rig-on-one-docker-daemon">Two instances, or a dev box next to a rig, on one Docker daemon</a></li></ul></li><li><a href="#operator-policy-settings">Operator policy settings</a><ul><li><a href="#fault-injection-test-hook">Fault injection test hook</a></li></ul></li><li><a href="#release-page">Release page</a></li><li><a href="#scim-provisioning">SCIM provisioning</a><ul><li><a href="#mint-and-revoke-the-scim-token">Mint and revoke the SCIM token</a></li><li><a href="#identity-provider-configuration">Identity provider configuration</a></li><li><a href="#what-is-supported">What is supported</a></li><li><a href="#deactivation">Deactivation</a></li></ul></li><li><a href="#behind-a-tls-terminating-proxy">Behind a TLS-terminating proxy</a><ul><li><a href="#edge-transport-policy">Edge transport policy</a></li></ul></li><li><a href="#client-facing-errors">Client-facing errors</a><ul><li><a href="#codes-and-statuses">Codes and statuses</a></li><li><a href="#exec-stop-reasons">Exec stop reasons</a></li><li><a href="#sandbox-error_code-values">Sandbox <code>error_code</code> values</a></li><li><a href="#sandbox-stop_cause-values">Sandbox <code>stop_cause</code> values</a></li><li><a href="#the-sandboxfailed-audit-row">The <code>sandbox.failed</code> audit row</a></li><li><a href="#find-a-request-in-the-server-logs">Find a request in the server logs</a></li></ul></li><li><a href="#snapshot-export">Snapshot export</a></li><li><a href="#volume-export-and-restore">Volume export and restore</a><ul><li><a href="#examples">Examples</a></li><li><a href="#semantics">Semantics</a></li><li><a href="#archive-policy-on-restore">Archive policy on restore</a></li><li><a href="#export-notes-and-failures">Export notes and failures</a></li></ul></li><li><a href="#status-notice">Status notice</a><ul><li><a href="#deploy-notice-practice">Deploy notice practice</a></li></ul></li><li><a href="#web-console">Web console</a></li><li><a href="#where-to-look">Where to look</a></li><li><a href="#mcp-server">MCP server</a></li></ul></details>
 <article class="prose">
 <h1 id="operations-runbook">Operations runbook<a class="anchor" href="#operations-runbook" aria-label="Link to section: Operations runbook">#</a></h1>
 <p>This runbook covers two deployments: Kubernetes (the kit in <code>deploy/k8s/</code>) and docker compose
@@ -350,8 +350,9 @@ you the old key&#x27;s id:</p>
 curl -s -H &quot;Authorization: Bearer $(cat new.key)&quot; &quot;$SANDFORT_BASE_URL/v1/api-keys?status=active&quot;</code></pre></div>
 <p>The CLI and the SDK read the same variable: <code>SANDFORT_BASE_URL</code> for the server url and
 <code>SANDFORT_API_KEY</code> for the key, so after the <code>export</code> above the CLI works without more setup.</p>
-<p><code>?status=active</code> keeps the keys that are neither revoked nor expired; <code>?status=revoked</code> lists only
-revoked keys, and any other value answers 422.</p>
+<p><code>?status=active</code> keeps the keys that are neither revoked nor expired, <code>?status=expired</code> keeps the
+keys past their <code>expires_at</code> that are not revoked, and <code>?status=revoked</code> lists only revoked keys (a
+revoked key that has also expired counts as revoked), and any other value answers 422.</p>
 <p>Caution: <code>$(cat new.key)</code> expands into the command line, so the plaintext key is briefly visible
 in the process list (<code>ps</code>) to other users on a shared host. On such a host keep the key out of
 argv: write the header to a file readable by you alone (<code>umask 077</code>) and pass it with curl&#x27;s
@@ -553,16 +554,22 @@ start; read its log for <code>alembic</code> errors before you trust it.</p>
 <p>Rollback:</p>
 <ul>
 <li>Migrations are forward-only. Each revision file defines a <code>downgrade()</code>, but downgrades are
-not part of the supported procedure. The supported rollback is a restore.</li>
+not part of the supported procedure. The supported rollback is a restore. The one exception
+is a run of <code>alembic downgrade</code> with the new image before you go back (see <code>0031</code> below).</li>
 <li>Procedure: scale the Deployment to zero; restore the pre-upgrade dump into an empty database
 (steps 1 and 2 of &quot;Restore&quot;); re-apply the previous image tag; scale back to one replica.
 This is downtime, and every change made after the dump is lost, including the sandbox
 records. Read the warning under &quot;Restore&quot;: sandboxes created after the dump are deleted
 from the node after the grace period.</li>
 <li>Running an old server against a newer schema is not supported. The server does not check
-the schema revision at startup (no such check exists in <code>src/</code>), so an old image would not
-refuse to start; its behavior against columns or tables it does not know is undefined.
-Never roll back by only re-applying the old tag after the migration has run.</li>
+the schema revision itself. With the compose file, or <code>docker run</code> of the image without a
+command, the image runs <code>alembic upgrade head &amp;&amp; exec sandfort-server</code> (<code>deploy/Dockerfile</code>),
+so an old image on a database at a revision it does not have stops in alembic with
+<code>Can&#x27;t locate revision identified by</code>, never starts the server, and <code>restart: unless-stopped</code>
+(<code>deploy/compose.prod.yml</code>) loops. The Kubernetes kit overrides the command
+(<code>deploy/k8s/api.yaml</code>), so there an old image starts and its behavior against columns or
+tables it does not know is undefined. Never roll back by only re-applying the old tag after
+the migration has run: restore the dump, or downgrade first.</li>
 <li>If the migration itself fails, do not start the new image. Read the error, check the
 revision in the <code>alembic_version</code> table, and restore the dump if the schema is in doubt.</li>
 </ul>
@@ -584,6 +591,14 @@ value and nothing is backfilled: a sandbox that was <code>stopping</code> or <co
 keeps <code>NULL</code>, and the API shows <code>unknown</code> for it (see &quot;Sandbox <code>stop_cause</code> values&quot;). Its downgrade
 drops the column (<code>src/sandfort/migrations/versions/r0020_sandbox_stop_cause.py</code>). As above,
 restoring the dump is the rollback.</p>
+<p>Revision <code>0031</code> (release <code>0.1.0b97</code>) adds two nullable columns to <code>webhook_endpoints</code>,
+<code>previous_secret</code> and <code>previous_secret_expires_at</code>, for webhook secret rotation. Nothing is
+backfilled. An image of <code>0.1.0b96</code> or older cannot start on a database at <code>0031</code> under the
+image command (on the Kubernetes kit it starts against a schema it does not know), so only
+re-applying the old tag (<code>redeploy-beta.sh rollback</code>) does not bring it back. Either restore the
+pre-upgrade dump, or run <code>alembic downgrade 0029</code> with the new image while it is still running,
+then re-apply the old tag. The downgrade drops both columns, so any open rotation window is lost
+(<code>src/sandfort/migrations/versions/r0031_webhook_secret_rotation.py</code>).</p>
 <h2 id="monitoring-and-alerting">Monitoring and alerting<a class="anchor" href="#monitoring-and-alerting" aria-label="Link to section: Monitoring and alerting">#</a></h2>
 <h3 id="metrics-the-server-exports">Metrics the server exports<a class="anchor" href="#metrics-the-server-exports" aria-label="Link to section: Metrics the server exports">#</a></h3>
 <p><code>GET /metrics</code> on the api (Prometheus text format; with <code>SANDFORT_METRICS_TOKEN</code> set, the
@@ -654,6 +669,57 @@ complete log. An empty export, or a server
 without the chain key, ends in an <code>export_summary</code> line (<code>rows</code>, the row count, and <code>filters</code>,
 the filter names), which names no row and is not signed. The operator <code>audit-export</code> already carried the signed head line. A consumer that
 parses each line as a row must skip the last line.</p>
+<h3 id="keeping-the-head-off-the-database-host-audit-heads">Keeping the head off the database host: <code>audit-heads</code><a class="anchor" href="#keeping-the-head-off-the-database-host-audit-heads" aria-label="Link to section: Keeping the head off the database host: audit-heads">#</a></h3>
+<p>A head that lives only in the database proves nothing, because whoever can rewrite the rows can
+also rewrite the head. <code>audit-heads</code> prints the signed head of every organization without
+exporting a row, and <code>--append FILE</code> adds the heads to a file that you then keep somewhere the
+database writer cannot reach.</p>
+<div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 10" data-copy>Copy</button></div><pre class="code"><code>python -m sandfort.admin_cli audit-heads --append /var/backups/sandfort/heads.ndjson</code></pre></div>
+<p>Each line is the same <code>audit_head</code> trailer that <code>audit-export</code> writes, with the same fields
+(last row id and hash, <code>row_count</code>, <code>first_row_id</code>, <code>export_sha256</code>, the HMAC, and the Ed25519
+signature when <code>SANDFORT_AUDIT_SIGNING_KEY</code> is set). Without <code>--append</code> the lines go to stdout.
+With it:</p>
+<ul>
+<li>An organization whose newest head in the file names the same row and hash is not appended
+again, so an hourly job grows the file only when the chain grew. <code>signed_at</code> is not compared.</li>
+<li>The file is created with mode 600. A symbolic link at that path is refused. A file that holds a
+line that is not JSON makes the command exit 1 and is left unchanged.</li>
+<li>An organization with no row, or whose newest row holds no hash (written before the chain existed), has no head and is skipped, as <code>audit-export</code> writes no head for it.</li>
+<li>The command needs <code>SANDFORT_AUDIT_CHAIN_KEY</code>. Without it the command prints one <code>error:</code> line
+and exits 2. Other failures exit 1.</li>
+<li>It only reads the database and writes that file. It opens no connection except to the database
+it reads, and it never sends the heads to a network service, so copying the file to object
+storage or another host is a step you add.</li>
+<li>It refuses a path that is a symbolic link, a pipe or other special file, or a file with more
+than one hard link. A file you own with a loose mode is set to 600. It reads the file one line
+at a time and keeps only the newest head of each organization, but the file only grows, so
+rotate it, for example monthly or once it passes a size you choose, and keep the old files:
+<code>audit-verify --head</code> accepts any one of them.</li>
+<li>A run reads every audit row once, because each head binds the organization&#x27;s whole chain. Test
+one run at a quiet time before you schedule it. Runs must not overlap, because each one repeats
+that read.</li>
+</ul>
+<p>To check the live chain against the file, run
+<code>python -m sandfort.admin_cli audit-verify --head /var/backups/sandfort/heads.ndjson</code> (add
+<code>--public-key</code> for signed heads). A finding, exit 3, means the chain no longer reaches a head in
+the file. What that proves and what it does not is in <code>docs/audit-for-reviewers.md</code>, section
+&quot;Keeping the head outside the database&quot;.</p>
+<p>On a compose host, run it from cron and copy the result off the host. <code>deploy/compose.prod.yml</code>
+reads the keys of the server from <code>deploy/sandfort.env</code>, but it also needs <code>POSTGRES_PASSWORD</code>
+and <code>DOCKER_GID</code> to resolve the file at all, and cron does not set them. Put both in
+<code>deploy/.env</code> (mode 600, next to the compose file, which compose reads for these values), with the
+same <code>POSTGRES_PASSWORD</code> the stack was started with. <code>docker compose -f deploy/compose.prod.yml config --quiet</code> must then succeed from an environment that has neither variable. The directory you
+mount must be writable by the <code>sandfort</code> user of the image (uid 10001). <code>run api</code> starts a
+container of the <code>api</code> service, so it also mounts <code>/var/run/docker.sock</code> and joins the docker
+group, like that service:</p>
+<div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 11" data-copy>Copy</button></div><pre class="code"><code># /etc/cron.d/sandfort-audit-heads: hourly, as a user that may run docker compose
+17 * * * * deploy flock -n /run/lock/sandfort-audit-heads.lock sh -c &#x27;cd /srv/sandfort &amp;&amp; docker compose -f deploy/compose.prod.yml run --rm --no-deps -T -v /var/backups/sandfort:/heads api python -m sandfort.admin_cli audit-heads --append /heads/heads.ndjson &amp;&amp; rclone copyto /var/backups/sandfort/heads.ndjson remote:bucket/heads.ndjson&#x27;</code></pre></div>
+<p><code>flock -n</code> skips a run while the previous one is still going, which matches
+<code>concurrencyPolicy: Forbid</code> in the Kubernetes example. The <code>rclone</code> step is an example of a copy
+you choose and run yourself, and is not part of Sandfort. In Kubernetes, <code>deploy/k8s/audit-heads-cronjob.yaml</code> is an example CronJob on the
+image of <code>api.yaml</code>. It runs as a non-root user with resource limits, mounts a volume claim you
+create, and is not listed in <code>kustomization.yaml</code>. Edit the claim, the schedule and the image tag,
+then apply it yourself.</p>
 <h3 id="signing-the-audit-export">Signing the audit export<a class="anchor" href="#signing-the-audit-export" aria-label="Link to section: Signing the audit export">#</a></h3>
 <p>With <code>SANDFORT_AUDIT_SIGNING_KEY</code> set, every <code>audit_head</code> line also carries an Ed25519
 signature: <code>alg</code> (<code>ed25519</code>), <code>public_key</code>, <code>signed_at</code> (UTC, to the second) and <code>signature</code>.
@@ -664,7 +730,7 @@ reviewers is in <code>docs/governance.md</code>, section Audit.</p>
 <p><strong>Generate a key.</strong> The value is an Ed25519 private key in one of two forms: 32 raw bytes in
 urlsafe base64, or a PEM block (PKCS#8, no passphrase). Any 32 random bytes are a valid Ed25519
 key, so this writes a raw key to a file that only you can read, and prints nothing:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 10" data-copy>Copy</button></div><pre class="code"><code>(umask 077; python3 -c &quot;import os,base64 as b;print(b.urlsafe_b64encode(os.urandom(32)).decode())&quot; \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 12" data-copy>Copy</button></div><pre class="code"><code>(umask 077; python3 -c &quot;import os,base64 as b;print(b.urlsafe_b64encode(os.urandom(32)).decode())&quot; \
   &gt; audit-signing.key)</code></pre></div>
 <p>The <code>umask</code> makes the file mode 600 from the moment it exists. For a PEM key, with OpenSSL
 1.1.1 or later: <code>(umask 077; openssl genpkey -algorithm ed25519 -out audit-signing.pem)</code>. The
@@ -724,9 +790,9 @@ check, and the file is not the complete log. A server older than the round 109 b
 (<code>v0.1.0-beta.91</code> and older) marked only <code>request_id</code> and <code>outcome</code> exports, so take a fresh
 export when you need the complete log. An empty export ends with an unsigned <code>export_summary</code>
 line instead:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 11" data-copy>Copy</button></div><pre class="code"><code>sandfort audit export --output audit.ndjson</code></pre></div></li>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 13" data-copy>Copy</button></div><pre class="code"><code>sandfort audit export --output audit.ndjson</code></pre></div></li>
 <li><p>Check the file against the pinned key:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 12" data-copy>Copy</button></div><pre class="code"><code>sandfort audit verify-head audit.ndjson --public-key &quot;$AUDIT_PUBLIC_KEY&quot;</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 14" data-copy>Copy</button></div><pre class="code"><code>sandfort audit verify-head audit.ndjson --public-key &quot;$AUDIT_PUBLIC_KEY&quot;</code></pre></div>
 <p>Without <code>--public-key</code> the key comes from <code>audit_public_key</code> of the server&#x27;s status (fetched
 without credentials), which proves the file matches that server and nothing more. A later
 export can be checked as a continuation of an earlier one with <code>--previous &lt;earlier file&gt;</code>. The key named inside the trailer is
@@ -765,7 +831,7 @@ write an event to make it go away. Compare the live chain with an earlier export
 <p>Use <code>audit-reanchor</code> when an organization&#x27;s chain has findings you have investigated and accept
 as history (the Postgres fork above is the case it exists for), so that <code>audit-verify</code> can go
 back to alerting only on new breaks:</p>
-<div class="slab"><div class="rail"><button class="tool" type="button" aria-label="Copy code: text block 13" data-copy>Copy</button></div><pre class="code"><code>python -m sandfort.admin_cli audit-reanchor --org &lt;org id&gt; --note &quot;forked chain before 6fe71aa, reviewed 2026-11-07&quot; \
+<div class="slab"><div class="rail"><button class="tool" type="button" aria-label="Copy code: text block 15" data-copy>Copy</button></div><pre class="code"><code>python -m sandfort.admin_cli audit-reanchor --org &lt;org id&gt; --note &quot;forked chain before 6fe71aa, reviewed 2026-11-07&quot; \
   --operator &quot;j.doe&quot; --reason-code incident_acknowledged</code></pre></div>
 <ul>
 <li><code>--org</code> and <code>--note</code> are both required. The note is kept in the audit row; it must not be
@@ -805,7 +871,7 @@ while it is whole. Nothing prunes the table by default (<code>SANDFORT_AUDIT_RET
 see <code>docs/governance.md</code> before you change it), so the table only grows. Plan its disk and
 backup size from the measured rate, not from a guess.</p>
 <p>Measure the growth on Postgres with a count by action per day:</p>
-<div class="slab"><div class="rail"><span class="tab static">sql</span><button class="tool" type="button" aria-label="Copy code: sql block 14" data-copy>Copy</button></div><pre class="code"><code>SELECT date_trunc(&#x27;day&#x27;, occurred_at) AS day, action, count(*) AS rows
+<div class="slab"><div class="rail"><span class="tab static">sql</span><button class="tool" type="button" aria-label="Copy code: sql block 16" data-copy>Copy</button></div><pre class="code"><code>SELECT date_trunc(&#x27;day&#x27;, occurred_at) AS day, action, count(*) AS rows
 FROM audit_events
 WHERE occurred_at &gt; now() - interval &#x27;30 days&#x27;
 GROUP BY 1, 2
@@ -1098,7 +1164,7 @@ followed async logs and a terminal against a beta sandbox through alpha only, an
 <h2 id="egress-proxy">Egress proxy<a class="anchor" href="#egress-proxy" aria-label="Link to section: Egress proxy">#</a></h2>
 <p>Sandboxes created with <code>egress_allowlist</code> reach only the listed hosts, through a CONNECT
 proxy (design: <code>docs/egress-allowlist-design.md</code>). Run the proxy where sandboxes can reach it:</p>
-<div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 15" data-copy>Copy</button></div><pre class="code"><code>SANDFORT_EGRESS_SECRET=&lt;same secret as the api&gt; \
+<div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 17" data-copy>Copy</button></div><pre class="code"><code>SANDFORT_EGRESS_SECRET=&lt;same secret as the api&gt; \
 SANDFORT_EGRESS_LISTEN_HOST=0.0.0.0 SANDFORT_EGRESS_LISTEN_PORT=3128 \
 python -m sandfort.egress.proxy</code></pre></div>
 <p><code>SANDFORT_EGRESS_SECRET</code> is required; the listen host defaults to <code>127.0.0.1</code> and the port to
@@ -1121,8 +1187,11 @@ network. Without the flag (or without <code>SANDFORT_EGRESS_SECRET</code>) the r
 and the proxy treats every policy as unavailable, which fails closed
 (<code>docs/egress-v2-design.md</code> section 3.6).</p>
 <p><code>egress_tls</code> (round 108, <code>docs/credential-injection-design.md</code> section 4.4) is an optional list of
-per-host rules on create, <code>PATCH</code> and the sandbox response. No proxy terminates TLS yet, so a
-sandbox created with <code>egress_tls</code> is stored and answered, and the proxy refuses (never terminates) its <code>egress_tls</code> hosts. A proxy of
+per-host rules on create, <code>PATCH</code> and the sandbox response. No released proxy terminates TLS (see
+<code>SANDFORT_EGRESS_TLS_SECRET</code> below). A create with <code>egress_tls</code> answers 409
+<code>egress TLS secret is not configured</code> unless the api has <code>SANDFORT_EGRESS_TLS_SECRET</code>, and 409 in
+jobs mode in any case, and a proxy without the secret refuses (never terminates) its <code>egress_tls</code>
+hosts. A proxy of
 round 114 (B13-1d) or later reads the second route, <code>POST /internal/egress/v2/policies</code>, whose
 records add the stored rules in <code>tls</code>. It admits the plain hosts of <code>egress_allowlist</code> and
 refuses every host listed in <code>egress_tls</code> with 403 (&quot;host needs TLS termination, not available
@@ -1133,6 +1202,38 @@ another admitted name (a domain rule or another host entry), a CIDR rule or an I
 CONNECT, or a different SNI or Host inside the tunnel can reach the same server and is not
 refused. Create such a sandbox only to test the API shape. Migration <code>0029</code> adds the nullable
 <code>sandboxes.egress_tls</code> column and backfills nothing.</p>
+<p><code>SANDFORT_EGRESS_TLS_SECRET</code> (round 115, B13 phase 1b, <code>docs/credential-injection-design.md</code>
+section 4.2) is the secret from which the per-sandbox TLS CA of <code>egress_tls</code> is derived. It is
+optional and off when unset or empty. A set value is at least 32 printable ASCII characters (no
+space, no control character) and must differ from <code>SANDFORT_EGRESS_SECRET</code>; a bad value stops
+startup with an error that names the variable and never the value. Where it goes: the api,
+worker and job nodes, because they build the CA that is written into a sandbox. Never put it in
+a sandbox workload: a holder of the secret can impersonate any destination to any sandbox in
+this mode. It is separate from <code>SANDFORT_EGRESS_SECRET</code> (the egress token secret) and is not
+derived from it: generate it on its own (for example <code>openssl rand -base64 48</code>), never by editing
+or re-casing the egress secret. The startup check refuses only an identical value; it cannot prove
+two secrets independent. It must NOT be set on the egress proxy until phase 1h is released. The proxy
+reads the variable and never exits for a missing one: an empty value changes nothing for it.
+From round 115 a value set on the proxy turns TLS termination on for every host a sandbox lists in
+<code>egress_tls</code>: the proxy then answers those hosts with a certificate from the per-sandbox CA and
+checks each inner request against the host&#x27;s rule. That path has not been checked on a live
+deployment yet, which is why the proxy stays without the value until phase 1h.
+With the secret set on the api, a create or a reset of a sandbox with <code>egress_tls</code> installs the
+per-sandbox CA between the creation of the container and its start. The install writes
+<code>/etc/sandfort/ca-bundle.pem</code> (the image&#x27;s own CA bundle with the sandbox CA appended) and
+<code>/etc/sandfort/egress-ca.pem</code> (the CA alone), and the stored env of the sandbox gets six trust
+variables (<code>SSL_CERT_FILE</code>, <code>REQUESTS_CA_BUNDLE</code>, <code>CURL_CA_BUNDLE</code>, <code>PIP_CERT</code>, <code>GIT_SSL_CAINFO</code>
+and <code>NODE_EXTRA_CA_CERTS</code>) that point at those files. An image with no CA bundle to extend ends the
+create as <code>start_failed</code>. A create that sets <code>egress_tls</code> and also names one of the six variables in
+<code>env</code> is refused with 422 and the names in <code>details.names</code>. The same names stay allowed on a
+sandbox without <code>egress_tls</code>. The platform sets the six, so the <code>env</code> of a sandbox response does
+not list them for a sandbox with <code>egress_tls</code>, as it lists no proxy variable. Without the secret, a create with <code>egress_tls</code> (an empty list
+included) is refused with 409 <code>egress TLS secret is not configured</code>, before any quota is reserved.
+In jobs mode (<code>SANDFORT_SANDBOX_JOBS_ENABLED</code>) every create with <code>egress_tls</code> is refused with 409
+<code>egress TLS is not supported when sandboxes are created by jobs</code>, until placement advertises the
+secret. The hosted beta creates inline. This is BREAKING for a client that sends <code>egress_tls</code>:
+set the secret on the api and on every worker that resets sandboxes before such a create. The CA
+install does not make the proxy terminate TLS.</p>
 <p><strong>The proxy port must match the INPUT guard port.</strong> <code>3128</code> above is an example, not a fixed
 value. <code>deploy/host-setup.sh</code> opens exactly one tcp port to the proxy, on both INPUT
 (<code>SANDFORT-HOST-GUARD-PROXY</code>) and FORWARD (<code>SANDFORT-EGRESS-PROXY</code>). If the proxy listens on any
@@ -1221,7 +1322,7 @@ whether or not <code>deploy/host-setup.sh</code> ran. Scrape from the same host 
 proxy: on the node with host networking, otherwise from a sidecar or with <code>docker exec</code>.</p>
 <p>There is one proxy per node, and each one has its own counters. They reset when the proxy
 restarts, so graph them with <code>rate()</code> or <code>increase()</code>, not as absolute values.</p>
-<div class="tbl-wrap" role="region" aria-label="Table: Egress decision counters" tabindex="0"><table><thead><tr><th scope="col">Metric</th><th scope="col">Type</th><th scope="col">Labels</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>sandfort_egress_decisions_total</code></td><td>counter</td><td><code>decision</code> (<code>allow</code>, <code>deny</code>, <code>drop</code>), <code>status</code> (<code>200</code>, <code>400</code>, <code>403</code>, <code>405</code>, <code>407</code>, <code>429</code>, <code>431</code>, <code>502</code>, <code>503</code>, <code>none</code> for a drop, <code>other</code>), <code>reason_class</code></td><td>Answers to a CONNECT.</td></tr><tr><td><code>sandfort_egress_connection_cap_hits_total</code></td><td>counter</td><td><code>scope</code> (<code>sandbox</code>, <code>source</code>, <code>global</code>)</td><td>Refusals by a connection cap: <code>sandbox</code> is the per-sandbox tunnel cap (429), <code>source</code> the cap on unauthenticated connections per source (429), <code>global</code> the process-wide ceiling (503). Each is also counted as a decision.</td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: Egress decision counters" tabindex="0"><table><thead><tr><th scope="col">Metric</th><th scope="col">Type</th><th scope="col">Labels</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>sandfort_egress_decisions_total</code></td><td>counter</td><td><code>decision</code> (<code>allow</code>, <code>deny</code>, <code>drop</code>), <code>status</code> (<code>200</code>, <code>400</code>, <code>403</code>, <code>405</code>, <code>407</code>, <code>429</code>, <code>431</code>, <code>502</code>, <code>503</code>, <code>none</code> for a drop, <code>other</code>), <code>reason_class</code></td><td>Answers to a CONNECT.</td></tr><tr><td><code>sandfort_egress_connection_cap_hits_total</code></td><td>counter</td><td><code>scope</code> (<code>sandbox</code>, <code>source</code>, <code>global</code>)</td><td>Refusals by a connection cap: <code>sandbox</code> is the per-sandbox tunnel cap (429), <code>source</code> the cap on unauthenticated connections per source (429), <code>global</code> the process-wide ceiling (503). Each is also counted as a decision.</td></tr><tr><td><code>sandfort_egress_http_denied_total</code></td><td>counter</td><td><code>reason</code> (8 values, listed below)</td><td>Requests refused inside a terminated tunnel, one per refused request. Only a proxy that has <code>SANDFORT_EGRESS_TLS_SECRET</code> terminates tunnels, so the counter stays empty without it. It is separate from <code>sandfort_egress_decisions_total</code>: the CONNECT of such a tunnel was already counted as an <code>allow</code>.</td></tr></tbody></table></div>
 <p>The <code>reason_class</code> values:</p>
 <ul>
 <li><code>allowed</code>: the tunnel was admitted and the 200 was written.</li>
@@ -1242,12 +1343,38 @@ the address check (403).</li>
 <li><code>cap_source</code>: the cap on unauthenticated connections per source (429).</li>
 <li><code>cap_global</code>: the global connection ceiling (503).</li>
 <li><code>policy_unavailable</code>: the policy lookup is unavailable (503).</li>
+<li><code>tls_bridge</code>: the TLS bridge is unavailable (503, &quot;tls bridge unavailable&quot;).</li>
 <li><code>resolve</code>: the name does not resolve, or the resolver returned something that is not an
 address (502).</li>
 <li><code>upstream</code>: the connection to a vetted address failed (502).</li>
 <li><code>other</code>: a refusal that none of the classes above covers. A <code>status</code> of <code>other</code> is a status the
 proxy does not normally send.</li>
 </ul>
+<p>The <code>reason</code> values of <code>sandfort_egress_http_denied_total</code> are the refusals of the HTTP rules of a
+terminated tunnel (the request is answered with the status shown and the tunnel closes). The label
+has these 8 values and no others, so the counter has at most 8 series per proxy:</p>
+<ul>
+<li><code>http_framing</code>: a request with both <code>Content-Length</code> and <code>Transfer-Encoding</code>, or a body on GET,
+HEAD or OPTIONS (400).</li>
+<li><code>http_target</code>: a request target that is neither a path nor an <code>https://</code> absolute-form URL, such
+as <code>*</code> (400).</li>
+<li><code>http_upgrade</code>: a request with an <code>Upgrade</code> header (403).</li>
+<li><code>http_expect</code>: a request with an <code>Expect</code> header (403).</li>
+<li><code>http_proxy_authorization</code>: a request with a <code>Proxy-Authorization</code> header (403).</li>
+<li><code>http_method</code>: a method the host&#x27;s rule does not list, TRACE, TRACK or CONNECT, or a header that
+overrides the method when the rule lists methods (403).</li>
+<li><code>name_mismatch</code>: a <code>Host</code> or absolute-form authority that does not name the CONNECT host and
+port, an <code>http://</code> absolute-form target, or a <code>Forwarded</code> or <code>X-Forwarded-Host</code> header (403).</li>
+<li><code>http_path</code>: a path outside the host&#x27;s path prefixes or one that cannot be normalized, or a
+header that overrides the path when the rule lists prefixes (403).</li>
+</ul>
+<p>A head that cannot be parsed (400, 431, 501) and a fault in the host&#x27;s answer (502) are not rule
+refusals and are not counted here. That includes a head that the HTTP parser refuses before the
+rules run, such as differing <code>Content-Length</code> headers, a non-ASCII method or target, or a missing
+or repeated <code>Host</code> header: it is answered 400 and not counted. The label is the reason alone: the
+counter carries no sandbox id, host, method, path or header, so the per-sandbox view stays in the
+deny log line. These reasons are not <code>reason_class</code> values of <code>sandfort_egress_decisions_total</code>
+and are not part of the per-sandbox tally.</p>
 <p><code>connection_error</code> is a client that closed before it sent a full request (a TCP port probe or a
 client that hung up part-way through the headers), a reset or I/O error, a request read timeout,
 or the admission time cap, all before any answer was sent. A client that closes early still
@@ -1309,7 +1436,7 @@ creates the network; an existing network is reused and its real interface name i
 address, optionally <code>addr:port</code>), plus <code>SF_EGRESS_PROXY_PORT</code> when the address carries no port.
 This is the value of <code>SANDFORT_EGRESS_PROXY_ADDRESS</code> in the api&#x27;s env file. The maintainer&#x27;s
 redeploy script (not part of the public tree) prints the exact command, which reads that variable:</p>
-<div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 16" data-copy>Copy</button></div><pre class="code"><code>cd /path/to/sandfort/deploy
+<div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 18" data-copy>Copy</button></div><pre class="code"><code>cd /path/to/sandfort/deploy
 sudo SF_EGRESS_PROXY=&quot;$(grep &#x27;^SANDFORT_EGRESS_PROXY_ADDRESS=&#x27; sandfort.env \
   | tail -n 1 | cut -d= -f2-)&quot; sh host-setup.sh</code></pre></div>
 <p>See &quot;The proxy port must match the INPUT guard port&quot; above.</p></li>
@@ -1332,9 +1459,10 @@ modules <code>xt_connlimit</code>, <code>xt_limit</code> and <code>xt_LOG</code>
 tries those rules in a throwaway chain. If the kernel refuses them, it stops with
 <code>connlimit, limit or LOG rule refused by the kernel</code>. The two fixes are <code>modprobe xt_connlimit</code>
 (and <code>xt_limit</code>, <code>xt_LOG</code>), or running with <code>SF_SANDBOX_CONN_LIMIT=0</code>. <code>docker0</code> (image builds)
-and <code>sf-br1</code> are not covered: the egress proxy caps only concurrent tunnels on <code>sf-br1</code>, not
-the rate of new flows or DNS packets to the sink, so neither bridge has a host conntrack
-bound. The summary line
+and <code>sf-br1</code> are not covered unless you turn on the two opt-in caps in the next item: the
+egress proxy caps only concurrent tunnels on <code>sf-br1</code>, not the rate of new flows or DNS
+packets to the sink, so without them neither bridge has a host conntrack bound. The summary
+line
 <code>connection cap: N tracked flows per sandbox address on sf-br0</code> is followed, where the kernel
 exposes the table, by <code>conntrack: max X, in use Y</code>.
 The cap chain and its rule are loaded in the same <code>iptables-restore --noflush</code> transaction as
@@ -1343,6 +1471,21 @@ must be installed). If a restore fails, the script stops with <code>iptables-res
 <code>ip6tables-restore failed</code>) before it touches any jump, and the chains of the failed family
 stay as they were (IPv4 loads first). The rules live in the running kernel, so rerun the
 script after every boot.</p></li>
+<li><p><strong>Caps for image builds and allowlist sandboxes (opt-in).</strong> Two more environment variables
+extend the cap, both off by default and read from the environment only. <code>SF_BUILD_CONN_LIMIT</code>
+caps the tracked flows one build container address may hold on <code>docker0</code> (the interface of
+<code>SF_DEFAULT_BRIDGE_IFACE</code>). <code>SF_ALLOWLIST_CONN_LIMIT</code> does the same for allowlist sandboxes
+on <code>sf-br1</code>. Each takes a whole number from 1 to 100000, <code>0</code> or empty means off, and any
+other value stops the script before it writes a rule. Each enabled variable adds one rule per
+IP family that sends to the same <code>SANDFORT-CONNCAP</code> chain. <code>SF_ALLOWLIST_CONN_LIMIT</code> adds
+two IPv4 rules, because a flow from <code>sf-br1</code> reaches the proxy either through INPUT
+(<code>SANDFORT-HOST-GUARD-PROXY</code>, a proxy on the host) or through FORWARD
+(<code>SANDFORT-EGRESS-PROXY</code>, a proxy at another address), never both, so each flow is counted
+once. The chains are reloaded in the
+same transaction, so a rerun leaves each rule and each jump once. With both unset the rules
+are the ones described above. The build cap can break pip-heavy builds, because one build
+container opens many connections from one address, so raise it if a build starts to fail
+with <code>Connection refused</code> and the journal shows <code>sandfort-conncap:</code>.</p></li>
 <li><p><strong>What a capped sandbox sees.</strong> A new TCP connection to a public host and port fails with
 <code>Connection refused</code> while the flows the sandbox already holds keep working. A UDP or ICMP
 flow over the cap gets ICMP admin-prohibited (<code>No route to host</code>), the same error a blocked
@@ -1350,7 +1493,7 @@ private range gives, so the journal line <code>sandfort-conncap:</code> is what 
 The kernel logs each rejection as
 <code>sandfort-conncap:</code> with the sandbox address, limited host-wide to one line a minute with a
 burst of 5:</p>
-<div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 17" data-copy>Copy</button></div><pre class="code"><code>sudo journalctl -k | grep &#x27;sandfort-conncap:&#x27;
+<div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 19" data-copy>Copy</button></div><pre class="code"><code>sudo journalctl -k | grep &#x27;sandfort-conncap:&#x27;
 docker network inspect sf-net \
   --format &#x27;{{range .Containers}}{{.Name}} {{.IPv4Address}}{{println}}{{end}}&#x27;
 sudo iptables -L SANDFORT-CONNCAP -v -n</code></pre></div>
@@ -1364,7 +1507,7 @@ beta VM, the rules admitted loopback only, and every sandbox with an egress allo
 affected. The fix is to rerun the script with the proxy address; it rebuilds its chains.</p>
 <h2 id="doctor-python--m-sandfortadmin_cli-doctor">Doctor: <code>python -m sandfort.admin_cli doctor</code><a class="anchor" href="#doctor-python--m-sandfortadmin_cli-doctor" aria-label="Link to section: Doctor: python -m sandfort.admin_cli doctor">#</a></h2>
 <p><code>doctor</code> prints one line per production-readiness check for the node it runs on:</p>
-<div class="slab"><div class="rail"><span class="tab static">text</span><button class="tool" type="button" aria-label="Copy code: text block 18" data-copy>Copy</button></div><pre class="code"><code>PASS docker daemon: ...
+<div class="slab"><div class="rail"><span class="tab static">text</span><button class="tool" type="button" aria-label="Copy code: text block 20" data-copy>Copy</button></div><pre class="code"><code>PASS docker daemon: ...
 WARN userns remap: ...
 FAIL egress probe: ...
 summary: 8 pass, 1 warn, 1 fail</code></pre></div>
@@ -1552,7 +1695,7 @@ changing the pepper also invalidates every SCIM token.</p>
 with <code>developer</code> cannot create or promote an admin, and the minting key must itself hold the
 scopes of that role (otherwise 403). The plaintext is in the <code>token</code> field of the response,
 exactly once; only a salted hash is stored and it cannot be recovered.</p>
-<div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 19" data-copy>Copy</button></div><pre class="code"><code>curl -sS -X POST &quot;$SANDFORT_BASE_URL/v1/org/scim-tokens&quot; \
+<div class="slab"><div class="rail"><span class="tab static">sh</span><button class="tool" type="button" aria-label="Copy code: sh block 21" data-copy>Copy</button></div><pre class="code"><code>curl -sS -X POST &quot;$SANDFORT_BASE_URL/v1/org/scim-tokens&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
   -d &#x27;{&quot;name&quot;: &quot;okta-prod&quot;, &quot;max_role&quot;: &quot;developer&quot;}&#x27;
 # data.id (stk_...), data.prefix, data.max_role, data.token (sf_scim_..., shown once)
@@ -1622,11 +1765,29 @@ cookie-authenticated request that carries <code>Origin: https://...</code> is re
 preview request refused&quot;: the handoff POST, websockets (dev server HMR) and form or fetch
 writes. The proxy logs one warning per process on <code>sandfort.proxy.origins</code> that names the
 setting.</p>
+<p><code>deploy/check-forwarded-ips.sh ENV_FILE</code> prints the value of <code>SANDFORT_FORWARDED_ALLOW_IPS</code> from
+an env file and prints a <code>WARNING</code> line when the value trusts every peer. uvicorn does that in two
+cases: the whole value is exactly <code>*</code>, or a list item is a range with a zero prefix (<code>0.0.0.0/0</code>
+or <code>::/0</code>). A <code>*</code> inside a list is not a wildcard for uvicorn, which reads it as an address that
+never matches, so the script reports it on its own <code>WARNING</code> line and the value trusts only the
+other items. The script still exits 0, so it never blocks a redeploy. <code>--strict</code> makes it exit 2
+for the two trust-everyone cases. <code>deploy/redeploy-beta.sh</code> runs it on the VM in the api step,
+warning only. Broad but not zero-prefix ranges such as <code>0.0.0.0/1</code> are not detected.</p>
 <p><code>SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE</code> (off by default) counts failed authentications per
-client address, and the client address is the one uvicorn reports after this setting. Behind a
-proxy that <code>SANDFORT_FORWARDED_ALLOW_IPS</code> does not name, every client has the proxy&#x27;s address,
-so one client with a bad key would lock out every other client. Turn the limit on only when
-clients reach the api directly, or when <code>SANDFORT_FORWARDED_ALLOW_IPS</code> names the proxy and the
+client address, and the client address is the one uvicorn reports after this setting. The key
+comes from <code>src/sandfort/api/peer_key.py</code>, the same function as the sign-on exchange and
+console limits. An IPv4 client is keyed on its address. An IPv6 client is keyed on its /64
+prefix, so rotating addresses inside one routed /64 shares one failure count. An IPv6 address
+that carries an IPv4 address (IPv4-mapped, 6to4, Teredo, the NAT64 prefix <code>64:ff9b::/96</code>) is
+keyed on that IPv4 address, and an address in the local-use translation prefix <code>64:ff9b:1::/48</code>
+is keyed on its exact address. A block covers the whole key and refuses a valid key too, so a
+host that shares a /64 with other clients (instances in one cloud subnet, pods on one node)
+can keep every other client in that /64 refused with bad keys: leave the limit off, or put it
+at the edge, when clients share a /64. The counts live in each api process, so every api
+process keeps its own. Behind a proxy that <code>SANDFORT_FORWARDED_ALLOW_IPS</code> does not name,
+every client has the proxy&#x27;s address, so one client with a bad key would lock out every other
+client. Turn the limit on only when clients reach the api directly, or when
+<code>SANDFORT_FORWARDED_ALLOW_IPS</code> names the proxy and the
 proxy sets <code>X-Forwarded-For</code> from the connecting address. uvicorn reads <code>X-Forwarded-For</code> only
 from a peer that <code>SANDFORT_FORWARDED_ALLOW_IPS</code> trusts. With <code>*</code>, or when a caller&#x27;s own address
 falls inside that list, a caller that can reach the api port past the proxy can send its own
@@ -1674,7 +1835,7 @@ CDN-read headers. On every answer, public sandboxes included, the proxy drops th
 still stream through nginx. The proxy is the first layer. On a self-hosted nginx edge in front
 of the preview host, add a second one so that a proxy bug or a deployment without this proxy
 version cannot let an app steer the edge. In the preview <code>server</code> or <code>location</code> block set:</p>
-<div class="slab"><div class="rail"><button class="tool" type="button" aria-label="Copy code: text block 20" data-copy>Copy</button></div><pre class="code"><code>proxy_ignore_headers X-Accel-Redirect X-Accel-Expires X-Accel-Limit-Rate X-Accel-Charset;</code></pre></div>
+<div class="slab"><div class="rail"><button class="tool" type="button" aria-label="Copy code: text block 22" data-copy>Copy</button></div><pre class="code"><code>proxy_ignore_headers X-Accel-Redirect X-Accel-Expires X-Accel-Limit-Rate X-Accel-Charset;</code></pre></div>
 <p>nginx then ignores those headers from the upstream. The list leaves out <code>X-Accel-Buffering</code> on
 purpose: the proxy relays <code>X-Accel-Buffering: no</code>, and nginx needs it to stop buffering
 server-sent events.</p>
@@ -1703,7 +1864,7 @@ only.</li>
 </ul>
 <p>If you run your own ingress-nginx, do not rely on these defaults. Pin them in the controller
 ConfigMap (by default <code>ingress-nginx-controller</code> in the <code>ingress-nginx</code> namespace):</p>
-<div class="slab"><div class="rail"><span class="tab static">yaml</span><button class="tool" type="button" aria-label="Copy code: yaml block 21" data-copy>Copy</button></div><pre class="code"><code>data:
+<div class="slab"><div class="rail"><span class="tab static">yaml</span><button class="tool" type="button" aria-label="Copy code: yaml block 23" data-copy>Copy</button></div><pre class="code"><code>data:
   ssl-protocols: &quot;TLSv1.2 TLSv1.3&quot;
   hsts: &quot;true&quot;
   hsts-max-age: &quot;31536000&quot;
@@ -1716,7 +1877,7 @@ subdomains. Set it only when all of them serve https.</p>
 <p>Check the policy after each controller upgrade and before each release (replace <code>&lt;host&gt;</code>).
 <code>curl -sI</code> on <code>/healthz</code> answers 405 because the route allows GET only, the headers are still
 the edge&#x27;s:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 22" data-copy>Copy</button></div><pre class="code"><code>curl -sI https://&lt;host&gt;/healthz | grep -i strict-transport-security
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 24" data-copy>Copy</button></div><pre class="code"><code>curl -sI https://&lt;host&gt;/healthz | grep -i strict-transport-security
 curl -sI http://&lt;host&gt;/healthz | head -n 1
 echo | openssl s_client -connect &lt;host&gt;:443 -servername &lt;host&gt; -tls1_1 \
   -cipher DEFAULT@SECLEVEL=0 2&gt;&amp;1 | grep -E &quot;Protocol|Cipher is|alert|no protocols&quot;
@@ -1838,14 +1999,14 @@ cause is hidden.</li>
 <code>stop_cause</code> value as a server-side filter (an enum in <code>openapi/sandfort.v1.json</code>; an unknown
 value answers 422). It combines with <code>state</code>, <code>label</code>, <code>order</code> and <code>cursor</code>, so no client-side
 filtering is needed:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 23" data-copy>Copy</button></div><pre class="code"><code>export SANDFORT_BASE_URL=https://api.sandfort.dev   # or your own base URL
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 25" data-copy>Copy</button></div><pre class="code"><code>export SANDFORT_BASE_URL=https://api.sandfort.dev   # or your own base URL
 curl -s &quot;$SANDFORT_BASE_URL/v1/sandboxes?stop_cause=container_exited&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot;</code></pre></div>
 <p>To find repeat container exits for one sandbox, list its <code>sandbox.drift_detected</code> audit rows
 (an org-wide key with <code>audit:read</code>). <code>sandbox.drift_detected</code> is also written for a container that
 is gone or was never started, so several rows alone do not mean repeat exits: count only the rows
 whose <code>details.stop_cause</code> equals <code>container_exited</code> (or that carry <code>details.stopped_unexpectedly</code>):</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 24" data-copy>Copy</button></div><pre class="code"><code>SANDBOX_ID=sbx_...
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 26" data-copy>Copy</button></div><pre class="code"><code>SANDBOX_ID=sbx_...
 curl -s &quot;$SANDFORT_BASE_URL/v1/audit-events?action=sandbox.drift_detected&amp;target_id=$SANDBOX_ID&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot;</code></pre></div>
 <p>When a toolbox call hits a sandbox without a container, the 409 <code>CONFLICT</code> with reason
@@ -1891,7 +2052,7 @@ so tell clients to use a fresh value per call, or leave it unset. In a multi-nod
 passes through the hop to the node that owns the sandbox, so one id spans both nodes.</p>
 <p>Each server log line is one JSON object, and every line logged while a request is served has a
 <code>request_id</code> field (<code>src/sandfort/logging.py</code>):</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 25" data-copy>Copy</button></div><pre class="code"><code># REQUEST_ID is the x-request-id header of the response (or error.request_id), whatever its form:
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 27" data-copy>Copy</button></div><pre class="code"><code># REQUEST_ID is the x-request-id header of the response (or error.request_id), whatever its form:
 # a plain 32-hex id as below, or a server-minted req_ + 32 hex.
 REQUEST_ID=0123456789abcdef0123456789abcdef
 kubectl -n sandfort logs deploy/sandfort-api \
@@ -1920,7 +2081,7 @@ shows the sentence, use the <code>x-request-id</code> of the call that showed th
 exposes it as <code>SandboxFailedError.request_id</code>); a failure that happened in a background job may
 have no <code>request_id</code> in its log line, because lines logged outside a request carry none. Then
 filter the logs as above, adding the logger name:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 26" data-copy>Copy</button></div><pre class="code"><code>kubectl -n sandfort logs deploy/sandfort-api \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 28" data-copy>Copy</button></div><pre class="code"><code>kubectl -n sandfort logs deploy/sandfort-api \
   | jq -R -c --arg id &quot;$REQUEST_ID&quot; \
       &#x27;fromjson? | select(.request_id == $id and (.logger | startswith(&quot;sandfort.drivers&quot;)))&#x27;</code></pre></div>
 <p>For a job without a <code>request_id</code>, search the worker logs by the <code>ref</code> (the container name or the
@@ -1990,7 +2151,7 @@ still set, empty it and clear the marker; each recovery is an audit row <code>vo
 start tries again. While a volume carries the marker, an export of it and a sandbox create that mounts it answer 409 <code>CONFLICT</code> with <code>details.reason</code> <code>restore_unrecovered</code>; a new restore of it is still accepted and replaces the contents. Recovery clears the marker only where it still holds the value it read, so it never erases the marker of a newer restore. The marker names no process, so a server that starts while another one is mid-restore on the same
 volume empties it: run one API process per node that holds volumes. A second process sharing the daemon would not only have its marked volumes emptied by the other&#x27;s recovery, it could also have its live exports and restores destroyed, because the orphan-helper sweep cannot see another process&#x27;s in-flight transfers.</p>
 <h3 id="examples">Examples<a class="anchor" href="#examples" aria-label="Link to section: Examples">#</a></h3>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 27" data-copy>Copy</button></div><pre class="code"><code># Export: scope volumes:read. The file name is &lt;volume name&gt;.tar.gz.
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 29" data-copy>Copy</button></div><pre class="code"><code># Export: scope volumes:read. The file name is &lt;volume name&gt;.tar.gz.
 curl -fsS -o dataset.tar.gz -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; \
   &quot;$SANDFORT_BASE_URL/v1/volumes/$VOLUME_ID/export&quot;
 sandfort volume export dataset -o dataset.tar.gz          # prints: exported vol_... to dataset.tar.gz: N bytes
@@ -2072,7 +2233,7 @@ body, for uptime probes; it is not listed in the OpenAPI document.</p>
 <li>A file that exists but cannot be read (for example a permission error) is logged as a warning
 and treated as no notice.</li>
 </ul>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 28" data-copy>Copy</button></div><pre class="code"><code>echo &quot;degraded: upgrading the node, sandboxes restart between 14:00 and 14:30 UTC&quot; \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 30" data-copy>Copy</button></div><pre class="code"><code>echo &quot;degraded: upgrading the node, sandboxes restart between 14:00 and 14:30 UTC&quot; \
   &gt; /etc/sandfort/notice/notice.txt        # post
 : &gt; /etc/sandfort/notice/notice.txt        # clear (or delete the file)</code></pre></div>
 <p>The path is the container path used on the hosted beta (next paragraphs); set
@@ -2114,6 +2275,29 @@ yourself before the restart.</p>
 <p>The notice is written by hand and read per request; the server cannot tell a planned deploy
 from an unplanned restart, and an unplanned one has no notice until you write it. Partners are
 told that absence of a notice is not a guarantee (the beta has no SLA).</p>
+<h2 id="web-console">Web console<a class="anchor" href="#web-console" aria-label="Link to section: Web console">#</a></h2>
+<p><code>GET /console</code> serves one read-only html page from the api process (<code>src/sandfort/api/routes/console.py</code>). The page needs no key because it carries no data. The operator types an api key into a field. The key lives only in a script variable of that tab, goes out only as a bearer header to the same origin, and is never written to storage or to the dom. The page lists sandboxes, nodes, the newest 20 audit events and a button for the chain check, and refreshes every 5 seconds while the tab is visible. The route is not part of the OpenAPI export. Whether the path is reachable from outside is the operator&#x27;s decision at the edge. The page does not decide it.</p>
+<p>Headers of the page, each pinned by <code>tests/test_console_hardening_b149.py</code>:</p>
+<ul>
+<li><code>content-security-policy</code> with exactly <code>default-src &#x27;none&#x27;</code>, <code>script-src</code> and <code>style-src</code> bound to one nonce per response, <code>connect-src &#x27;self&#x27;</code>, <code>base-uri &#x27;none&#x27;</code>, <code>form-action &#x27;none&#x27;</code> and <code>frame-ancestors &#x27;none&#x27;</code>.</li>
+<li><code>x-frame-options: DENY</code>, <code>x-robots-tag: noindex</code>, <code>x-content-type-options: nosniff</code>, <code>referrer-policy: no-referrer</code> and <code>cache-control: no-store</code>.</li>
+</ul>
+<p>Limit on the page itself: the route takes no key, so the per-key limiter never counts it. One token bucket per connection peer address (never a forwarded header) allows a burst of 30 page loads and refills 2 per second, and an empty bucket answers 429 <code>RATE_LIMITED</code> with <code>Retry-After</code>. It is switched off together with the other limiters by <code>SANDFORT_RATE_LIMIT_ENABLED=false</code>. The buckets live in process memory, so each api process keeps its own. An IPv6 peer counts as its /64 prefix and an IPv4-mapped IPv6 address as its IPv4 address, so a host that rotates addresses inside one routed prefix shares one bucket. Behind a proxy on another host the peer address is the proxy unless the proxy is trusted for forwarded headers. The default of <code>SANDFORT_FORWARDED_ALLOW_IPS</code> is <code>127.0.0.1</code>, so with a remote proxy every browser shares one bucket, and one anonymous client that sends 30 page loads and then 2 per second can keep it empty, so every operator gets 429 instead of the page. Set <code>SANDFORT_FORWARDED_ALLOW_IPS</code> to the proxy address so the peer is the real client, or put the limit at the edge. An edge limit is still the place for a stricter rule.</p>
+<p>Both buckets key a peer through one function. A peer address that is missing keeps one shared bucket on purpose, and a unix socket peer has no address, so it uses that shared bucket. A peer text that is not an address (for example a test client) keeps its own text as the key. The pre-authentication limit on <code>POST /v1/auth/sso/exchange</code> (a burst of 10 and 1 per second per peer address) uses the same key function (<code>src/sandfort/api/peer_key.py</code>), so an IPv6 client that rotates addresses inside its /64 shares one exchange bucket too. Before this change that limiter keyed on the exact peer address, so each address in a /64 had its own burst. The same two limits apply to it as to the page bucket: the buckets live in each api process, and behind a remote proxy that is not named in <code>SANDFORT_FORWARDED_ALLOW_IPS</code> every client shares the proxy&#x27;s bucket. IPv4 keys are unchanged. An IPv6 address that carries an IPv4 address (IPv4-mapped, 6to4 in <code>2002::/16</code>, Teredo in <code>2001::/32</code>, and the NAT64 prefix <code>64:ff9b::/96</code>) counts as that IPv4 address, so clients behind a translator do not share one /64 bucket and one 6to4 host does not get a bucket per subnet. An address in the local-use translation prefix <code>64:ff9b:1::/48</code> keeps its exact text, because the operator chooses where that prefix carries the IPv4 address. Setting <code>SANDFORT_RATE_LIMIT_ENABLED</code> to false leaves this limiter out at startup (<code>src/sandfort/api/app.py</code>).</p>
+<p>What the page does with refusals:</p>
+<ul>
+<li>A 401 from any panel means the key is revoked, expired or wrong. The page stops the timer, clears the key from memory and the tables, and says so in the status line. Before this change a revoked key repeated three failing requests every 5 seconds, and with <code>SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE</code> on that locked the client address. Now it is one round of requests.</li>
+<li>A 403 on a panel (the key lacks <code>org:read</code> or <code>audit:read</code>, or is limited by labels) marks that panel as refused, empties it and does not ask for it again. The other panels keep refreshing. When all three panels are refused, the page disconnects the same way as for a 401.</li>
+<li>Any other failure of a panel (for example a 500 or a network error) shows its text next to that panel only. The other panels still update, and the failing panel is asked again on the next refresh.</li>
+<li>An answer that arrives after the key changed or after Disconnect is dropped, and a new Connect empties the tables before the first request.</li>
+<li>The Disconnect button clears the key, the key field, the tables, the chain check result and the timer. There is no idle timeout, so a key stays in the tab until Disconnect, a refusal or closing the tab.</li>
+</ul>
+<p>Known limits, open until the path is exposed on purpose:</p>
+<ul>
+<li>The key field is <code>type=&quot;password&quot;</code> with <code>autocomplete=&quot;off&quot;</code>. A password manager may still offer to save the key. This was not checked in a real browser.</li>
+<li>The policy has no <code>require-trusted-types-for &#x27;script&#x27;</code> and no report address. The page assigns text only (<code>textContent</code>), and <code>tests/test_console.py</code> fails if <code>innerHTML</code> or <code>insertAdjacentHTML</code> appears.</li>
+<li>A failed request puts the text of the error into the status line unprocessed. For a refused fetch that text comes from the browser, and whether any browser puts a header value in it was not checked.</li>
+</ul>
 <h2 id="where-to-look">Where to look<a class="anchor" href="#where-to-look" aria-label="Link to section: Where to look">#</a></h2>
 <ul>
 <li>Metrics: <code>GET /metrics</code> on the api (Prometheus text format; optional bearer token via
@@ -2147,7 +2331,7 @@ extra) and two environment variables:</p>
 </ul>
 <p>The server exits with an error on stderr if either is missing. Register it with a client
 using the command line below (adjust paths), for example in an <code>mcpServers</code> entry:</p>
-<div class="slab"><div class="rail"><span class="tab static">json</span><button class="tool" type="button" aria-label="Copy code: json block 29" data-copy>Copy</button></div><pre class="code"><code>{
+<div class="slab"><div class="rail"><span class="tab static">json</span><button class="tool" type="button" aria-label="Copy code: json block 31" data-copy>Copy</button></div><pre class="code"><code>{
   &quot;mcpServers&quot;: {
     &quot;sandfort&quot;: {
       &quot;command&quot;: &quot;/path/to/sandfort/.venv/bin/python&quot;,
@@ -2174,7 +2358,7 @@ carries the protocol; logs go to stderr.</p>
       <p>Sandboxes for AI-generated code, on infrastructure you control.</p>
     </div>
     <div><p class="fh" id="footer-product">Product</p><ul aria-labelledby="footer-product"><li><a href="https://sandfort.dev/#agent-loop">Agent loop</a></li><li><a href="https://sandfort.dev/#two-ways">Run it</a></li><li><a href="https://sandfort.dev/#isolation">Isolation</a></li><li><a href="https://sandfort.dev/#governance">Governance</a></li></ul></div>
-    <div><p class="fh" id="footer-developers">Developers</p><ul aria-labelledby="footer-developers"><li><a href="/">API reference</a></li><li><a href="/quickstart">Quickstart</a></li><li><a href="/guide">Connect guide</a></li><li><a href="/operations">Runbook</a></li><li><a href="/security">Security</a></li><li><a href="/isolation-tiers">Isolation tiers</a></li><li><a href="/beta-terms">Beta terms</a></li><li><a href="/release">Releases</a></li><li><a href="/governance">Governance page</a></li><li><a href="/audit-reviewers">Audit for reviewers</a></li><li><a href="https://sandfort.dev/#deploy">Deployment</a></li><li><a href="https://sandfort.dev/#limits">Limits</a></li><li><a href="https://sandfort.dev/#measured">How we measured</a></li></ul></div>
+    <div><p class="fh" id="footer-developers">Developers</p><ul aria-labelledby="footer-developers"><li><a href="/">API reference</a></li><li><a href="/quickstart">Quickstart</a></li><li><a href="/guide">Connect guide</a></li><li><a href="/operations">Runbook</a></li><li><a href="/security">Security</a></li><li><a href="/isolation-tiers">Isolation tiers</a></li><li><a href="/beta-terms">Beta terms</a></li><li><a href="/release">Releases</a></li><li><a href="/governance">Governance page</a></li><li><a href="/audit-reviewers">Audit for reviewers</a></li><li><a href="/sandbox-review-checklist">Sandbox review checklist</a></li><li><a href="https://sandfort.dev/#deploy">Deployment</a></li><li><a href="https://sandfort.dev/#limits">Limits</a></li><li><a href="https://sandfort.dev/#measured">How we measured</a></li></ul></div>
     <div><p class="fh" id="footer-contact">Contact</p><ul aria-labelledby="footer-contact"><li><a data-umami-event="beta_request" data-umami-event-placement="footer" href="mailto:office@sandfort.dev?subject=Sandfort%20beta%20access&amp;body=Team%20%2F%20company%3A%0AWhat%20your%20agent%20runs%3A%0AHosted%20beta%20or%20self-hosted%3A%0AStack%20(Python%2C%20TypeScript%2C%20MCP%2C%20CLI)%3A%0A">Request beta access</a></li><li><a href="mailto:office@sandfort.dev">office@sandfort.dev</a></li></ul></div>
     <div class="legal">
       <span>&#169; 2026 Polygon Consulting doo, Beograd, Serbia</span>

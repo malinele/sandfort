@@ -131,6 +131,10 @@ def redeliver(
     )
 
 
+def _unsealed(stored: str, secret_box: SecretBox | None) -> str:
+    return stored if secret_box is None else secret_box.decrypt(stored)
+
+
 async def _post(
     vetted: VettedUrl,
     headers: dict[str, str],
@@ -167,13 +171,15 @@ async def deliver(
     timeout_s: float = DEFAULT_TIMEOUT_S,
     transport: httpx.AsyncBaseTransport | None = None,
     secret_box: SecretBox | None = None,
+    previous_secret: str | None = None,
 ) -> int:
     """POST ``payload`` signed with the endpoint secret; return the HTTP status.
 
     ``secret_box`` unseals the stored secret right before signing (the plaintext lives only in
-    this frame); without one the stored value is used as is. ``timeout_s`` is the deadline of
-    the whole attempt, URL vetting and its DNS lookup included (see DEADLINE above); running
-    out of it fails the attempt as ``<endpoint id>:TimeoutError``.
+    this frame); without one the stored value is used as is. ``previous_secret`` is the stored
+    (sealed) secret of an open rotation window: it is unsealed the same way and signs second.
+    ``timeout_s`` is the deadline of the whole attempt, URL vetting and its DNS lookup included
+    (see DEADLINE above); running out of it fails the attempt as ``<endpoint id>:TimeoutError``.
     Raises ``DeliveryError`` (see the module docstring) for any failure to get a status.
     """
     failure: str | None = None
@@ -182,9 +188,10 @@ async def deliver(
     try:
         async with asyncio.timeout(timeout_s):  # one deadline: vetting (dns) plus the request
             vetted = await vet_url(endpoint.url)
-            secret = endpoint.secret if secret_box is None else secret_box.decrypt(endpoint.secret)
+            secret = _unsealed(endpoint.secret, secret_box)
+            previous = None if previous_secret is None else _unsealed(previous_secret, secret_box)
             headers = {
-                **sign_headers(secret, message_id, timestamp, payload),
+                **sign_headers(secret, message_id, timestamp, payload, previous_secret=previous),
                 "Content-Type": CONTENT_TYPE,
                 "User-Agent": USER_AGENT,
                 "Host": vetted.host_header,

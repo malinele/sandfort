@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sandfort import __version__
 from sandfort.api.deps import DRIVER_ATTR
 from sandfort.api.docs_pages import install_docs_pages
+from sandfort.api.encoded_path_guard import EncodedPathGuardMiddleware
 from sandfort.api.errors import register_exception_handlers
 from sandfort.api.metrics_auth import require_metrics_token
 from sandfort.api.middleware.auth_failure_limit import install_auth_failure_limit
@@ -40,6 +41,7 @@ from sandfort.api.routes import (
     jobs,
     nodes,
     orgs,
+    sandbox_issues,
     sandbox_logs,
     sandbox_preview,
     sandbox_resize,
@@ -346,8 +348,10 @@ async def metrics_endpoint(request: Request) -> Response:
 def create_worker_app(settings: Settings | None = None) -> FastAPI:
     """The worker-role application: health probes only, background workers in the lifespan."""
     resolved = settings or Settings.from_env()
-    app = FastAPI(title="Sandfort worker", version=__version__, lifespan=_worker_lifespan)
+    nodocs: dict[str, Any] = {"openapi_url": None, "docs_url": None, "redoc_url": None}  # B137
+    app = FastAPI(title="Sandfort worker", version=__version__, lifespan=_worker_lifespan, **nodocs)
     install_services(app, resolved)
+    app.add_middleware(SecurityHeadersMiddleware)  # the same fixed headers as the api role
     app.include_router(health.router)
     return app
 
@@ -418,6 +422,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resolved.auth_failure_limit_per_minute,
             exempt_forwarded_hops=bool(resolved.routing_secret),
         )
+    app.add_middleware(EncodedPathGuardMiddleware)  # B66: before auth and routing, no audit row
     app.add_middleware(TelemetryMiddleware, tracer=getattr(app.state, TRACER_ATTR))
     app.add_middleware(RequestIdMiddleware)
     # Outermost user middleware, but an unhandled exception's 500 is built by Starlette's
@@ -430,6 +435,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(sandboxes.router)
     app.include_router(sandbox_logs.router)
     app.include_router(sandbox_preview.router)
+    app.include_router(sandbox_issues.router)
     app.include_router(sandbox_resize.router)
     # process, fs, sessions, git and pty (REST and the /pty/{id}/connect websocket), with the
     # shared activity-touch dependency attached once at the aggregate router.

@@ -33,6 +33,7 @@ class CreateSandboxCommand:
     isolation: str | None = None  # isolation tier (``domain.isolation``); None = the default
     # per-host TLS rules (design 4.4); None: created without egress_tls. Last: positions stay.
     egress_tls: tuple[EgressTlsRule, ...] | None = None
+    snapshot_only: bool = False  # B61: a snapshot name that matches no snapshot is a 404
 
 
 class StandbyClaimer(Protocol):

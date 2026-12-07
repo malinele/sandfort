@@ -18,7 +18,10 @@ def egress_reminting(settings: Settings) -> EgressReminting | None:
     if not (settings.egress_proxy_address and settings.egress_secret):
         return None
     return EgressReminting(
-        settings.egress_proxy_address, settings.egress_secret, settings.egress_token_ttl_s
+        settings.egress_proxy_address,
+        settings.egress_secret,
+        settings.egress_token_ttl_s,
+        settings.egress_tls_secret,
     )
 
 

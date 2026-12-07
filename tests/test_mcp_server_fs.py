@@ -3,6 +3,8 @@
 import base64
 import json
 import sys
+import tomllib
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,11 +15,14 @@ sys.path.insert(0, str(ROOT / "sdk" / "python" / "src"))
 sys.path.insert(0, str(ROOT / "mcp_server"))
 
 import pytest  # noqa: E402
+from packaging.requirements import Requirement  # noqa: E402
+from packaging.version import Version  # noqa: E402
 
 pytest.importorskip("mcp.server.mcpserver")
 
 import sandfort_mcp  # noqa: E402
-from sandfort_sdk import ApiError  # noqa: E402
+from sandfort_sdk import ApiError, InvalidResponseError  # noqa: E402
+from sandfort_sdk._bounded_read import read_limited  # noqa: E402
 
 MODIFIED = datetime(2026, 11, 23, 12, 30, 15, tzinfo=UTC)
 MODIFIED_ISO = "2026-11-23T12:30:15+00:00"
@@ -44,6 +49,9 @@ class StubFs:
         self.entries: tuple[SimpleNamespace, ...] = ()
         self.stat_entry: SimpleNamespace = entry()
         self.data = b""
+        # False keeps the after-read length check reachable: a fake that ignores the cap.
+        self.enforce_cap = False
+        self.caps: list[int | None] = []
 
     def list_dir(self, path: str = "/") -> SimpleNamespace:
         self._calls.append(("list_dir", path))
@@ -65,8 +73,11 @@ class StubFs:
         self._calls.append(("upload", (path, data, overwrite)))
         return SimpleNamespace(path=path, size_bytes=len(data))
 
-    def read_bytes(self, path: str) -> bytes:
+    def read_bytes(self, path: str, *, max_bytes: int | None = None) -> bytes:
         self._calls.append(("read", path))
+        self.caps.append(max_bytes)
+        if self.enforce_cap and max_bytes is not None and len(self.data) > max_bytes:
+            raise InvalidResponseError(f"{path!r} is larger than max_bytes ({max_bytes})")
         return self.data
 
 
@@ -290,3 +301,99 @@ def test_sdk_errors_surface_as_readable_strings(stub: StubClient, call: Any) -> 
     stub.error = ApiError("sandbox not found", code="NOT_FOUND", status_code=404)
 
     assert call() == "error: sandbox not found"
+
+
+# --- B126: the download is capped at the source (round 116) -----------------------------------
+
+OVER_LIMIT = "error: /big is over the 1 MiB limit; not returned"
+ONE_MIB = 1024 * 1024
+DOWNLOADS = [
+    pytest.param(lambda: sandfort_mcp.download_text_file("sbx_1", "/big"), id="text"),
+    pytest.param(lambda: sandfort_mcp.download_binary_file("sbx_1", "/big"), id="binary"),
+]
+
+
+@pytest.mark.parametrize("call", DOWNLOADS)
+def test_downloads_pass_the_one_mebibyte_cap(stub: StubClient, call: Any) -> None:
+    stub.fs.data = b"ok"
+
+    call()
+
+    assert stub.fs.caps == [ONE_MIB]
+
+
+@pytest.mark.parametrize("call", DOWNLOADS)
+def test_over_limit_read_has_no_byte_count(stub: StubClient, call: Any) -> None:
+    stub.fs.enforce_cap = True
+    stub.fs.data = b"x" * (ONE_MIB + 1)
+
+    assert call() == OVER_LIMIT
+
+
+@pytest.mark.parametrize("call", DOWNLOADS)
+def test_exactly_one_mebibyte_still_downloads(stub: StubClient, call: Any) -> None:
+    stub.fs.enforce_cap = True
+    stub.fs.data = b"x" * ONE_MIB
+
+    out = call()
+
+    assert not out.startswith("error:")
+
+
+class EndlessStream:
+    """A download that never ends: counts the bytes handed out."""
+
+    chunk = 1000
+
+    def __init__(self) -> None:
+        self.handed_out = 0
+        self.closed = False
+
+    def __enter__(self) -> "EndlessStream":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.closed = True
+
+    def __iter__(self) -> Iterator[bytes]:
+        while True:
+            self.handed_out += self.chunk
+            yield b"x" * self.chunk
+
+
+@pytest.mark.parametrize("call", DOWNLOADS)
+def test_endless_stream_stops_at_limit_plus_one_chunk(
+    stub: StubClient, monkeypatch: pytest.MonkeyPatch, call: Any
+) -> None:
+    stream = EndlessStream()
+
+    def read_bytes(path: str, *, max_bytes: int | None = None) -> bytes:
+        return read_limited(stream, path, max_bytes)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(stub.fs, "read_bytes", read_bytes)
+
+    assert call() == OVER_LIMIT
+    assert ONE_MIB < stream.handed_out <= ONE_MIB + EndlessStream.chunk
+    assert stream.closed
+
+
+@pytest.mark.parametrize("call", DOWNLOADS)
+def test_other_invalid_response_errors_keep_their_own_text(stub: StubClient, call: Any) -> None:
+    def read_bytes(path: str, *, max_bytes: int | None = None) -> bytes:
+        raise InvalidResponseError("server ignored the range")
+
+    stub.fs.read_bytes = read_bytes  # type: ignore[method-assign]
+
+    assert call() == "error: server ignored the range"
+
+
+def test_package_and_readme_describe_the_read_cap() -> None:
+    pyproject = tomllib.loads((ROOT / "mcp_server" / "pyproject.toml").read_text())
+    requirements = [Requirement(t) for t in pyproject["project"]["dependencies"]]
+    sdk = next(r for r in requirements if r.name == "sandfort-sdk")
+    floors = [Version(spec.version) for spec in sdk.specifier if spec.operator == ">="]
+
+    assert floors
+    assert max(floors) >= Version("0.1.0b95")
+    assert pyproject["project"]["version"] == "0.1.3"
+    assert "stopped while it is read" in (ROOT / "mcp_server" / "README.md").read_text()

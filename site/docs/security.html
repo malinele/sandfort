@@ -32,7 +32,7 @@
       href="mailto:office@sandfort.dev?subject=Sandfort%20beta%20access&amp;body=Team%20%2F%20company%3A%0AWhat%20your%20agent%20runs%3A%0AHosted%20beta%20or%20self-hosted%3A%0AStack%20(Python%2C%20TypeScript%2C%20MCP%2C%20CLI)%3A%0A">Request beta access</a>
   </div>
 </header>
-<div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations">Runbook</a><a href="/security" aria-current="page">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a></nav></div>
+<div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations">Runbook</a><a href="/security" aria-current="page">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a><a href="/sandbox-review-checklist">Sandbox review checklist</a></nav></div>
 <main id="main">
 <div class="frame"><div class="doc has-toc">
 <details class="toc"><summary>On this page</summary><ul><li><a href="#1-threat-model-summary">1. Threat model summary</a></li><li><a href="#2-sandbox-isolation-as-configured-by-the-docker-driver">2. Sandbox isolation as configured by the Docker driver</a><ul><li><a href="#network">Network</a></li><li><a href="#image-build-runtime">Image build runtime</a></li></ul></li><li><a href="#3-what-is-outside-the-sandbox-boundary">3. What is outside the sandbox boundary</a><ul><li><a href="#preview-content">Preview content</a></li></ul></li><li><a href="#4-control-plane">4. Control plane</a></li><li><a href="#5-audit-and-tamper-evidence">5. Audit and tamper evidence</a></li><li><a href="#6-operational-hardening-checklist">6. Operational hardening checklist</a></li><li><a href="#7-reporting-a-vulnerability">7. Reporting a vulnerability</a></li></ul></details>
@@ -43,6 +43,9 @@ checked against the server source, <code>docs/architecture.md</code>, [operation
 Where a protection does not exist, the same section says so. Sandfort is version <code>0.1.0</code>
 and has no production references; read this page as a description of the code, not as an
 assurance.</p>
+<p>For a reviewer who works from a list of questions, <a href="https://docs.sandfort.dev/sandbox-review-checklist">the sandbox review
+checklist</a> answers seven groups of
+them with one repository path each and states the losses in the open.</p>
 <p>Paths such as <code>docs/architecture.md</code>, <code>SECURITY.md</code> and <code>deploy/</code> are repository paths, not
 published pages: read them in the source repository, the docs site does not serve them.</p>
 <h2 id="1-threat-model-summary">1. Threat model summary<a class="anchor" href="#1-threat-model-summary" aria-label="Link to section: 1. Threat model summary">#</a></h2>
@@ -194,18 +197,31 @@ jobs (multi-node), an allowlisted create goes only to nodes whose heartbeat repo
 egress stack. Jobs mode has no reset, so the egress token is not refreshed there: an
 allowlisted jobs sandbox that outlives <code>SANDFORT_EGRESS_TOKEN_TTL_S</code> (7 days by default)
 loses egress. A host listed in <code>egress_tls</code> is refused with 403 by a proxy of round 114 or
-later, but no proxy terminates TLS yet and the refusal compares the CONNECT name only, so
-another admitted name (a domain rule or another host entry), a CIDR rule or an IP-literal
-CONNECT, or a different SNI or Host inside an opaque tunnel can reach the same server and is
-not refused.</li>
+later that runs without <code>SANDFORT_EGRESS_TLS_SECRET</code>, which is every released proxy: the
+operations guide says not to set that secret on the proxy until phase 1h. A proxy started
+with the secret (round 115 code, not enabled on any released deployment) runs the TLS bridge
+for those hosts instead. There the client SNI must name the CONNECT host, and each request
+inside the tunnel must carry a <code>Host</code> header (and an absolute-form target, if it uses one)
+naming the CONNECT host and port and fit the entry&#x27;s methods and path prefixes, or it is
+answered 400 or 403 and the tunnel closes. A body on GET, HEAD or OPTIONS and a <code>Forwarded</code>
+or <code>X-Forwarded-Host</code> header are refused there too, and so are method override headers
+(<code>X-HTTP-Method-Override</code>, <code>X-HTTP-Method</code>, <code>X-Method-Override</code>) when the entry lists methods
+and <code>X-Original-URL</code> or <code>X-Rewrite-URL</code> when it lists path prefixes. A method or path carried
+in the query or the body, and a POST, PUT, PATCH or DELETE body that the host reads as a
+second request, are up to the host and not checked. For every other entry, and for an <code>egress_tls</code> host
+on a proxy without the secret, the check compares the CONNECT name only, so another admitted
+name (a domain rule or another host entry), a CIDR rule or an IP-literal CONNECT, or a
+different SNI or Host inside an opaque tunnel can reach the same server and is not refused.</li>
 </ul>
 <p>Limits of the network controls, stated in <code>deploy/host-setup.sh</code> and [operations]:</p>
 <ul>
 <li>The script supports Linux hosts with the iptables backend and a <code>DOCKER-USER</code> chain. It
 refuses to run elsewhere, and Docker&#x27;s nftables firewall backend is not supported. Docker
 Desktop is out of scope.</li>
-<li>The server cannot observe the rules. <code>prod</code> relies on the operator setting
-<code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code> after running the script. Setting it without running
+<li>The server cannot read the rules, but in <code>prod</code> its egress probe tests them at startup
+(a canary container on each managed network tries to get out) and refuses to start when a
+target is reachable. <code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code> turns that refusal into a logged
+warning, and it is required only when the probe is switched off. Setting it without running
 the script removes the protection while passing the check.</li>
 <li>IPv6 is filtered only for <code>fe80::/10</code> and <code>fc00::/7</code>, and only if <code>ip6tables</code> exists.
 Public IPv6 destinations are not filtered.</li>
@@ -303,19 +319,68 @@ The same listing refuses a <code>remote.&lt;name&gt;.fetch</code> that is not th
 <code>refs/heads/&lt;n&gt;</code> to <code>refs/remotes/&lt;name&gt;/&lt;n&gt;</code> (git 2.56 and newer update a remote&#x27;s
 tracking ref through it during a push), without echoing the value, as a snapshot check
 that a process still running in the sandbox can outdate and that does not guard an
-uncredentialed push (round 114, B130). It does not cover a second remote whose url
-equals <code>remote_url</code> and whose own tracking ref the sandbox turned into a symref: the
-server deletes only the tracking ref of the remote the caller named, so a git 2.56 push
-can still move another local branch that way (open, B132, found in the round 114 review).</li>
+uncredentialed push (round 114, B130). After that check, and before the remote call, a
+credentialed push or pull also sweeps the other remotes (round 116, B132). With
+<code>git update-ref --no-deref -d</code>, so never through a symref, the server deletes
+<code>refs/remotes/&lt;y&gt;/&lt;branch&gt;</code> of every other configured remote <code>y</code> whose <code>url</code> or
+<code>pushurl</code> may name the same repository as <code>remote_url</code>, and every symbolic ref under
+<code>refs/remotes/</code> that <code>git for-each-ref</code> lists. That includes a remote&#x27;s <code>HEAD</code>
+(<code>refs/remotes/origin/HEAD</code> after a clone), which <code>git remote set-head &lt;remote&gt; &lt;branch&gt;</code>
+puts back. A remote name that starts with <code>-</code> or <code>+</code>, or that is itself <code>refs/&lt;x&gt;</code> or
+<code>HEAD</code>, is swept like any other, because git accepts it and the delete argument always
+starts with <code>refs/remotes/</code>. The matching remotes&#x27; refs are deleted by name, so a
+dangling symref there goes too, although <code>git for-each-ref</code> does not list a symref whose
+target is missing. This match is looser than the bound-url check on purpose: host case,
+a default port, userinfo, a query, a fragment, path case, trailing slashes and a <code>.git</code>
+suffix are ignored, because deleting one tracking ref too many only costs a refetch. More
+than 16 matching remotes, more than 64 symbolic refs under <code>refs/remotes/</code>, a ref listing
+cut by the output cap, a matching remote name that is not valid UTF-8, or a ref listing
+that is not valid UTF-8 answer 422 with field <code>remote_url</code> before anything is deleted.
+So a second remote with the pushed
+url and a symref planted under its own <code>refs/remotes/&lt;y&gt;/</code> can no longer make a git 2.56
+push move another local branch. Two limits stay. An uncredentialed push or pull with
+<code>remote_url</code> lists no config and runs no sweep. A process still running in the sandbox
+can plant a symref again between the sweep and the remote call (the live-process class,
+B13).</li>
+<li><strong><code>credential.allowed_host</code> names the one host the credential may be used for.</strong> The
+field is optional (round 116, B87). It is <code>host</code> or <code>host:port</code>, ASCII only, at most 255
+characters, with no scheme, userinfo, path or whitespace (422 on the field otherwise).
+When it is set, the clone <code>url</code>, or the push or pull <code>remote_url</code>, must name that host
+and port, or the call answers 422 <code>VALIDATION_ERROR</code> located at
+<code>credential.allowed_host</code>, before anything runs in the sandbox. Host names compare
+without regard to case, and the url scheme&#x27;s default port is left out on both sides, so
+<code>git.example.com:443</code> equals <code>git.example.com</code> for an https url and
+<code>git.example.com:8443</code> does not. A url whose host the server cannot read plainly (not
+ASCII, a backslash or a second <code>@</code> in the authority, an <code>@</code> after a <code>?</code> or <code>#</code> before
+the first <code>/</code>, an scp-like <code>user@host:path</code>) never matches. The url git is given ends
+its userinfo at the first <code>/</code>, <code>?</code> or <code>#</code> as well, so it names the host the check read. The answer echoes neither the token nor the url. The check is for a caller
+that builds the url from untrusted input, for example from an agent&#x27;s output, and takes
+the token from elsewhere. It compares the url in the request only. It does not stop code
+in the sandbox from reading the token during the call, as described above, and for a
+push or pull it adds a host check in front of the remote check, which already binds the
+call to <code>remote_url</code>. Without the field nothing changes.</li>
 <li><strong>With <code>remote_url</code> the refs are explicit.</strong> A push or pull that carries <code>remote_url</code>
 must also name <code>branch</code>, a plain branch name (422 with field <code>branch</code> otherwise, also
 for a refspec, a full ref or <code>HEAD</code>). The name is looked up under <code>refs/heads/</code> only,
 so a tag name fails with 409. A push sends <code>refs/heads/&lt;branch&gt;:refs/heads/&lt;branch&gt;</code>.
 After the helper is removed the server runs
 <code>git update-ref --no-deref refs/remotes/&lt;remote&gt;/&lt;branch&gt; refs/heads/&lt;branch&gt;</code>, so
-<code>git/status</code> counts against the pushed commit. A pull fetches
-<code>+refs/heads/&lt;branch&gt;:refs/remotes/&lt;remote&gt;/&lt;branch&gt;</code> and then merges it into the
-current branch, or rebases onto it when the repository sets <code>pull.rebase</code>. The
+<code>git/status</code> counts against the pushed commit. A pull with a credential runs in two
+steps (round 115, B97b). Under the helper the server runs <code>git fetch</code> of
+<code>+refs/heads/&lt;branch&gt;:refs/remotes/&lt;remote&gt;/&lt;branch&gt;</code>, with the same pins, url and
+<code>--no-recurse-submodules</code> as the single <code>git pull</code> before it, which also writes
+<code>FETCH_HEAD</code>. After the helper is removed it merges <code>FETCH_HEAD</code> into the current
+branch, or rebases onto it, the way <code>git pull</code> decides: <code>branch.&lt;current branch&gt;.rebase</code>
+before <code>pull.rebase</code>, then <code>pull.ff</code>, and when neither a rebase key nor <code>pull.ff</code> is set,
+git&#x27;s own refusal of a diverged history (409, <code>exit_code</code> 128, nothing merged). An
+unborn branch takes the fetched commit, whatever the config, as <code>git pull</code> does. That
+step runs with the hardening pins and no <code>GIT_ASKPASS</code>, and without a proxy, also on a
+sandbox with an <code>egress_allowlist</code>. So the merge or rebase, <code>filter.*</code> drivers (Git
+LFS included), merge drivers and anything else git runs in that step run with the
+helper already removed, and a private Git LFS endpoint answers the smudge with an
+error. A value of <code>pull.rebase</code>, <code>branch.&lt;name&gt;.rebase</code> or <code>pull.ff</code> that git does not
+accept answers 422, before the helper exists when git would refuse it whatever branch
+is checked out. A pull without a credential is still one <code>git pull</code>. The
 repository&#x27;s <code>push.default</code> and the current branch&#x27;s upstream no longer choose which
 branch such a call pushes or merges. Repository config cannot add to a push either:
 <code>push.followTags</code> is pinned to <code>false</code> and <code>push.pushOption</code> to empty (an empty value
@@ -366,8 +431,10 @@ path (git prompts with the path it was redirected to). A host that redirects a u
 without <code>.git</code> to the url with <code>.git</code> (GitLab does) is such a case: give <code>remote_url</code>
 the url with the suffix. The helper also answers the Git LFS endpoint of the bound
 repository, <code>&lt;path&gt;/info/lfs</code> (and <code>&lt;path&gt;.git/info/lfs</code> when the bound path has no
-<code>.git</code> suffix), because git-lfs asks for the credential of that endpoint during the
-smudge step of a pull. It is the same repository, so nothing else is answered. For a clone it also answers
+<code>.git</code> suffix), because git-lfs asked for the credential of that endpoint during the
+smudge step of a pull (round 113). Since round 115 that step runs after the helper is
+removed, so a pull no longer reaches this answer. It is the same repository, so nothing
+else is answered. For a clone it also answers
 for the username written in the clone url. A url rewrite, proxy, TLS or transport
 setting, a bundle uri, or a command-running key listed here (config-based hooks
 included), written into the repository, submodule or template config before the call
@@ -395,10 +462,20 @@ rewrite: the <code>git</code> binary, the programs in its exec path (for example
 refused or pinned, because repositories that use Git LFS set them. A
 <code>filter.&lt;name&gt;.smudge</code>, <code>.clean</code> or <code>.process</code> command in the repository config,
 applied through any attributes source (<code>.gitattributes</code>, <code>.git/info/attributes</code>, a
-file named by <code>core.attributesFile</code>, <code>attr.tree</code> or <code>GIT_ATTR_SOURCE</code>), therefore runs during a pull (merge, rebase or checkout) as the
-sandbox user with the helper in reach, and can send the token to any host the sandbox
-reaches. No process has to keep running in the sandbox for this: config and an
-attributes file written before the call are enough. A clone runs no filter, since it
+file named by <code>core.attributesFile</code>, <code>attr.tree</code> or <code>GIT_ATTR_SOURCE</code>), therefore runs
+during a pull (merge, rebase or checkout) as the sandbox user. Since round 115 (B97b) a
+credentialed pull is two steps: the fetch runs under the helper, and the merge or rebase
+runs after the helper is removed. So <code>filter.*</code> commands, the Git LFS smudge included,
+run without the credential, and an LFS object behind an endpoint that needs the token
+fails the pull with git&#x27;s error (409). A diverged history with none of
+<code>branch.&lt;current&gt;.rebase</code>, <code>pull.rebase</code> or <code>pull.ff</code> set answers 409 with <code>exit_code</code>
+128 after the fetch has run, as <code>git pull</code> does. Before round 115 the filter had the
+helper in reach, and config and an attributes file written before the call were enough
+to send the token to any host the sandbox reaches. The red-team case for it
+(<code>filter_smudge</code>) passes since then (round 116, B69, in
+<code>tests/test_toolbox_git_redteam_r110.py</code>). A process that keeps running in the sandbox
+during the fetch can still reach the helper, as described above. A clone runs no
+filter, since it
 reads no config. Environment names that are not cleared still apply: <code>GIT_SSL_CAINFO</code>
 and <code>GIT_SSL_CAPATH</code>. <code>PATH</code>, <code>LD_PRELOAD</code>, <code>LD_LIBRARY_PATH</code> and <code>LD_AUDIT</code> from the
 image <code>ENV</code> or the create env no longer apply, see the previous item, but a root sandbox
@@ -596,8 +673,14 @@ counts those failures unless <code>SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE</code>
 so behind a proxy it needs <code>SANDFORT_FORWARDED_ALLOW_IPS</code> set to that proxy, or one client
 locks out every client behind the same proxy. A caller whose peer address uvicorn trusts for
 <code>X-Forwarded-For</code> (every peer under <code>*</code>) can set its own forwarded address and is not held
-by it, and a caller with many addresses (an IPv6 prefix, for example) gets a fresh count on
-each. Requests already in flight when an address reaches the limit still run.
+by it. An IPv6 client counts as its /64 (an IPv6 address that carries an IPv4 address as that
+IPv4 address, an address in the local-use prefix <code>64:ff9b:1::/48</code> as itself), so a caller
+rotating addresses inside one /64 shares one count, while a caller with many /64 prefixes or
+many IPv4 addresses gets a fresh count on each. A block refuses every request that carries an
+<code>Authorization</code> header from the key, a valid key included, so any host in the same /64 (an
+instance in one cloud subnet, a pod on one node) can keep the others refused without holding
+a credential: leave the limit off, or put it at the edge, when clients share a /64. The counts
+are per api process. Requests already in flight when an address reaches the limit still run.
 Keys carry 256 random bits, so the limit is about load on the key lookup path, not about
 guessing a key.</li>
 </ul>
@@ -620,9 +703,13 @@ valid JSON, a <code>RATE_LIMITED</code> 429, and a missing, malformed or unknown
 page). A call that fails after it was accepted adds a failure row (<code>sandbox.failed</code>,
 <code>sandbox.reset_failed</code>). Read (<code>GET</code>) calls write no rows, except the few that read sandbox
 content and the reads of the audit log (<code>audit.exported</code> for each export, <code>audit.read</code> at most
-once per key and route per hour, see the governance page). Details are redacted: no request bodies, and <code>command</code>, <code>args</code>, <code>cmd</code>, <code>stdin</code>, <code>code</code>
+once per key and route per hour for a list, a verify or a listing of the issue reports of a
+sandbox, see the governance page). Details are redacted: no request bodies, and <code>command</code>, <code>args</code>, <code>cmd</code>, <code>code</code>
 and <code>token</code> keep only an unsalted <code>redacted-sha256:</code> digest and the byte length, so a guessable
-value can be confirmed by hashing a guess. Credentials are dropped. A row also stores the
+value can be confirmed by hashing a guess. Since round 119 (B192) <code>stdin</code>, and the <code>args</code> of a
+code run for an organization in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>, keep a digest keyed with a key
+derived from <code>SANDFORT_AUDIT_CHAIN_KEY</code> and the organization, plus the byte length, or the byte
+length alone without that key (limits on the governance page). Credentials are dropped. A row also stores the
 client <code>ip</code> and <code>user_agent</code>; both are
 stored unhashed and are not part of the hash, so they are readable by anyone with <code>audit:read</code>.
 The full list of actions and the exceptions are on
@@ -727,7 +814,7 @@ certificate and no third-party penetration test.</p>
       <p>Sandboxes for AI-generated code, on infrastructure you control.</p>
     </div>
     <div><p class="fh" id="footer-product">Product</p><ul aria-labelledby="footer-product"><li><a href="https://sandfort.dev/#agent-loop">Agent loop</a></li><li><a href="https://sandfort.dev/#two-ways">Run it</a></li><li><a href="https://sandfort.dev/#isolation">Isolation</a></li><li><a href="https://sandfort.dev/#governance">Governance</a></li></ul></div>
-    <div><p class="fh" id="footer-developers">Developers</p><ul aria-labelledby="footer-developers"><li><a href="/">API reference</a></li><li><a href="/quickstart">Quickstart</a></li><li><a href="/guide">Connect guide</a></li><li><a href="/operations">Runbook</a></li><li><a href="/security">Security</a></li><li><a href="/isolation-tiers">Isolation tiers</a></li><li><a href="/beta-terms">Beta terms</a></li><li><a href="/release">Releases</a></li><li><a href="/governance">Governance page</a></li><li><a href="/audit-reviewers">Audit for reviewers</a></li><li><a href="https://sandfort.dev/#deploy">Deployment</a></li><li><a href="https://sandfort.dev/#limits">Limits</a></li><li><a href="https://sandfort.dev/#measured">How we measured</a></li></ul></div>
+    <div><p class="fh" id="footer-developers">Developers</p><ul aria-labelledby="footer-developers"><li><a href="/">API reference</a></li><li><a href="/quickstart">Quickstart</a></li><li><a href="/guide">Connect guide</a></li><li><a href="/operations">Runbook</a></li><li><a href="/security">Security</a></li><li><a href="/isolation-tiers">Isolation tiers</a></li><li><a href="/beta-terms">Beta terms</a></li><li><a href="/release">Releases</a></li><li><a href="/governance">Governance page</a></li><li><a href="/audit-reviewers">Audit for reviewers</a></li><li><a href="/sandbox-review-checklist">Sandbox review checklist</a></li><li><a href="https://sandfort.dev/#deploy">Deployment</a></li><li><a href="https://sandfort.dev/#limits">Limits</a></li><li><a href="https://sandfort.dev/#measured">How we measured</a></li></ul></div>
     <div><p class="fh" id="footer-contact">Contact</p><ul aria-labelledby="footer-contact"><li><a data-umami-event="beta_request" data-umami-event-placement="footer" href="mailto:office@sandfort.dev?subject=Sandfort%20beta%20access&amp;body=Team%20%2F%20company%3A%0AWhat%20your%20agent%20runs%3A%0AHosted%20beta%20or%20self-hosted%3A%0AStack%20(Python%2C%20TypeScript%2C%20MCP%2C%20CLI)%3A%0A">Request beta access</a></li><li><a href="mailto:office@sandfort.dev">office@sandfort.dev</a></li></ul></div>
     <div class="legal">
       <span>&#169; 2026 Polygon Consulting doo, Beograd, Serbia</span>

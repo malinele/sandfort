@@ -8,7 +8,9 @@ from typing import Annotated, Any
 import typer
 from sandfort_sdk import VolumeInfo
 
+from sandfort_cli.atomic_write import plan_target
 from sandfort_cli.config import open_client
+from sandfort_cli.export_file import export_to_target
 from sandfort_cli.output import (
     LABELS_FIELD,
     AppState,
@@ -223,11 +225,14 @@ def export(
         str,
         typer.Option(OUTPUT_OPTION, "-o", metavar="PATH", help="File to write the .tar.gz to."),
     ],
+    force: Annotated[bool, typer.Option("--force", help="Overwrite an existing -o file.")] = False,
 ) -> None:
     """Download a volume's files as a gzipped tar.
 
     A volume a running sandbox mounts can be exported, but the archive is then not a
-    point-in-time copy. With --json: id, path and bytes written.
+    point-in-time copy. With --json: id, path and bytes written. An existing -o file is kept
+    and the command fails (exit 1) before any request unless --force is given. A file that
+    appears at -o during the download is kept too (exit 1).
     """
     reject_empty_name(volume_id, VOLUME_ID_METAVAR)
     # Taken as text: typer would turn an empty path into ".", which is never a file to write.
@@ -235,9 +240,13 @@ def export(
     output = Path(output_text)
     state = app_state(ctx)
     with cli_errors(), open_client() as client:
+        # Before any request: an existing file needs --force.
+        target = plan_target(output, force=force)
         resolved = volume_id_for_ref(client, volume_id, VOLUME_ID_METAVAR)
         try:
-            written = client.volumes.export(resolved, output)
+            written = export_to_target(
+                target, lambda path: client.volumes.export(resolved, path), force=force
+            )
         except OSError as exc:
             raise CliError(f"cannot write {output}: {exc.strerror or exc}") from None
         if state.json_output:

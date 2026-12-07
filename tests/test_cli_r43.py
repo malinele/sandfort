@@ -205,7 +205,7 @@ def test_sync_sdk_without_status_sends_no_query() -> None:
     assert seen[0].url.query == b""
 
 
-@pytest.mark.parametrize("status", ["bogus", "expired", "", "ACTIVE"])
+@pytest.mark.parametrize("status", ["bogus", "", "ACTIVE"])
 def test_sync_sdk_rejects_other_strings_before_any_request(status: str) -> None:
     seen: list[httpx.Request] = []
 
@@ -215,7 +215,7 @@ def test_sync_sdk_rejects_other_strings_before_any_request(status: str) -> None:
     assert seen == []
 
 
-@pytest.mark.parametrize("status", ["active", "revoked"])
+@pytest.mark.parametrize("status", ["active", "expired", "revoked"])
 def test_async_sdk_forwards_the_status_filter(status: str) -> None:
     seen: list[httpx.Request] = []
 
@@ -229,7 +229,7 @@ def test_async_sdk_forwards_the_status_filter(status: str) -> None:
     assert seen[0].url.params["status"] == status
 
 
-@pytest.mark.parametrize("status", ["bogus", "expired", ""])
+@pytest.mark.parametrize("status", ["bogus", ""])
 def test_async_sdk_rejects_other_strings_before_any_request(status: str) -> None:
     seen: list[httpx.Request] = []
 

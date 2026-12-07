@@ -14,7 +14,7 @@ import binascii
 import hmac
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sandfort.egress.relay import Deny, auth_required
 from sandfort.egress.tokens import (
@@ -125,4 +125,25 @@ def note_legacy(
         )
 
 
-__all__ = ["Deny", "EgressCredential", "authenticate", "note_legacy"]
+def authenticate_connect(
+    secret: str,
+    header: str | None,
+    noted: set[str],
+    *,
+    max_lifetime_s: int | None,
+    cutover: datetime | None,
+) -> EgressCredential:
+    """The CONNECT credential step of the proxy: ``authenticate`` now, then ``note_legacy``.
+
+    ``noted`` is the proxy's once-per-sandbox set of legacy-token notes. Moved out of
+    ``EgressProxy._authenticate`` (round 115) so ``proxy.py`` has room for TLS termination.
+    """
+    now = datetime.now(UTC)
+    credential = authenticate(
+        secret, header, now=now, max_lifetime_s=max_lifetime_s, legacy_before=cutover
+    )
+    note_legacy(noted, credential, now, max_lifetime_s=max_lifetime_s, cutover=cutover)
+    return credential
+
+
+__all__ = ["Deny", "EgressCredential", "authenticate", "authenticate_connect", "note_legacy"]

@@ -93,9 +93,8 @@
 # Connection cap. SANDFORT-CONNCAP (deploy/egress-conn-cap.sh, sourced like the DNS sink file)
 # rejects a new flow from a sandbox address on sf-br0 once it holds SF_SANDBOX_CONN_LIMIT tracked
 # flows (default 512, 1 to 100000, 0 = off, read from the environment only). One rule per family
-# sits in SANDFORT-EGRESS before the final RETURN, keyed by the sandbox address (TCP, UDP and
-# ICMP together, IPv4 and IPv6 apart). A probe chain checks xt_connlimit, xt_limit and xt_LOG
-# before any flush and stops with the fix. sf-br0 only: docker0 builds and sf-br1 are not covered.
+# sits in SANDFORT-EGRESS before the final RETURN, keyed by the sandbox address. A probe chain
+# checks the kernel modules first. SF_BUILD_CONN_LIMIT, SF_ALLOWLIST_CONN_LIMIT: docker0, sf-br1.
 #
 # Atomic load. Every chain this script owns is declared in one ruleset per family: SANDFORT-EGRESS,
 # SANDFORT-EGRESS-BUILD, SANDFORT-CONNCAP, SANDFORT-HOST-GUARD, SANDFORT-EGRESS-PROXY and
@@ -568,7 +567,7 @@ build_egress_chain() {
     for range in $BLOCKED_SPECIAL_RANGES $PRIVATE_RANGES; do
         rs_rule iptables "$chain" -d "$range" -j REJECT --reject-with icmp-admin-prohibited
     done
-    if [ "$chain" = "$EGRESS_CHAIN" ]; then add_conn_cap iptables "$chain" 32; fi
+    add_conn_cap iptables "$chain" 32
     rs_rule iptables "$chain" -j RETURN
 }
 
@@ -613,6 +612,7 @@ build_host_chain() {
 build_proxy_chain() {
     rs_chain iptables "$PROXY_CHAIN"
     rs_rule iptables "$PROXY_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    add_conn_cap iptables "$PROXY_CHAIN" 32
     rs_rule iptables "$PROXY_CHAIN" -p tcp -d "$EGRESS_PROXY" --dport "$EGRESS_PROXY_PORT" \
         -j RETURN
     rs_rule iptables "$PROXY_CHAIN" -j REJECT --reject-with icmp-admin-prohibited
@@ -622,6 +622,7 @@ build_proxy_chain() {
 build_proxy_host_chain() {
     rs_chain iptables "$PROXY_HOST_CHAIN"
     rs_rule iptables "$PROXY_HOST_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    add_conn_cap iptables "$PROXY_HOST_CHAIN" 32
     rs_rule iptables "$PROXY_HOST_CHAIN" -p tcp -d "$EGRESS_PROXY" --dport "$EGRESS_PROXY_PORT" \
         -j RETURN
     add_dns_sink_exception "$PROXY_HOST_CHAIN"
@@ -632,6 +633,7 @@ build_proxy_chain_v6() {
     command -v ip6tables >/dev/null 2>&1 || return 0
     rs_chain ip6tables "$PROXY_CHAIN"
     rs_rule ip6tables "$PROXY_CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    add_conn_cap ip6tables "$PROXY_CHAIN" 128
     rs_rule ip6tables "$PROXY_CHAIN" -j REJECT --reject-with icmp6-adm-prohibited
 }
 
@@ -693,6 +695,7 @@ main() {
     iface="$(bridge_interface "$NETWORK" "$BRIDGE_IFACE")"
     SANDBOX_IFACE="$iface"
     egress_iface="$(bridge_interface "$EGRESS_NETWORK" "$EGRESS_BRIDGE_IFACE")"
+    ALLOWLIST_IFACE="$egress_iface"
     require_interface "$iface"
     require_interface "$egress_iface"
     if [ -n "$DEFAULT_BRIDGE_IFACE" ]; then

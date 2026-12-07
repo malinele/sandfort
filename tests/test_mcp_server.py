@@ -26,7 +26,7 @@ class StubFs:
     def upload_file(self, path: str, data: bytes) -> None:
         self._calls.append(("upload", (path, data)))
 
-    def read_bytes(self, path: str) -> bytes:
+    def read_bytes(self, path: str, *, max_bytes: int | None = None) -> bytes:
         self._calls.append(("read", path))
         return self._data
 

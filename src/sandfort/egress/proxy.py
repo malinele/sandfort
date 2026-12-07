@@ -28,8 +28,9 @@ repeated denies once per interval (``sandfort.egress.deny_log``). Every decision
 with bounded labels (``sandfort.egress.metrics``), served on loopback only when configured
 (``sandfort.egress.metrics_listener``) and counted per verified sandbox in an in-memory tally
 (``sandfort.egress.summary``, nothing is reported yet). The dial, the 200 and relay, the deny and
-drop answers and the release of slots are in ``sandfort.egress.after_admission``. Reading the
-request is bounded by ``REQUEST_TIMEOUT_S``, everything after it by ``admission_cap_s``.
+drop answers and the release of slots are in ``sandfort.egress.after_admission``. The TLS bridge
+(``sandfort.egress.tls_bridge``) is built only when ``SANDFORT_EGRESS_TLS_SECRET`` is set. The
+request read is bounded by ``REQUEST_TIMEOUT_S``, everything after it by ``admission_cap_s``.
 ``SANDFORT_EGRESS_SECRET`` is required; the other settings are in
 ``sandfort.egress.proxy_limits`` and docs/operations.md. ``EgressProxy`` is permissive;
 ``ProxyConfig`` (re-exported) and ``EgressProxy.from_config`` are restrictive.
@@ -43,7 +44,7 @@ import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import aclosing, suppress
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Self
 
 from sandfort.egress.admission import (
@@ -61,9 +62,10 @@ from sandfort.egress.after_admission import (
     note_dropped,
     serve_admitted,
 )
-from sandfort.egress.auth import EgressCredential, authenticate, note_legacy
+from sandfort.egress.auth import EgressCredential, authenticate_connect
 from sandfort.egress.deny_log import DenyLog
 from sandfort.egress.dns_sink import serving_dns_sink
+from sandfort.egress.http_bridge import counting
 from sandfort.egress.metrics import EgressMetrics
 from sandfort.egress.metrics_listener import serving_metrics
 from sandfort.egress.pinning import PinStore
@@ -95,6 +97,7 @@ from sandfort.egress.relay import (
 from sandfort.egress.rules import target_address
 from sandfort.egress.slots import ConnectionSlots
 from sandfort.egress.summary import EgressTally
+from sandfort.egress.tls_bridge import TlsBridge, bridge_from
 from sandfort.egress.tokens import LEGACY_TOKEN_CUTOVER
 from sandfort.egress.tunnels import TunnelRegistry, stop_sweeper, sweep_while_serving
 from sandfort.egress.upstream import (
@@ -158,10 +161,13 @@ class EgressProxy:
         policy_client: PolicyClient | None = None,
         dns_pin_s: float = 0,
         deny_log: DenyLog | None = None,
+        tls_bridge: TlsBridge | None = None,
+        metrics: EgressMetrics | None = None,
     ) -> None:
         self._secret = secret
+        self._bridge = tls_bridge  # None: every TLS host keeps the round 114 403
         self._deny_log = deny_log or DenyLog()
-        self.metrics = EgressMetrics()
+        self.metrics = EgressMetrics() if metrics is None else metrics
         self.tally = EgressTally(self.metrics)
         self._resolver = resolver
         self._checker = checker
@@ -208,6 +214,8 @@ class EgressProxy:
             legacy_cutover=LEGACY_TOKEN_CUTOVER,
             policy_client=policy_client_from(config),
             dns_pin_s=config.dns_pin_s,
+            tls_bridge=bridge_from(config, counting(metrics := EgressMetrics())),  # one registry
+            metrics=metrics,
         )
 
     @property
@@ -265,15 +273,11 @@ class EgressProxy:
                 seen,
                 tally=self.tally,
                 idle_timeout_s=self._idle_timeout_s,
+                bridge=self._bridge,
             )
         except Deny as deny:
             await answer_denied(
-                writer,
-                deny,
-                seen,
-                tally=self.tally,
-                deny_log=self._deny_log,
-                secret=self._secret,
+                writer, deny, seen, tally=self.tally, deny_log=self._deny_log, secret=self._secret
             )
         except (OSError, TimeoutError):
             note_dropped(seen, tally=self.tally, secret=self._secret)
@@ -301,6 +305,7 @@ class EgressProxy:
             address=address,
             port=port,
             take_slot=lambda: self._slots.take(sandbox_id),
+            bridge=self._bridge is not None,
             dial=lambda: dial(
                 sandbox_id,
                 host,
@@ -315,22 +320,10 @@ class EgressProxy:
         )
 
     def _authenticate(self, header: str | None) -> EgressCredential:
-        now = datetime.now(UTC)
-        credential = authenticate(
-            self._secret,
-            header,
-            now=now,
-            max_lifetime_s=self._max_token_lifetime_s,
-            legacy_before=self._legacy_cutover,
+        lifetime, cutover = self._max_token_lifetime_s, self._legacy_cutover
+        return authenticate_connect(
+            self._secret, header, self._legacy_noted, max_lifetime_s=lifetime, cutover=cutover
         )
-        note_legacy(
-            self._legacy_noted,
-            credential,
-            now,
-            max_lifetime_s=self._max_token_lifetime_s,
-            cutover=self._legacy_cutover,
-        )
-        return credential
 
     async def _open(self, addresses: list[IpAddress], port: int) -> Connection:
         return await open_tunnel(addresses, port)

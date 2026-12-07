@@ -158,7 +158,7 @@ def test_the_route_is_in_the_exported_spec_with_the_bearer_scheme() -> None:
     assert set(document["paths"][WHOAMI]) == {"get"}
 
 
-def test_the_committed_spec_carries_the_route_and_counts_92_operations_in_71_paths() -> None:
+def test_the_committed_spec_carries_the_route_and_counts_95_operations_in_73_paths() -> None:
     committed = OPENAPI_PATH.read_text(encoding="utf-8")
     document = build_document()
     methods = {"get", "post", "put", "patch", "delete", "head"}
@@ -167,4 +167,4 @@ def test_the_committed_spec_carries_the_route_and_counts_92_operations_in_71_pat
 
     assert committed == render_spec(document)
     assert WHOAMI in document["paths"]
-    assert (operations, len(document["paths"])) == (92, 71)
+    assert (operations, len(document["paths"])) == (95, 73)

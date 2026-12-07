@@ -11,8 +11,7 @@
 import json
 import re
 import sys
-import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus
@@ -37,6 +36,7 @@ from sandfort_cli.sandboxes import (  # noqa: E402
     probe_failure,
     sanitise_text,
 )
+from tests.linear_time_support import NOISE_FLOOR_SECONDS, assert_linear_time, best_times  # noqa: E402
 from typer.testing import CliRunner  # noqa: E402
 
 BASE = "http://sandfort.test"
@@ -53,8 +53,6 @@ STATUS_BODY = {
 }
 RUNNER = CliRunner()
 BOTH_MODES = pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
-# Generous so a slow CI runner cannot flake; the bounded work takes milliseconds.
-TIME_BUDGET_S = 1.0
 
 
 def envelope(code: str, message: str, *, details: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -136,23 +134,28 @@ HOSTILE_SHAPES = {
 }
 
 
-@pytest.mark.parametrize("text", list(HOSTILE_SHAPES.values()), ids=list(HOSTILE_SHAPES))
-def test_sanitising_a_huge_hostile_string_finishes_within_the_budget(text: str) -> None:
-    started = time.perf_counter()
-    result = sanitise_text(text, base_url=BASE, api_key=KEY)
-    elapsed = time.perf_counter() - started
+def _prefix_of(text: str) -> Callable[[int], str]:
+    """The first ``size`` characters of ``text``: a run keeps its shape when it is cut short."""
+    return lambda size: text[:size]
 
-    assert elapsed < TIME_BUDGET_S
-    assert len(result) <= MAX_RELAYED_CHARS
+
+def _assert_constant_past_the_cut(text: str, **keys: str) -> None:
+    """The cut to ``MAX_RAW_CHARS`` comes first: 8 times the input must cost about the same."""
+    small, large = best_times(lambda s: sanitise_text(s, **keys), text[: len(text) // 8], text)
+    assert large <= 2 * max(small, NOISE_FLOOR_SECONDS), f"{large:.4f}s against {small:.4f}s"
+
+
+@pytest.mark.parametrize("text", list(HOSTILE_SHAPES.values()), ids=list(HOSTILE_SHAPES))
+def test_sanitising_a_huge_hostile_string_takes_no_longer_past_the_cut(text: str) -> None:
+    assert len(sanitise_text(text, base_url=BASE, api_key=KEY)) <= MAX_RELAYED_CHARS
+    _assert_constant_past_the_cut(text, base_url=BASE, api_key=KEY)
 
 
 def test_the_200000_character_single_run_is_cut_before_the_patterns_run() -> None:
-    started = time.perf_counter()
     result = sanitise_text("x" * 200_000)
-    elapsed = time.perf_counter() - started
 
-    assert elapsed < TIME_BUDGET_S
     assert result.endswith("…") and len(result) == MAX_RELAYED_CHARS
+    _assert_constant_past_the_cut("x" * 200_000)
 
 
 def test_a_cut_raw_text_ends_in_an_ellipsis_even_when_little_survives() -> None:
@@ -205,10 +208,7 @@ def test_an_api_key_cut_in_half_by_the_raw_cut_leaves_no_prefix() -> None:
 )
 @pytest.mark.parametrize("text", list(HOSTILE_SHAPES.values()), ids=list(HOSTILE_SHAPES))
 def test_the_userinfo_patterns_alone_are_linear_on_hostile_text(pattern: Any, text: str) -> None:
-    started = time.perf_counter()
-    pattern.sub("", text)
-
-    assert time.perf_counter() - started < TIME_BUDGET_S
+    assert_linear_time(lambda sample: pattern.sub("", sample), _prefix_of(text), len(text))
 
 
 @pytest.mark.parametrize(

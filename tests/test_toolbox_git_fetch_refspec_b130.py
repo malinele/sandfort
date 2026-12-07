@@ -338,4 +338,6 @@ async def test_a_credentialed_call_with_the_default_refspec_runs(
 
     await post_git(client, key, sandbox_id, action, bound())
 
-    assert action in [subcommand(argv) for argv in handler.argvs()]
+    # a credentialed pull runs as ``git pull`` or, once B97b splits it, as ``git fetch``
+    ran = {action, "fetch"} if action == "pull" else {action}
+    assert ran & {subcommand(argv) for argv in handler.argvs()}

@@ -58,14 +58,7 @@ GetOnce = Annotated[None, Depends(single_valued("wait_for", "timeout_s"))]
 CREATED = 201
 
 # List query parameters that take one value; repeating one answers 422 (``label`` may repeat).
-SINGLE_VALUE_FILTERS = (
-    "state",
-    "stop_cause",
-    "order",
-    "limit",
-    "include_destroyed",
-    "cursor",
-)
+SINGLE_VALUE_FILTERS = ("state", "stop_cause", "order", "limit", "include_destroyed", "cursor")
 # The values of ``domain.sandbox.STOP_CAUSES`` (a test keeps the two in step), spelled out so the
 # query parameter is an enum in the OpenAPI spec and an unknown value answers 422.
 StopCauseFilter = Literal["requested", "auto_stop", "container_exited", "oom_killed", "unknown"]
@@ -152,6 +145,7 @@ async def create_sandbox(
         public=body.public,
         egress_tls=egress_tls_rules(body.egress_tls),
         isolation=body.isolation,
+        snapshot_only=body.snapshot_only,
     )
 
     async def create() -> Envelope[SandboxResponse]:

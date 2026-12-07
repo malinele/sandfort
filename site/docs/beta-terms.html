@@ -32,7 +32,7 @@
       href="mailto:office@sandfort.dev?subject=Sandfort%20beta%20access&amp;body=Team%20%2F%20company%3A%0AWhat%20your%20agent%20runs%3A%0AHosted%20beta%20or%20self-hosted%3A%0AStack%20(Python%2C%20TypeScript%2C%20MCP%2C%20CLI)%3A%0A">Request beta access</a>
   </div>
 </header>
-<div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations">Runbook</a><a href="/security">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms" aria-current="page">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a></nav></div>
+<div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations">Runbook</a><a href="/security">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms" aria-current="page">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a><a href="/sandbox-review-checklist">Sandbox review checklist</a></nav></div>
 <main id="main">
 <div class="frame"><div class="doc has-toc">
 <details class="toc"><summary>On this page</summary><ul><li><a href="#1-pricing">1. Pricing</a></li><li><a href="#2-availability">2. Availability</a></li><li><a href="#3-support">3. Support</a></li><li><a href="#4-data">4. Data</a></li><li><a href="#5-releases">5. Releases</a></li><li><a href="#6-isolation">6. Isolation</a></li><li><a href="#7-operator">7. Operator</a></li><li><a href="#8-acceptable-use">8. Acceptable use</a></li><li><a href="#9-operator-access">9. Operator access</a></li><li><a href="#10-personal-data">10. Personal data</a></li><li><a href="#11-no-warranty">11. No warranty</a></li></ul></details>
@@ -99,6 +99,10 @@ organisation, so image specs must not carry secrets.</li>
 <li>The hash chain of the audit events is verifiable with <code>GET /v1/audit-events/verify</code>. Export and
 verify need the <code>audit:read</code> scope and an organisation-wide key (a key with <code>sandbox_labels</code>
 gets 403).</li>
+<li>The audit events of commands and code runs hold digests of what ran and not the command text.
+From release 0.1.0b97 (<code>GET /v1/status</code> shows the running version) the operator can store the command text in
+them for an organisation that asks for it, with the setting <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>.
+It is off by default, and section 10 says what is stored then.</li>
 <li>Do not process production secrets or sensitive data in the beta.</li>
 <li>Do not put personal data of any person into sandboxes, files, snapshots, volumes, image specs
 or environment values; use synthetic data instead. The beta is an evaluation instance and
@@ -206,12 +210,13 @@ documentation do not cover a malicious operator or database administrator.</li>
 like any other change. A refused call leaves a <code>request.denied</code> event: the setup check that
 <code>operator-audit-follow</code> gets 403 elsewhere left two. Most reads leave no event. On <code>0.1.0b91</code>
 (tag <code>v0.1.0-beta.91</code>) that includes listing, verifying and exporting audit events, while
-reads of sandbox content, such as file downloads, do leave events. From the next release,
-listing and verifying audit events leave at most one <code>audit.read</code> event per key, call type and
-hour (more than one when the server runs several api processes or restarts), and each export
-leaves one <code>audit.exported</code> event, so the monitoring shows up in your audit events too. Listing
-sandboxes, snapshots, volumes, jobs and usage and reading session command logs still leave no
-event.</li>
+reads of sandbox content, such as file downloads, do leave events. From <code>0.1.0b92</code>, listing and verifying audit events leave at most one <code>audit.read</code> event per
+key, call type and hour (more than one when the server runs several api processes or
+restarts), and each export leaves one <code>audit.exported</code> event, so the monitoring shows up in
+your audit events too. From release 0.1.0b97 (<code>GET /v1/status</code> shows the running version), listing the issue
+reports of a sandbox leaves one too, per key and hour across all sandboxes, without naming the
+sandbox. Listing sandboxes, snapshots, volumes, jobs and usage and reading session command
+logs still leave no event.</li>
 <li>Your own keys do not carry platform-admin access. A key issued to you cannot change the
 organisation&#x27;s quota.</li>
 </ul>
@@ -230,9 +235,25 @@ server logs on the beta VM.</li>
 maintainer&#x27;s computer, which is normally in Serbia. They are the events the follower reads
 (section 9), the export taken at setup and notes from support checks of sandbox containers. Audit events hold the actor, action and target of each call, details such as
 file paths, sandbox names, labels, allowlists, environment variable names, working directories
-and command digests (never the command text or file content), and the IP address and user
-agent of the call. The same computer keeps the operator&#x27;s keys and, until delivery, the copy of your
+and command digests (never file content), and the IP address and user
+agent of the call. Those events do not hold the command text unless the operator has listed
+your organisation as described in the next bullet. The same computer keeps the operator&#x27;s keys and, until delivery, the copy of your
 first key (section 9). The disk of that computer is encrypted.</li>
+<li>Command text, off unless an organisation asks. From release 0.1.0b97 (<code>GET /v1/status</code> shows the running version) the audit event of a command or a code run holds the command text only for an
+organisation the operator has listed in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>. The list is empty
+by default, and the operator lists an organisation only when that organisation asks for it.
+The text is redacted by a pattern list and cut at 512 characters. Control characters other
+than tab and newline, and a fixed list of characters that a viewer shows as nothing, are
+written as visible escapes. A character outside that list, and a look-alike letter from
+another script, are stored as sent. The pattern list does not know every form of secret, so a
+secret in a form the list does not know is stored. For a listed organisation the digest in the
+event describes the stored text, not what ran. Stdin, environment variable values and output
+are not stored as text. For a listed organisation the server also writes a second event after
+the call, <code>toolbox.process.execute.completed</code> or <code>toolbox.process.code_run.completed</code>, with
+the result and no output. For a command that exited the result carries the exit code, and a
+timeout, a disconnect, a failure or a cancel carries no exit code. The second event is
+written on a best effort basis, and a replay of a call made with an idempotency key writes
+none. Every other organisation keeps digests only.</li>
 <li>Use of the copy: it is used to monitor the security of the beta and the integrity of your
 audit chain, and to answer your support requests. It is not used for marketing. Until
 2026-11-29 the follower also prepared a redacted copy for a demo film. That film was deleted
@@ -293,7 +314,7 @@ them.</li>
       <p>Sandboxes for AI-generated code, on infrastructure you control.</p>
     </div>
     <div><p class="fh" id="footer-product">Product</p><ul aria-labelledby="footer-product"><li><a href="https://sandfort.dev/#agent-loop">Agent loop</a></li><li><a href="https://sandfort.dev/#two-ways">Run it</a></li><li><a href="https://sandfort.dev/#isolation">Isolation</a></li><li><a href="https://sandfort.dev/#governance">Governance</a></li></ul></div>
-    <div><p class="fh" id="footer-developers">Developers</p><ul aria-labelledby="footer-developers"><li><a href="/">API reference</a></li><li><a href="/quickstart">Quickstart</a></li><li><a href="/guide">Connect guide</a></li><li><a href="/operations">Runbook</a></li><li><a href="/security">Security</a></li><li><a href="/isolation-tiers">Isolation tiers</a></li><li><a href="/beta-terms">Beta terms</a></li><li><a href="/release">Releases</a></li><li><a href="/governance">Governance page</a></li><li><a href="/audit-reviewers">Audit for reviewers</a></li><li><a href="https://sandfort.dev/#deploy">Deployment</a></li><li><a href="https://sandfort.dev/#limits">Limits</a></li><li><a href="https://sandfort.dev/#measured">How we measured</a></li></ul></div>
+    <div><p class="fh" id="footer-developers">Developers</p><ul aria-labelledby="footer-developers"><li><a href="/">API reference</a></li><li><a href="/quickstart">Quickstart</a></li><li><a href="/guide">Connect guide</a></li><li><a href="/operations">Runbook</a></li><li><a href="/security">Security</a></li><li><a href="/isolation-tiers">Isolation tiers</a></li><li><a href="/beta-terms">Beta terms</a></li><li><a href="/release">Releases</a></li><li><a href="/governance">Governance page</a></li><li><a href="/audit-reviewers">Audit for reviewers</a></li><li><a href="/sandbox-review-checklist">Sandbox review checklist</a></li><li><a href="https://sandfort.dev/#deploy">Deployment</a></li><li><a href="https://sandfort.dev/#limits">Limits</a></li><li><a href="https://sandfort.dev/#measured">How we measured</a></li></ul></div>
     <div><p class="fh" id="footer-contact">Contact</p><ul aria-labelledby="footer-contact"><li><a data-umami-event="beta_request" data-umami-event-placement="footer" href="mailto:office@sandfort.dev?subject=Sandfort%20beta%20access&amp;body=Team%20%2F%20company%3A%0AWhat%20your%20agent%20runs%3A%0AHosted%20beta%20or%20self-hosted%3A%0AStack%20(Python%2C%20TypeScript%2C%20MCP%2C%20CLI)%3A%0A">Request beta access</a></li><li><a href="mailto:office@sandfort.dev">office@sandfort.dev</a></li></ul></div>
     <div class="legal">
       <span>&#169; 2026 Polygon Consulting doo, Beograd, Serbia</span>

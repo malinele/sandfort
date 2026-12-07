@@ -7,19 +7,22 @@ answer on the chain itself:
   before the first byte of the stream, so the export contains its own row when its filters admit
   it. The details hold the filters given (``from``, ``to``, ``request_id``, ``outcome``, as the
   signed head records them) and never any content. Never coalesced: the whole log leaves.
-* ``audit.read``: a list (``GET /v1/audit-events``) or a verify (``GET /v1/audit-events/verify``).
-  A review page or a cron verify polls, so a row per call would make reading the log grow it:
-  at most one row per API key and route per hour (``route`` in the details, ``list`` or
-  ``verify``). The calls suppressed in between are counted into the next row as
+* ``audit.read``: a list (``GET /v1/audit-events``), a verify (``GET /v1/audit-events/verify``)
+  or a listing of issue reports (``GET /v1/sandboxes/{sandbox_id}/issues``, which reads audit
+  rows). A review page or a cron verify polls, so a row per call would make reading the log
+  grow it: at most one row per API key and route per hour (``route`` in the details, ``list``,
+  ``verify`` or ``issues``). The ``issues`` row is per key across all sandboxes and does not
+  name the sandbox. The calls suppressed in between are counted into the next row as
   ``reads_coalesced`` (absent when nothing was suppressed), with the same in-memory, per process
   ``RefusalCoalescer`` that the capacity refusals use (``src/sandfort/services/admission.py``).
   A restart empties it and each api process keeps its own, so several processes can each write
   one row per hour. A suppressed call leaves no row.
 
-The row is written in its own unit of work and committed before the route reads the log, so a
-verify checks the row its own call wrote. A failed write fails the call (500) and gives the
-coalescer slot back, so the suppressed count is kept for the next row. The admin CLI reads the
-database directly and writes no row.
+For list and verify the row is written in its own unit of work and committed before the route
+reads the log, so a verify checks the row its own call wrote. The issues listing writes its row
+after a successful read, so a refused listing (404) leaves none. A failed write fails the call
+(500) and gives the coalescer slot back, so the suppressed count is kept for the next row. The
+admin CLI reads the database directly and writes no row.
 """
 
 from collections.abc import Mapping
@@ -83,7 +86,7 @@ class AuditReadRows:
         await self._write(uow, principal, AUDIT_EXPORTED_ACTION, {"filters": dict(filters)})
 
     async def read(self, uow: UnitOfWorkPort, principal: Principal, route: str) -> None:
-        """Record a list or verify, unless this key already did on this route this hour."""
+        """Record a list, verify or issues listing, unless this key already did so this hour."""
         key = refusal_key(AUDIT_READ_ACTION, principal.org_id, principal.key_id, route)
         carried = self._coalescer.claim(key)
         if carried is None:

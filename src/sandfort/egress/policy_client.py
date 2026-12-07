@@ -75,10 +75,12 @@ class PolicyEntry:
 
     def terminates(self, host: str) -> bool:
         """True when ``host`` (case and trailing dots folded) is one of the entry's TLS hosts."""
-        if not self.tls:
-            return False
+        return self.tls_rule(host) is not None
+
+    def tls_rule(self, host: str) -> TlsHost | None:
+        """The entry's TLS rule for ``host`` (case and trailing dots folded), or None."""
         name = host.lower().rstrip(".")
-        return any(rule.host == name for rule in self.tls)
+        return next((rule for rule in self.tls or () if rule.host == name), None)
 
 
 def _wall_clock() -> int:

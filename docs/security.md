@@ -6,6 +6,10 @@ Where a protection does not exist, the same section says so. Sandfort is version
 and has no production references; read this page as a description of the code, not as an
 assurance.
 
+For a reviewer who works from a list of questions, [the sandbox review
+checklist](https://docs.sandfort.dev/sandbox-review-checklist.html) answers seven groups of
+them with one repository path each and states the losses in the open.
+
 Paths such as `docs/architecture.md`, `SECURITY.md` and `deploy/` are repository paths, not
 published pages: read them in the source repository, the docs site does not serve them.
 
@@ -176,18 +180,31 @@ traffic disabled (`enable_icc=false`). Three controls sit on top of that.
   egress stack. Jobs mode has no reset, so the egress token is not refreshed there: an
   allowlisted jobs sandbox that outlives `SANDFORT_EGRESS_TOKEN_TTL_S` (7 days by default)
   loses egress. A host listed in `egress_tls` is refused with 403 by a proxy of round 114 or
-  later, but no proxy terminates TLS yet and the refusal compares the CONNECT name only, so
-  another admitted name (a domain rule or another host entry), a CIDR rule or an IP-literal
-  CONNECT, or a different SNI or Host inside an opaque tunnel can reach the same server and is
-  not refused.
+  later that runs without `SANDFORT_EGRESS_TLS_SECRET`, which is every released proxy: the
+  operations guide says not to set that secret on the proxy until phase 1h. A proxy started
+  with the secret (round 115 code, not enabled on any released deployment) runs the TLS bridge
+  for those hosts instead. There the client SNI must name the CONNECT host, and each request
+  inside the tunnel must carry a `Host` header (and an absolute-form target, if it uses one)
+  naming the CONNECT host and port and fit the entry's methods and path prefixes, or it is
+  answered 400 or 403 and the tunnel closes. A body on GET, HEAD or OPTIONS and a `Forwarded`
+  or `X-Forwarded-Host` header are refused there too, and so are method override headers
+  (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`) when the entry lists methods
+  and `X-Original-URL` or `X-Rewrite-URL` when it lists path prefixes. A method or path carried
+  in the query or the body, and a POST, PUT, PATCH or DELETE body that the host reads as a
+  second request, are up to the host and not checked. For every other entry, and for an `egress_tls` host
+  on a proxy without the secret, the check compares the CONNECT name only, so another admitted
+  name (a domain rule or another host entry), a CIDR rule or an IP-literal CONNECT, or a
+  different SNI or Host inside an opaque tunnel can reach the same server and is not refused.
 
 Limits of the network controls, stated in `deploy/host-setup.sh` and [operations]:
 
 - The script supports Linux hosts with the iptables backend and a `DOCKER-USER` chain. It
   refuses to run elsewhere, and Docker's nftables firewall backend is not supported. Docker
   Desktop is out of scope.
-- The server cannot observe the rules. `prod` relies on the operator setting
-  `SANDFORT_EGRESS_ACKNOWLEDGED=true` after running the script. Setting it without running
+- The server cannot read the rules, but in `prod` its egress probe tests them at startup
+  (a canary container on each managed network tries to get out) and refuses to start when a
+  target is reachable. `SANDFORT_EGRESS_ACKNOWLEDGED=true` turns that refusal into a logged
+  warning, and it is required only when the probe is switched off. Setting it without running
   the script removes the protection while passing the check.
 - IPv6 is filtered only for `fe80::/10` and `fc00::/7`, and only if `ip6tables` exists.
   Public IPv6 destinations are not filtered.
@@ -285,19 +302,68 @@ strong runtime.
     `refs/heads/<n>` to `refs/remotes/<name>/<n>` (git 2.56 and newer update a remote's
     tracking ref through it during a push), without echoing the value, as a snapshot check
     that a process still running in the sandbox can outdate and that does not guard an
-    uncredentialed push (round 114, B130). It does not cover a second remote whose url
-    equals `remote_url` and whose own tracking ref the sandbox turned into a symref: the
-    server deletes only the tracking ref of the remote the caller named, so a git 2.56 push
-    can still move another local branch that way (open, B132, found in the round 114 review).
+    uncredentialed push (round 114, B130). After that check, and before the remote call, a
+    credentialed push or pull also sweeps the other remotes (round 116, B132). With
+    `git update-ref --no-deref -d`, so never through a symref, the server deletes
+    `refs/remotes/<y>/<branch>` of every other configured remote `y` whose `url` or
+    `pushurl` may name the same repository as `remote_url`, and every symbolic ref under
+    `refs/remotes/` that `git for-each-ref` lists. That includes a remote's `HEAD`
+    (`refs/remotes/origin/HEAD` after a clone), which `git remote set-head <remote> <branch>`
+    puts back. A remote name that starts with `-` or `+`, or that is itself `refs/<x>` or
+    `HEAD`, is swept like any other, because git accepts it and the delete argument always
+    starts with `refs/remotes/`. The matching remotes' refs are deleted by name, so a
+    dangling symref there goes too, although `git for-each-ref` does not list a symref whose
+    target is missing. This match is looser than the bound-url check on purpose: host case,
+    a default port, userinfo, a query, a fragment, path case, trailing slashes and a `.git`
+    suffix are ignored, because deleting one tracking ref too many only costs a refetch. More
+    than 16 matching remotes, more than 64 symbolic refs under `refs/remotes/`, a ref listing
+    cut by the output cap, a matching remote name that is not valid UTF-8, or a ref listing
+    that is not valid UTF-8 answer 422 with field `remote_url` before anything is deleted.
+    So a second remote with the pushed
+    url and a symref planted under its own `refs/remotes/<y>/` can no longer make a git 2.56
+    push move another local branch. Two limits stay. An uncredentialed push or pull with
+    `remote_url` lists no config and runs no sweep. A process still running in the sandbox
+    can plant a symref again between the sweep and the remote call (the live-process class,
+    B13).
+  - **`credential.allowed_host` names the one host the credential may be used for.** The
+    field is optional (round 116, B87). It is `host` or `host:port`, ASCII only, at most 255
+    characters, with no scheme, userinfo, path or whitespace (422 on the field otherwise).
+    When it is set, the clone `url`, or the push or pull `remote_url`, must name that host
+    and port, or the call answers 422 `VALIDATION_ERROR` located at
+    `credential.allowed_host`, before anything runs in the sandbox. Host names compare
+    without regard to case, and the url scheme's default port is left out on both sides, so
+    `git.example.com:443` equals `git.example.com` for an https url and
+    `git.example.com:8443` does not. A url whose host the server cannot read plainly (not
+    ASCII, a backslash or a second `@` in the authority, an `@` after a `?` or `#` before
+    the first `/`, an scp-like `user@host:path`) never matches. The url git is given ends
+    its userinfo at the first `/`, `?` or `#` as well, so it names the host the check read. The answer echoes neither the token nor the url. The check is for a caller
+    that builds the url from untrusted input, for example from an agent's output, and takes
+    the token from elsewhere. It compares the url in the request only. It does not stop code
+    in the sandbox from reading the token during the call, as described above, and for a
+    push or pull it adds a host check in front of the remote check, which already binds the
+    call to `remote_url`. Without the field nothing changes.
   - **With `remote_url` the refs are explicit.** A push or pull that carries `remote_url`
     must also name `branch`, a plain branch name (422 with field `branch` otherwise, also
     for a refspec, a full ref or `HEAD`). The name is looked up under `refs/heads/` only,
     so a tag name fails with 409. A push sends `refs/heads/<branch>:refs/heads/<branch>`.
     After the helper is removed the server runs
     `git update-ref --no-deref refs/remotes/<remote>/<branch> refs/heads/<branch>`, so
-    `git/status` counts against the pushed commit. A pull fetches
-    `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and then merges it into the
-    current branch, or rebases onto it when the repository sets `pull.rebase`. The
+    `git/status` counts against the pushed commit. A pull with a credential runs in two
+    steps (round 115, B97b). Under the helper the server runs `git fetch` of
+    `+refs/heads/<branch>:refs/remotes/<remote>/<branch>`, with the same pins, url and
+    `--no-recurse-submodules` as the single `git pull` before it, which also writes
+    `FETCH_HEAD`. After the helper is removed it merges `FETCH_HEAD` into the current
+    branch, or rebases onto it, the way `git pull` decides: `branch.<current branch>.rebase`
+    before `pull.rebase`, then `pull.ff`, and when neither a rebase key nor `pull.ff` is set,
+    git's own refusal of a diverged history (409, `exit_code` 128, nothing merged). An
+    unborn branch takes the fetched commit, whatever the config, as `git pull` does. That
+    step runs with the hardening pins and no `GIT_ASKPASS`, and without a proxy, also on a
+    sandbox with an `egress_allowlist`. So the merge or rebase, `filter.*` drivers (Git
+    LFS included), merge drivers and anything else git runs in that step run with the
+    helper already removed, and a private Git LFS endpoint answers the smudge with an
+    error. A value of `pull.rebase`, `branch.<name>.rebase` or `pull.ff` that git does not
+    accept answers 422, before the helper exists when git would refuse it whatever branch
+    is checked out. A pull without a credential is still one `git pull`. The
     repository's `push.default` and the current branch's upstream no longer choose which
     branch such a call pushes or merges. Repository config cannot add to a push either:
     `push.followTags` is pinned to `false` and `push.pushOption` to empty (an empty value
@@ -348,8 +414,10 @@ strong runtime.
     without `.git` to the url with `.git` (GitLab does) is such a case: give `remote_url`
     the url with the suffix. The helper also answers the Git LFS endpoint of the bound
     repository, `<path>/info/lfs` (and `<path>.git/info/lfs` when the bound path has no
-    `.git` suffix), because git-lfs asks for the credential of that endpoint during the
-    smudge step of a pull. It is the same repository, so nothing else is answered. For a clone it also answers
+    `.git` suffix), because git-lfs asked for the credential of that endpoint during the
+    smudge step of a pull (round 113). Since round 115 that step runs after the helper is
+    removed, so a pull no longer reaches this answer. It is the same repository, so nothing
+    else is answered. For a clone it also answers
     for the username written in the clone url. A url rewrite, proxy, TLS or transport
     setting, a bundle uri, or a command-running key listed here (config-based hooks
     included), written into the repository, submodule or template config before the call
@@ -377,10 +445,20 @@ strong runtime.
     refused or pinned, because repositories that use Git LFS set them. A
     `filter.<name>.smudge`, `.clean` or `.process` command in the repository config,
     applied through any attributes source (`.gitattributes`, `.git/info/attributes`, a
-    file named by `core.attributesFile`, `attr.tree` or `GIT_ATTR_SOURCE`), therefore runs during a pull (merge, rebase or checkout) as the
-    sandbox user with the helper in reach, and can send the token to any host the sandbox
-    reaches. No process has to keep running in the sandbox for this: config and an
-    attributes file written before the call are enough. A clone runs no filter, since it
+    file named by `core.attributesFile`, `attr.tree` or `GIT_ATTR_SOURCE`), therefore runs
+    during a pull (merge, rebase or checkout) as the sandbox user. Since round 115 (B97b) a
+    credentialed pull is two steps: the fetch runs under the helper, and the merge or rebase
+    runs after the helper is removed. So `filter.*` commands, the Git LFS smudge included,
+    run without the credential, and an LFS object behind an endpoint that needs the token
+    fails the pull with git's error (409). A diverged history with none of
+    `branch.<current>.rebase`, `pull.rebase` or `pull.ff` set answers 409 with `exit_code`
+    128 after the fetch has run, as `git pull` does. Before round 115 the filter had the
+    helper in reach, and config and an attributes file written before the call were enough
+    to send the token to any host the sandbox reaches. The red-team case for it
+    (`filter_smudge`) passes since then (round 116, B69, in
+    `tests/test_toolbox_git_redteam_r110.py`). A process that keeps running in the sandbox
+    during the fetch can still reach the helper, as described above. A clone runs no
+    filter, since it
     reads no config. Environment names that are not cleared still apply: `GIT_SSL_CAINFO`
     and `GIT_SSL_CAPATH`. `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH` and `LD_AUDIT` from the
     image `ENV` or the create env no longer apply, see the previous item, but a root sandbox
@@ -586,8 +664,14 @@ channel and the supported versions, is `SECURITY.md` at the repository root.
   so behind a proxy it needs `SANDFORT_FORWARDED_ALLOW_IPS` set to that proxy, or one client
   locks out every client behind the same proxy. A caller whose peer address uvicorn trusts for
   `X-Forwarded-For` (every peer under `*`) can set its own forwarded address and is not held
-  by it, and a caller with many addresses (an IPv6 prefix, for example) gets a fresh count on
-  each. Requests already in flight when an address reaches the limit still run.
+  by it. An IPv6 client counts as its /64 (an IPv6 address that carries an IPv4 address as that
+  IPv4 address, an address in the local-use prefix `64:ff9b:1::/48` as itself), so a caller
+  rotating addresses inside one /64 shares one count, while a caller with many /64 prefixes or
+  many IPv4 addresses gets a fresh count on each. A block refuses every request that carries an
+  `Authorization` header from the key, a valid key included, so any host in the same /64 (an
+  instance in one cloud subnet, a pod on one node) can keep the others refused without holding
+  a credential: leave the limit off, or put it at the edge, when clients share a /64. The counts
+  are per api process. Requests already in flight when an address reaches the limit still run.
   Keys carry 256 random bits, so the limit is about load on the key lookup path, not about
   guessing a key.
 
@@ -611,9 +695,13 @@ valid JSON, a `RATE_LIMITED` 429, and a missing, malformed or unknown key (see t
 page). A call that fails after it was accepted adds a failure row (`sandbox.failed`,
 `sandbox.reset_failed`). Read (`GET`) calls write no rows, except the few that read sandbox
 content and the reads of the audit log (`audit.exported` for each export, `audit.read` at most
-once per key and route per hour, see the governance page). Details are redacted: no request bodies, and `command`, `args`, `cmd`, `stdin`, `code`
+once per key and route per hour for a list, a verify or a listing of the issue reports of a
+sandbox, see the governance page). Details are redacted: no request bodies, and `command`, `args`, `cmd`, `code`
 and `token` keep only an unsalted `redacted-sha256:` digest and the byte length, so a guessable
-value can be confirmed by hashing a guess. Credentials are dropped. A row also stores the
+value can be confirmed by hashing a guess. Since round 119 (B192) `stdin`, and the `args` of a
+code run for an organization in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`, keep a digest keyed with a key
+derived from `SANDFORT_AUDIT_CHAIN_KEY` and the organization, plus the byte length, or the byte
+length alone without that key (limits on the governance page). Credentials are dropped. A row also stores the
 client `ip` and `user_agent`; both are
 stored unhashed and are not part of the hash, so they are readable by anyone with `audit:read`.
 The full list of actions and the exceptions are on

@@ -176,6 +176,7 @@ class Lifecycle:
         try:
             info = await self._driver.create(self.spec(sandbox))  # adopts an existing container
             ref = info.ref
+            await self._after_create(sandbox, ref)  # a refusal reaches record_failure with ref
             await self._driver.start(ref)
         except DriverError as exc:
             image = sandbox.image_ref if ref is None else None  # only create pulls the image
@@ -193,6 +194,9 @@ class Lifecycle:
         return await self.transition(
             org_id, sandbox_id, _S.STARTED, driver_ref=ref, started_at=now, last_activity_at=now
         )
+
+    async def _after_create(self, sandbox: Sandbox, ref: str) -> None:
+        """Between create and start (reset too): ``MountingLifecycle`` installs the TLS CA."""
 
     async def drive_start(
         self, org_id: str, sandbox_id: str, actor_id: str | None = None

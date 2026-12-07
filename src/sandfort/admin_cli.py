@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sandfort import admin_doctor, admin_keys, admin_keys_cli
+from sandfort import admin_audit_heads, admin_doctor, admin_keys, admin_keys_cli
 from sandfort.admin_provision_audit import audit_writer_settings, record_org_provisioned
 from sandfort.auth.api_keys import generate_api_key
 from sandfort.auth.scopes import ALL_SCOPES
@@ -598,7 +598,7 @@ async def _audit_verify_async(
     """Rows checked, unacknowledged findings, acknowledged and accepted-unkeyed counts."""
     policy = ChainPolicy.from_settings(settings)
     findings: list[ChainFinding] = []
-    watchers: dict[str, list[HeadWatcher]] = {}
+    watchers: dict[str, dict[str, list[HeadWatcher]]] = {}  # org id, then the row a head names
     for head in heads or []:
         if policy.key is None:
             raise ValidationFailed("verifying a head file needs SANDFORT_AUDIT_CHAIN_KEY")
@@ -606,7 +606,8 @@ async def _audit_verify_async(
         if bad_signature is not None:
             findings.append(bad_signature)
         if head.valid(policy.key):
-            watchers.setdefault(head.org_id, []).append(HeadWatcher(head))
+            by_row = watchers.setdefault(head.org_id, {})
+            by_row.setdefault(head.row_id, []).append(HeadWatcher(head))
         else:
             findings.append(invalid_head_finding(head))
     engine = create_engine(settings)
@@ -621,7 +622,7 @@ async def _audit_verify_async(
                 async for row in _org_rows(uow, org_id):
                     checked += 1
                     verifier.check(row)
-                    for watcher in watchers.get(org_id, []):
+                    for watcher in watchers.get(org_id, {}).get(row.event.id, ()):
                         watcher.observe(row)
                 verdict = verifier.verdict()
                 findings.extend(verdict.findings)
@@ -629,7 +630,7 @@ async def _audit_verify_async(
                 unkeyed += verdict.unkeyed_accepted
     finally:
         await engine.dispose()
-    for watcher in (item for group in watchers.values() for item in group):
+    for watcher in (w for rows in watchers.values() for group in rows.values() for w in group):
         missing = watcher.finding()
         if missing is not None:
             findings.append(missing)
@@ -796,6 +797,7 @@ async def _label_rows(
 
 
 admin_keys_cli.register(app)
+admin_audit_heads.register(app)
 
 
 if __name__ == "__main__":

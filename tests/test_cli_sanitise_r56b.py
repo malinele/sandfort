@@ -3,8 +3,8 @@ and the scheme rule of the numeric-fragment exemption in :mod:`sandfort_cli.sani
 """
 
 import sys
-import time
 import unicodedata
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "cli" / "src"))
 
 import pytest  # noqa: E402
 from sandfort_cli.sanitise_stages import mask_fragments, mask_queries  # noqa: E402
+from tests.linear_time_support import assert_linear_time  # noqa: E402
 
 MASKED_QUERY = "?token=***"
 
@@ -79,8 +80,12 @@ def test_scheme_in_another_token_does_not_count() -> None:
 # 5. linear cost
 def test_many_numeric_anchors_in_one_text_are_linear() -> None:
     text = "a/b#1\n" * 4000
+    anchor = "a/b#1\n"
     for across_breaks in (False, True):
-        start = time.perf_counter()
         result = mask_fragments(text, across_breaks=across_breaks)
-        assert time.perf_counter() - start < 0.3
         assert result == text
+        assert_linear_time(
+            partial(mask_fragments, across_breaks=across_breaks),
+            lambda chars: anchor * (chars // len(anchor) + 1),
+            len(text),
+        )

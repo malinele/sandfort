@@ -4,9 +4,11 @@ import dataclasses
 import json
 import logging
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 from sandfort.domain.sandbox import Sandbox, SandboxState
 from sandfort.drivers.base import IMAGE_MOUNTS_LABEL, SandboxSpec, VolumeBind
+from sandfort.services.egress_trust import EgressTrust, install_or_discard
 from sandfort.services.sandbox_jobs import Lifecycle
 from sandfort.services.volumes import decode_mounts
 
@@ -26,8 +28,17 @@ class MountingLifecycle(Lifecycle):
     """``Lifecycle`` whose driver spec carries the volume mounts recorded on the row.
 
     After a create it also records the image-declared volume paths the driver backed with
-    scratch volumes (``InstanceInfo.image_mounts``) on the row, for the sandbox view.
+    scratch volumes (``InstanceInfo.image_mounts``) on the row, for the sandbox view. Between
+    create and start it installs the egress TLS CA of an ``egress_tls`` sandbox with ``trust``
+    (``services.egress_trust``); without it such a create or reset fails cleanly.
     """
+
+    def __init__(self, *args: Any, trust: EgressTrust | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._trust = trust
+
+    async def _after_create(self, sandbox: Sandbox, ref: str) -> None:
+        await install_or_discard(self._driver, ref, sandbox, self._trust, self._clock.now())
 
     async def drive_create(
         self, org_id: str, sandbox_id: str, actor_id: str | None = None

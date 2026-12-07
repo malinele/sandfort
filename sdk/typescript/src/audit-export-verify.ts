@@ -348,8 +348,8 @@ export function exportResult(
  * A signed, dated head without a content binding (beta.65 and beta.66) fails with
  * `"not_content_bound"` at the head unless `requireContentBound: false`. With that escape the
  * legacy checks above apply. Without `expectedOrgId` and without `anyOrg: true` a genuine export of
- * any org verifies, and a `SANDFORT_UNBOUND_ORG` process warning says that `@sandfort/sdk` 0.3.0
- * requires one of them.
+ * any org verifies, and a `SANDFORT_UNBOUND_ORG` process warning says that a later minor
+ * release will require one of them.
  *
  * Throws `ValidationError` for an unusable file or key: an empty file, a file without any valid
  * event row whose last line is no usable `audit_head` (this includes a last `export_summary`),

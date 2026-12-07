@@ -143,7 +143,19 @@ instance, not a benchmark:
   with the whole VM, not with a refusal of the 513th process. Exec reports it as described
   under "microVM (Kata): verified behavior". `--ulimit nproc` is visible in the Kata guest but
   not enforced for root (measured 2026-11-27), so `microvm` stays without a guest process cap
-  for now.
+  for now. The script `deploy/kata-guest-limits.sh` (round 116, B14 98c) can add
+  `sysctl.kernel.threads-max=N` to the `kernel_params` line of the Kata `configuration.toml`
+  (dry run by default, `--apply` keeps a `.bak` copy, nothing is restarted). It is not applied
+  on the hosted beta, and today there is no guest cap on `microvm` (measured). Whether the
+  guest applies that kernel parameter has not been measured either. The docker-marked cases in
+  `tests/test_docker_kata_threads_max_b14.py` measure it on a host with the `kata` runtime. With
+  `SANDFORT_KATA_THREADS_MAX` set to the applied value, a guest that reads another value fails
+  the case, and without it the case skips. A pass covers 2 GiB only. A second case runs the same
+  loop at the 512 MiB default and records what stopped it, without asserting that the VM
+  survived, so the default size has not been shown to be capped. If the script replaces the
+  symlink at `/etc/kata-containers/configuration.toml` that `node-setup.sh` creates, then
+  `node-setup.sh` keeps that regular file across Kata upgrades. After an upgrade restore the
+  link from the `.bak` copy and run the script again.
 - Why it differs. Upstream sources were read on 2026-11-27 at gVisor commit `cc5b7474` and
   Kata commit `004c81d9`, not at the installed versions. `runsc` writes the OCI pids limit
   only to the host cgroup that holds the sandbox's own processes
@@ -161,7 +173,7 @@ instance, not a benchmark:
   `test_gvisor_tier_cap_is_independent_of_the_memory_limit` (both skipped without `runsc`; the
   second runs at 2 GiB) and
   `test_microvm_tier_guest_sees_pids_max_unbounded_and_passes_the_pids_limit` (skipped without
-  `kata`). The gvisor and microvm tests run on the beta host, not in CI. Three more gvisor cases
+  `kata`) and the `kata_threads_max` cases above. The gvisor and microvm tests run on the beta host, not in CI. Three more gvisor cases
   record the v1 `pids.max` reading and what stops a full bash fork bomb and a python `os.fork`
   loop at 512 MiB (`test_gvisor_tier_reads_max_at_the_v1_path_and_512_for_ulimit`,
   `test_gvisor_bash_fork_bomb_at_512_mib_is_stopped_and_the_host_stays_responsive` and

@@ -8,7 +8,6 @@
 """
 
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,9 +22,10 @@ from sandfort_cli.sanitise import (  # noqa: E402
     mask_userinfo,
     sanitise_text,
 )
+from tests.linear_time_support import assert_linear_time  # noqa: E402
 
-TIME_BUDGET_S = 0.5
-HOSTILE = ":a\t" * 2000
+HOSTILE_UNIT = ":a\t"
+HOSTILE_CHARS = 6000
 # The non-space White_Space characters the round-56 alphabet did not cover.
 MISSING_BREAK_CHARS = [
     *(chr(code) for code in range(0x1C, 0x20)),
@@ -38,18 +38,20 @@ def show(text: str) -> str:
     return sanitise_text(text, limit=10_000)
 
 
-def test_mask_raw_userinfo_is_fast_on_repeated_colon_tab() -> None:
-    started = time.perf_counter()
-    mask_raw_userinfo(HOSTILE)
+def make_hostile(chars: int) -> str:
+    return HOSTILE_UNIT * (chars // len(HOSTILE_UNIT) + 1)
 
-    assert time.perf_counter() - started < TIME_BUDGET_S
+
+def test_mask_raw_userinfo_is_fast_on_repeated_colon_tab() -> None:
+    # mask_raw_userinfo cuts its input to MAX_RAW_CHARS first, so time it at the cap: a larger
+    # size would be cut to one size and the ratio would stay near 1 whatever the masking costs.
+    assert_linear_time(mask_raw_userinfo, make_hostile, MAX_RAW_CHARS)
 
 
 def test_across_breaks_pattern_alone_is_fast_on_repeated_colon_tab() -> None:
-    started = time.perf_counter()
-    BARE_ACROSS_BREAKS_RE.sub("", HOSTILE)
-
-    assert time.perf_counter() - started < TIME_BUDGET_S
+    assert_linear_time(
+        lambda text: BARE_ACROSS_BREAKS_RE.sub("", text), make_hostile, HOSTILE_CHARS
+    )
 
 
 def test_mask_raw_userinfo_cuts_its_input_to_the_raw_cap() -> None:

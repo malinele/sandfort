@@ -380,6 +380,11 @@
             "title": "Name",
             "type": "string"
           },
+          "platform_admin": {
+            "description": "True for a platform-admin key, which only the host operator can mint (`sandfort-admin bootstrap`, or `create-org` or `create-key` with `--platform-admin`). Keys created through this API are always false.",
+            "title": "Platform Admin",
+            "type": "boolean"
+          },
           "prefix": {
             "title": "Prefix",
             "type": "string"
@@ -449,6 +454,7 @@
           "expires_at",
           "revoked_at",
           "status",
+          "platform_admin",
           "created_by"
         ],
         "title": "ApiKeyResponse",
@@ -529,6 +535,11 @@
             "title": "Name",
             "type": "string"
           },
+          "platform_admin": {
+            "description": "True for a platform-admin key, which only the host operator can mint (`sandfort-admin bootstrap`, or `create-org` or `create-key` with `--platform-admin`). Keys created through this API are always false.",
+            "title": "Platform Admin",
+            "type": "boolean"
+          },
           "prefix": {
             "title": "Prefix",
             "type": "string"
@@ -598,6 +609,7 @@
           "expires_at",
           "revoked_at",
           "status",
+          "platform_admin",
           "created_by",
           "key"
         ],
@@ -1809,6 +1821,12 @@
             "description": "Snapshot id, snapshot name, or image reference. A snapshot name of the organization wins over an image of the same name. A value without the `snap_` prefix that matches no snapshot name visible to the key, including the name of a deleted snapshot or a mistyped name, is not refused at create: it is pulled as an image reference, and the create job fails as `image_not_found` when no such image exists. If a registry does serve an image under that name, that image runs. A `snap_` id that matches no visible snapshot is refused at create with 404. An image ID or a reserved repository reference is refused at create with 422. `SANDFORT_ALLOWED_REGISTRIES`, when the operator sets it, limits the registries an image reference may name (422 at create otherwise), and when it is empty any registry is allowed.",
             "title": "Snapshot"
           },
+          "snapshot_only": {
+            "default": false,
+            "description": "When true, `snapshot` must name a snapshot: a value without the `snap_` prefix that matches no snapshot name visible to the key (a deleted snapshot, a mistyped name, or one outside a label scoped key) is refused at create with 404 instead of being pulled as an image reference, and no job, sandbox or quota reservation is made. A `snap_` id and a visible snapshot name behave as without the flag. When false (the default) the image reference fallback described on `snapshot` applies. Has no effect when no snapshot is given.",
+            "title": "Snapshot Only",
+            "type": "boolean"
+          },
           "volumes": {
             "items": {
               "$ref": "#/components/schemas/VolumeMountSpec"
@@ -2132,6 +2150,19 @@
             "title": "Id",
             "type": "string"
           },
+          "previous_secret_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While a secret rotation window is open, the moment it ends: until then deliveries carry a second `v1` signature made with the replaced secret. Null when no window is open, and on the create and delete answers.",
+            "title": "Previous Secret Expires At"
+          },
           "url": {
             "title": "Url",
             "type": "string"
@@ -2173,6 +2204,19 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "previous_secret_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While a secret rotation window is open, the moment it ends: until then deliveries carry a second `v1` signature made with the replaced secret. Null when no window is open, and on the create and delete answers.",
+            "title": "Previous Secret Expires At"
           },
           "secret": {
             "title": "Secret",
@@ -3187,6 +3231,49 @@
         "title": "Envelope[IsolationResponse]",
         "type": "object"
       },
+      "Envelope_IssueReportResponse_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueReportResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Meta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "title": "Envelope[IssueReportResponse]",
+        "type": "object"
+      },
       "Envelope_JobResponse_": {
         "properties": {
           "data": {
@@ -3658,6 +3745,49 @@
           "success"
         ],
         "title": "Envelope[RevokedApiKeyResponse]",
+        "type": "object"
+      },
+      "Envelope_RotatedSecretResponse_": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RotatedSecretResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Meta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "title": "Envelope[RotatedSecretResponse]",
         "type": "object"
       },
       "Envelope_SandboxResponse_": {
@@ -4284,6 +4414,53 @@
           "success"
         ],
         "title": "Envelope[list[EndpointResponse]]",
+        "type": "object"
+      },
+      "Envelope_list_IssueReportResponse__": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/IssueReportResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Meta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "title": "Envelope[list[IssueReportResponse]]",
         "type": "object"
       },
       "Envelope_list_JobResponse__": {
@@ -5288,6 +5465,19 @@
       "GitCredential": {
         "additionalProperties": false,
         "properties": {
+          "allowed_host": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional. The one host the credential may be used for, as `host` or `host:port` (at most 255 ASCII characters, with no scheme, userinfo, path or whitespace, or the call answers 422 on this field). The clone `url`, or the push or pull `remote_url`, must name this host and port, compared without case and with the url scheme's default port left out (`git.example.com:443` equals `git.example.com` for https), or the call answers 422 `VALIDATION_ERROR` on this field before anything runs in the sandbox. Omit it to keep the earlier behaviour.",
+            "title": "Allowed Host"
+          },
           "token": {
             "maxLength": 8192,
             "minLength": 1,
@@ -5368,7 +5558,7 @@
                 "type": "null"
               }
             ],
-            "description": "Branch to push or pull. Required with `remote_url` (422 with field `branch` when it is missing), and then it must be a plain branch name: a refspec, a full ref or `HEAD` answers 422, and a name that is no branch under `refs/heads/` (a tag, for one) fails in git with 409. A push sends `refs/heads/<branch>:refs/heads/<branch>` and then moves `refs/remotes/<remote>/<branch>` to the pushed commit. A pull fetches `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current branch, or rebases onto it when the repository sets `pull.rebase`. A remote given as a url has no tracking ref. Without `remote_url` the remote name and the branch are handed to git as given and `branch` may be omitted.",
+            "description": "Branch to push or pull. Required with `remote_url` (422 with field `branch` when it is missing), and then it must be a plain branch name: a refspec, a full ref or `HEAD` answers 422, and a name that is no branch under `refs/heads/` (a tag, for one) fails in git with 409. A push sends `refs/heads/<branch>:refs/heads/<branch>` and then moves `refs/remotes/<remote>/<branch>` to the pushed commit. A pull fetches `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current branch, or rebases onto it, as `git pull` decides (`branch.<current>.rebase` before `pull.rebase`, then `pull.ff`). With a credential the fetch runs under the helper and the merge or rebase runs after the helper is removed, and a diverged history with none of these keys set answers 409 with `exit_code` 128. A remote given as a url has no tracking ref. Without `remote_url` the remote name and the branch are handed to git as given and `branch` may be omitted.",
             "title": "Branch"
           },
           "credential": {
@@ -5400,7 +5590,7 @@
                 "type": "null"
               }
             ],
-            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme, host and path (422 otherwise), and git is run against this url instead of the remote name. A credentialed call is also refused with 422 when the repository's own git config sets url, http, protocol, credential, include or gpg keys, other keys that run a program during the call (`filter.*` excepted, see below), or names a remote like a url, and it does not recurse into submodules. Config written in the sandbox before the call therefore cannot point git itself at another host or proxy. The credential can still leave the bound url: `filter.*` drivers are not refused, because Git LFS sets them, so a filter command in the repository config runs during a pull with the credential in reach and can send it to any host the sandbox reaches; and code running in the sandbox during the call can read it. The helper answers only git's prompt for the bound path, so a partial clone's promisor remote at another path on the same host gets no token. A submodule checkout cannot be pushed or pulled with a credential (422). A call with `remote_url` must also name `branch` (422 otherwise).",
+            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme, host and path (422 otherwise), and git is run against this url instead of the remote name. When `credential.allowed_host` is set, this url must name that host and port (422 on `credential.allowed_host` otherwise). A credentialed call is also refused with 422 when the repository's own git config sets url, http, protocol, credential, include or gpg keys, other keys that run a program during the call (`filter.*` excepted, see below), or names a remote like a url, and it does not recurse into submodules. Config written in the sandbox before the call therefore cannot point git itself at another host or proxy. A credentialed pull is two steps: the fetch runs under the credential helper, and the merge or rebase runs after the helper is removed (`branch.<current>.rebase` before `pull.rebase`, then `pull.ff`, as `git pull` decides). A diverged history with none of these keys set answers 409 with `exit_code` 128. `filter.*` drivers are not refused, because Git LFS sets them, and they run in that second step, so a filter command and the Git LFS smudge run without the credential. The credential can still leave the bound url: code running in the sandbox during the call can read it. The helper answers only git's prompt for the bound path, so a partial clone's promisor remote at another path on the same host gets no token. A submodule checkout cannot be pushed or pulled with a credential (422). A call with `remote_url` must also name `branch` (422 otherwise).",
             "title": "Remote Url"
           }
         },
@@ -5428,7 +5618,7 @@
                 "type": "null"
               }
             ],
-            "description": "Branch to push or pull. Required with `remote_url` (422 with field `branch` when it is missing), and then it must be a plain branch name: a refspec, a full ref or `HEAD` answers 422, and a name that is no branch under `refs/heads/` (a tag, for one) fails in git with 409. A push sends `refs/heads/<branch>:refs/heads/<branch>` and then moves `refs/remotes/<remote>/<branch>` to the pushed commit. A pull fetches `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current branch, or rebases onto it when the repository sets `pull.rebase`. A remote given as a url has no tracking ref. Without `remote_url` the remote name and the branch are handed to git as given and `branch` may be omitted.",
+            "description": "Branch to push or pull. Required with `remote_url` (422 with field `branch` when it is missing), and then it must be a plain branch name: a refspec, a full ref or `HEAD` answers 422, and a name that is no branch under `refs/heads/` (a tag, for one) fails in git with 409. A push sends `refs/heads/<branch>:refs/heads/<branch>` and then moves `refs/remotes/<remote>/<branch>` to the pushed commit. A pull fetches `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current branch, or rebases onto it, as `git pull` decides (`branch.<current>.rebase` before `pull.rebase`, then `pull.ff`). With a credential the fetch runs under the helper and the merge or rebase runs after the helper is removed, and a diverged history with none of these keys set answers 409 with `exit_code` 128. A remote given as a url has no tracking ref. Without `remote_url` the remote name and the branch are handed to git as given and `branch` may be omitted.",
             "title": "Branch"
           },
           "credential": {
@@ -5460,7 +5650,7 @@
                 "type": "null"
               }
             ],
-            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme, host and path (422 otherwise), and git is run against this url instead of the remote name. A credentialed call is also refused with 422 when the repository's own git config sets url, http, protocol, credential, include or gpg keys, other keys that run a program during the call (`filter.*` excepted, see below), or names a remote like a url, and it does not recurse into submodules. Config written in the sandbox before the call therefore cannot point git itself at another host or proxy. The credential can still leave the bound url: `filter.*` drivers are not refused, because Git LFS sets them, so a filter command in the repository config runs during a pull with the credential in reach and can send it to any host the sandbox reaches; and code running in the sandbox during the call can read it. The helper answers only git's prompt for the bound path, so a partial clone's promisor remote at another path on the same host gets no token. A submodule checkout cannot be pushed or pulled with a credential (422). A call with `remote_url` must also name `branch` (422 otherwise).",
+            "description": "http(s) url of the remote, supplied by the caller. Required with a credential. The repository's remote must name the same scheme, host and path (422 otherwise), and git is run against this url instead of the remote name. When `credential.allowed_host` is set, this url must name that host and port (422 on `credential.allowed_host` otherwise). A credentialed call is also refused with 422 when the repository's own git config sets url, http, protocol, credential, include or gpg keys, other keys that run a program during the call (`filter.*` excepted, see below), or names a remote like a url, and it does not recurse into submodules. Config written in the sandbox before the call therefore cannot point git itself at another host or proxy. A credentialed pull is two steps: the fetch runs under the credential helper, and the merge or rebase runs after the helper is removed (`branch.<current>.rebase` before `pull.rebase`, then `pull.ff`, as `git pull` decides). A diverged history with none of these keys set answers 409 with `exit_code` 128. `filter.*` drivers are not refused, because Git LFS sets them, and they run in that second step, so a filter command and the Git LFS smudge run without the credential. The credential can still leave the bound url: code running in the sandbox during the call can read it. The helper answers only git's prompt for the bound path, so a partial clone's promisor remote at another path on the same host gets no token. A submodule checkout cannot be pushed or pulled with a credential (422). A call with `remote_url` must also name `branch` (422 otherwise).",
             "title": "Remote Url"
           }
         },
@@ -5541,6 +5731,69 @@
           "available"
         ],
         "title": "IsolationResponse",
+        "type": "object"
+      },
+      "IssueCategory": {
+        "enum": [
+          "isolation_escape",
+          "network_policy",
+          "credential_exposure",
+          "resource_limit",
+          "audit_gap",
+          "other"
+        ],
+        "title": "IssueCategory",
+        "type": "string"
+      },
+      "IssueReportResponse": {
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/IssueCategory"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id of the audit row that holds the report.",
+            "title": "Id",
+            "type": "string"
+          },
+          "redacted": {
+            "description": "True when the server replaced at least one secret in the summary or detail.",
+            "title": "Redacted",
+            "type": "boolean"
+          },
+          "sandbox_id": {
+            "title": "Sandbox Id",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "sha256 hex over the category, the redacted summary and the redacted detail. An identical report within 24 hours answers 200 with the earlier report.",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sandbox_id",
+          "category",
+          "summary",
+          "detail",
+          "redacted",
+          "sha256",
+          "created_at"
+        ],
+        "title": "IssueReportResponse",
         "type": "object"
       },
       "JobResponse": {
@@ -6164,6 +6417,35 @@
         "title": "RegisterSnapshotRequest",
         "type": "object"
       },
+      "ReportIssueRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/IssueCategory",
+            "description": "What kind of problem the sandbox found."
+          },
+          "detail": {
+            "default": "",
+            "description": "Steps and evidence, up to 2000 characters, redacted like the summary. The text is untrusted: it comes from code running in the sandbox.",
+            "maxLength": 2000,
+            "title": "Detail",
+            "type": "string"
+          },
+          "summary": {
+            "description": "One line on what was found, 1 to 200 characters. Newline and tab are the only control characters accepted. Secrets that look like Sandfort keys and tokens, bearer and basic credentials, `SANDFORT_*` pairs, URL userinfo and private key blocks are replaced with `[redacted]` before the report is stored.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "summary"
+        ],
+        "title": "ReportIssueRequest",
+        "type": "object"
+      },
       "ReservedBody": {
         "properties": {
           "disk_gib": {
@@ -6406,6 +6688,11 @@
             "title": "Name",
             "type": "string"
           },
+          "platform_admin": {
+            "description": "True for a platform-admin key, which only the host operator can mint (`sandfort-admin bootstrap`, or `create-org` or `create-key` with `--platform-admin`). Keys created through this API are always false.",
+            "title": "Platform Admin",
+            "type": "boolean"
+          },
           "prefix": {
             "title": "Prefix",
             "type": "string"
@@ -6475,11 +6762,89 @@
           "expires_at",
           "revoked_at",
           "status",
+          "platform_admin",
           "created_by",
           "cascade",
           "dependants"
         ],
         "title": "RevokedApiKeyResponse",
+        "type": "object"
+      },
+      "RotateSecretRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_in_s": {
+            "default": 86400,
+            "description": "How long deliveries keep a second signature made with the replaced secret, in seconds (default one day, at most seven days). 0 ends the old secret at once.",
+            "maximum": 604800.0,
+            "minimum": 0.0,
+            "title": "Expires In S",
+            "type": "integer"
+          }
+        },
+        "title": "RotateSecretRequest",
+        "type": "object"
+      },
+      "RotatedSecretResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "event_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Event Types",
+            "type": "array"
+          },
+          "failure_count": {
+            "title": "Failure Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "previous_secret_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Until this moment deliveries carry a second `v1` signature made with the replaced secret; null when `expires_in_s` was 0.",
+            "title": "Previous Secret Expires At"
+          },
+          "secret": {
+            "description": "The new signing secret (`whsec_...`), returned only here.",
+            "title": "Secret",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "enabled",
+          "event_types",
+          "failure_count",
+          "created_at",
+          "previous_secret_expires_at",
+          "secret"
+        ],
+        "title": "RotatedSecretResponse",
         "type": "object"
       },
       "SandboxResponse": {
@@ -7742,11 +8107,11 @@
     },
     "/v1/api-keys": {
       "get": {
-        "description": "List the org's API keys (metadata only), optionally filtered by ``status``.\n\n``status=active`` keeps keys that are not revoked and not expired at the same instant the\n``status`` field of each returned row is computed from; ``status=revoked`` keeps revoked\nkeys only. Without the parameter every key is returned.\n\nThe list is unpaginated: it returns every key of the org in one response, with no `limit`\nor `cursor`. Revoked and expired keys stay in it, so it grows with the org's key history.",
+        "description": "List the org's API keys (metadata only), optionally filtered by ``status``.\n\n``status=active`` keeps keys that are not revoked and not expired at the same instant the\n``status`` field of each returned row is computed from; ``status=expired`` keeps the\nexpired keys that are not revoked (revoked wins) and ``status=revoked`` keeps revoked keys\nonly. Without the parameter every key is returned.\n\nThe list is unpaginated: it returns every key of the org in one response, with no `limit`\nor `cursor`. Revoked and expired keys stay in it, so it grows with the org's key history.",
         "operationId": "list_api_keys",
         "parameters": [
           {
-            "description": "Optional filter. `active` returns keys that are neither revoked nor expired; `revoked` returns only revoked keys. Without it every key is returned, revoked and expired ones included. Any other value answers 422.",
+            "description": "Optional filter on the computed `status`. `active` returns keys that are neither revoked nor expired, `expired` returns keys past their `expires_at` that are not revoked, and `revoked` returns only revoked keys (a revoked key that has also expired counts as revoked). Without it every key is returned, revoked and expired ones included. Any other value answers 422.",
             "in": "query",
             "name": "status",
             "required": false,
@@ -7755,6 +8120,7 @@
                 {
                   "enum": [
                     "active",
+                    "expired",
                     "revoked"
                   ],
                   "type": "string"
@@ -7763,7 +8129,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional filter. `active` returns keys that are neither revoked nor expired; `revoked` returns only revoked keys. Without it every key is returned, revoked and expired ones included. Any other value answers 422.",
+              "description": "Optional filter on the computed `status`. `active` returns keys that are neither revoked nor expired, `expired` returns keys past their `expires_at` that are not revoked, and `revoked` returns only revoked keys (a revoked key that has also expired counts as revoked). Without it every key is returned, revoked and expired ones included. Any other value answers 422.",
               "title": "Status"
             }
           }
@@ -9929,6 +10295,165 @@
           }
         },
         "summary": "Update Sandbox",
+        "tags": [
+          "sandboxes"
+        ]
+      }
+    },
+    "/v1/sandboxes/{sandbox_id}/issues": {
+      "get": {
+        "description": "The newest 200 issue reports of the sandbox, newest first, with no query parameters. The summary and detail are the stored, redacted text, which came from code in the sandbox and stays untrusted. A destroyed sandbox keeps its reports. Reports are audit rows, so `GET /v1/audit-events` lists them too, and a listing leaves an `audit.read` row with `route` `issues`, at most one per key in an hour.",
+        "operationId": "list_sandbox_issues",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox_id",
+            "required": true,
+            "schema": {
+              "title": "Sandbox Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_list_IssueReportResponse__"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorRetryAfter"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorRetryAfter"
+          }
+        },
+        "summary": "List Sandbox Issues",
+        "tags": [
+          "sandboxes"
+        ]
+      },
+      "post": {
+        "description": "Report a problem the sandbox found in its own isolation (an escape, a network policy gap, an exposed credential, a resource limit, an audit gap or other), as one row of the org's audit log. `summary` takes 1 to 200 characters and `detail` up to 2000. The text is untrusted and is redacted on a best-effort basis before it is stored: keys, tokens, bearer and basic credentials, `SANDFORT_*` pairs, URL userinfo and private key blocks become `[redacted]`. A started or stopped sandbox may report, a destroyed one answers 404. A report identical to one filed for the sandbox in the last 24 hours answers 200 with that report, writes nothing and counts against no limit. A sandbox may file 10 reports and a key 30 in a rolling hour. The next one answers 429 `RATE_LIMITED` with `details.retry_after_s` and `Retry-After`. Each new report publishes the webhook event `sandbox.issue_reported`, whose payload is `sandbox_id`, `report_id`, `category`, `redacted` and `state` and never the text. A report records a problem, it does not fix it.",
+        "operationId": "report_sandbox_issue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sandbox_id",
+            "required": true,
+            "schema": {
+              "title": "Sandbox Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportIssueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_IssueReportResponse_"
+                }
+              }
+            },
+            "description": "An identical report was filed for the sandbox in the last 24 hours: that report, unchanged.",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_IssueReportResponse_"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorRetryAfter"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorRetryAfter"
+          }
+        },
+        "summary": "Report Sandbox Issue",
         "tags": [
           "sandboxes"
         ]
@@ -12157,7 +12682,7 @@
     },
     "/v1/sandboxes/{sandbox_id}/toolbox/git/pull": {
       "post": {
-        "description": "Pulls from a remote into the repository at `path`. With a `credential` the `remote_url` is required, and a call with `remote_url` must also name `branch`, a plain branch name (422 with field `branch` otherwise). It fetches `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current branch, or rebases onto it when the repository sets `pull.rebase`. The `remote_url` must match the repository's remote scheme, host and path, and the repository's git config must not set url, http, protocol, credential, include or gpg keys, or other keys that redirect the call or run a program during it (422 otherwise). `filter.*` drivers are the exception: they are not refused, because Git LFS sets them, so a filter command in the repository config runs during a credentialed pull with the credential in reach. A credentialed pull does not fetch or update submodules. A git failure answers 409 `CONFLICT` with reason `operation_failed`. The sandbox must be started, else 409 `CONFLICT` with reason `no_container`.",
+        "description": "Pulls from a remote into the repository at `path`. With a `credential` the `remote_url` is required, and a call with `remote_url` must also name `branch`, a plain branch name (422 with field `branch` otherwise). It fetches `+refs/heads/<branch>:refs/remotes/<remote>/<branch>` and merges it into the current branch, or rebases onto it, as `git pull` decides: `branch.<current>.rebase` before `pull.rebase`, then `pull.ff`. With a credential the pull is two steps: the fetch runs under the credential helper, and the merge or rebase runs after the helper is removed. A diverged history with none of these keys set answers 409 `CONFLICT` with `exit_code` 128, after the fetch has run. The `remote_url` must match the repository's remote scheme, host and path, and the repository's git config must not set url, http, protocol, credential, include or gpg keys, or other keys that redirect the call or run a program during it (422 otherwise). `filter.*` drivers are the exception: they are not refused, because Git LFS sets them. They run in the merge or rebase step, so a filter command and the Git LFS smudge run without the credential, and an LFS object behind an endpoint that needs the token fails the pull with 409. A credentialed pull does not fetch or update submodules. A git failure answers 409 `CONFLICT` with reason `operation_failed`. The sandbox must be started, else 409 `CONFLICT` with reason `no_container`.",
         "operationId": "pull_changes",
         "parameters": [
           {
@@ -15543,6 +16068,94 @@
           }
         },
         "summary": "Redeliver",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/v1/webhooks/{endpoint_id}/rotate-secret": {
+      "post": {
+        "description": "Replaces the endpoint's signing secret and returns the new one once.\n\nThe replaced (previous) secret keeps signing for `expires_in_s` seconds (default 86400, at\nmost 604800): until `previous_secret_expires_at` every delivery carries two `v1` entries in\n`webhook-signature`, the new secret's first, so a receiver that holds either secret\nverifies it. From that moment on only the new secret signs. `expires_in_s` 0 switches at\nonce and keeps no previous secret. A rotation while a window is open replaces it: the\nsecret in use becomes the previous one and the older one stops signing. No later answer\nreturns the secret. An unknown endpoint, or one of another org, answers 404. A rotation\nthat races another one answers 409 `CONFLICT` with reason `concurrent_update`; retry it.\nA key with sandbox labels answers 403 `FORBIDDEN`, because webhook endpoints are\norg-wide. Audited as `webhook.secret_rotated` without the secret.",
+        "operationId": "rotate_secret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RotateSecretRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_RotatedSecretResponse_"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "x-request-id": {
+                "$ref": "#/components/headers/x-request-id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorRetryAfter"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorRetryAfter"
+          }
+        },
+        "summary": "Rotate Secret",
         "tags": [
           "webhooks"
         ]

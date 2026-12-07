@@ -1,10 +1,11 @@
 """Round 110 close: the public git texts state the limits of the credentialed binding.
 
-A ``filter.*`` driver is not refused (Git LFS sets it), so a filter command planted in the
-repository config runs during a credentialed pull with the askpass helper in reach and can
-send the token to another host. The ``-c http.proxy=`` pin turns off the env proxies for a
-credentialed call. The OpenAPI field and route texts, the Python SDK docstring and
-``docs/security.md`` must say so and must not claim more.
+A ``filter.*`` driver is not refused (Git LFS sets it). Since round 115 (B97b) a credentialed
+pull fetches under the askpass helper and merges or rebases after it is removed, so a filter
+command planted in the repository config runs without the credential (round 116, B97b-2
+rewords the texts that still said "with the credential in reach"). The ``-c http.proxy=`` pin
+turns off the env proxies for a credentialed call. The OpenAPI field and route texts, the
+Python SDK docstring and ``docs/security.md`` must say so and must not claim more.
 """
 
 import json
@@ -27,6 +28,9 @@ TS_README = ROOT / "sdk" / "typescript" / "README.md"
 TS_GIT = ROOT / "sdk" / "typescript" / "src" / "git.ts"
 # The wording before round 111 (B114): it said the sandbox cannot redirect the token.
 OLD_BINDING = re.compile(r"cannot redirect the (credential|token)|binds the token to this host")
+# The pull wording before round 116 (B97b-2): one ``git pull`` inside the helper's lifetime.
+OLD_PULL = "with the credential in reach"
+TWO_STEP = "the merge or rebase runs after the helper is removed"
 
 
 def flat(text: str) -> str:
@@ -39,13 +43,19 @@ def test_remote_url_text_names_the_filter_and_promisor_exceptions() -> None:
     assert not OVERCLAIM.search(text)
     assert "`filter.*`" in text
     assert "promisor remote" in text
+    assert OLD_PULL not in text
+    assert TWO_STEP in text
 
 
 def test_pull_route_text_names_the_filter_exception() -> None:
     text = flat(DESCRIPTIONS[("POST", _GIT + "/pull")])
 
     assert "`filter.*`" in text
-    assert "with the credential in reach" in text
+    assert OLD_PULL not in text
+    assert TWO_STEP in text
+    assert "run without the credential" in text
+    assert "409 `CONFLICT` with `exit_code` 128" in text
+    assert "`branch.<current>.rebase` before `pull.rebase`, then `pull.ff`" in text
 
 
 def test_push_route_text_says_filter_keys_are_not_refused() -> None:
@@ -62,6 +72,13 @@ def test_sdk_git_docstring_names_the_filter_exception() -> None:
 def test_committed_spec_carries_no_overclaim() -> None:
     assert not OVERCLAIM.search(flat(SPEC.read_text(encoding="utf-8")))
     assert "`filter.*`" in json.dumps(json.loads(SPEC.read_text(encoding="utf-8")))
+
+
+def test_committed_spec_carries_the_two_step_pull() -> None:
+    text = flat(json.dumps(json.loads(SPEC.read_text(encoding="utf-8"))))
+
+    assert OLD_PULL not in text
+    assert TWO_STEP in text
 
 
 def test_security_doc_says_the_proxy_pin_turns_off_env_proxies() -> None:

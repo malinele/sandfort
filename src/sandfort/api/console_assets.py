@@ -28,6 +28,8 @@ th{color:#8b949e;font-weight:normal}
 #status{color:#8b949e;margin-left:10px}
 .error{color:#f85149}
 #status.error{color:#f85149}
+.panel-status{color:#8b949e;margin-left:10px;font-weight:normal}
+.panel-status.error{color:#f85149}
 """
     + AUDIT_STYLE
 )
@@ -36,10 +38,13 @@ _BODY_HEAD = """
 <h1>Sandfort console (read-only)</h1>
 <form id="keyform">
 <input id="key" type="password" autocomplete="off" placeholder="api key (kept in memory only)">
-<button type="submit">Connect</button><span id="status"></span>
+<button type="submit">Connect</button>
+<button id="disconnect" type="button">Disconnect</button><span id="status"></span>
 </form>
-<h2>Sandboxes</h2><table id="sandboxes"></table>
-<h2>Nodes</h2><table id="nodes"></table>
+<h2>Sandboxes<span class="panel-status" id="sandboxes-status"></span></h2>
+<table id="sandboxes"></table>
+<h2>Nodes<span class="panel-status" id="nodes-status"></span></h2>
+<table id="nodes"></table>
 """
 
 _BODY = _BODY_HEAD + AUDIT_BODY
@@ -59,7 +64,11 @@ async function getJson(path) {
     cache: "no-store",
     credentials: "omit",
   });
-  if (!res.ok) { throw new Error(path + " -> HTTP " + res.status); }
+  if (!res.ok) {
+    const failure = new Error(path + " -> HTTP " + res.status);
+    failure.status = res.status;
+    throw failure;
+  }
   return res.json();
 }
 """
@@ -89,20 +98,74 @@ function setStatus(text, isError) {
 }
 """
 
+_SCRIPT_PANELS = """
+const refused = new Set();
+const PANELS = [
+  {name: "sandboxes", load: async () => (await getJson("/v1/sandboxes")).data || [],
+    draw: (rows) => render("sandboxes", ["id", "name", "state", "node id"],
+      rows.map((s) => [s.id, s.name, s.state, s.node_id]))},
+  {name: "nodes", load: async () => (await getJson("/v1/nodes")).data || [],
+    draw: (rows) => render("nodes", ["id", "state", "running", "stale"],
+      rows.map((n) => [n.id, n.state, n.running_sandboxes, n.stale]))},
+  {name: "audit", load: auditTail, draw: renderAudit},
+];
+function setPanelStatus(name, text, isError) {
+  const el = document.getElementById(name + "-status");
+  el.textContent = text;
+  el.className = isError ? "panel-status error" : "panel-status";
+}
+function clearPanels() {
+  for (const panel of PANELS) {
+    document.getElementById(panel.name).replaceChildren();
+    setPanelStatus(panel.name, "", false);
+  }
+  clearVerify();
+}
+function disconnect(text, isError) {
+  apiKey = "";
+  refused.clear();
+  schedule();
+  document.getElementById("key").value = "";
+  clearPanels();
+  setStatus(text, isError);
+}
+"""
+
 _SCRIPT_LOOP = """
+function showFailure(panel, err) {
+  const status = err && err.status;
+  if (status === 401) { return true; }
+  if (status === 403) {
+    refused.add(panel.name);
+    document.getElementById(panel.name).replaceChildren();
+    setPanelStatus(panel.name, "refused: this key lacks the scope (HTTP 403)", true);
+    return false;
+  }
+  setPanelStatus(panel.name, String((err && err.message) || err), true);
+  return false;
+}
 async function refresh() {
   if (!apiKey) { return; }
-  try {
-    const [boxes, nodes, audit] = await Promise.all(
-      [getJson("/v1/sandboxes"), getJson("/v1/nodes"), auditTail()]);
-    render("sandboxes", ["id", "name", "state", "node id"],
-      (boxes.data || []).map((s) => [s.id, s.name, s.state, s.node_id]));
-    render("nodes", ["id", "state", "running", "stale"],
-      (nodes.data || []).map((n) => [n.id, n.state, n.running_sandboxes, n.stale]));
-    renderAudit(audit);
+  const keyAtStart = apiKey;
+  const active = PANELS.filter((panel) => !refused.has(panel.name));
+  const results = await Promise.allSettled(active.map((panel) => panel.load()));
+  if (apiKey !== keyAtStart) { return; }
+  let unauthorized = false;
+  results.forEach((result, index) => {
+    const panel = active[index];
+    if (result.status === "fulfilled") {
+      panel.draw(result.value);
+      setPanelStatus(panel.name, "", false);
+    } else if (showFailure(panel, result.reason)) {
+      unauthorized = true;
+    }
+  });
+  if (unauthorized) {
+    disconnect("key refused (HTTP 401), disconnected", true);
+  } else if (refused.size === PANELS.length) {
+    disconnect("every panel refused this key (HTTP 403), disconnected", true);
+  } else {
     setStatus("updated " + new Date().toLocaleTimeString(), false);
-  } catch (err) {
-    setStatus(String(err.message || err), true);
   }
 }
 function schedule() {
@@ -113,10 +176,15 @@ document.getElementById("keyform").addEventListener("submit", (event) => {
   event.preventDefault();
   const field = document.getElementById("key");
   apiKey = field.value.trim();
-  clearVerify();
+  refused.clear();
+  clearPanels();
   field.value = "";
+  setStatus("", false);
   schedule();
   refresh();
+});
+document.getElementById("disconnect").addEventListener("click", () => {
+  disconnect("disconnected", false);
 });
 document.addEventListener("visibilitychange", () => {
   schedule();
@@ -125,7 +193,13 @@ document.addEventListener("visibilitychange", () => {
 """
 
 _SCRIPT = (
-    _SCRIPT_STATE + _SCRIPT_FETCH + _SCRIPT_RENDER + AUDIT_RULES_JS + AUDIT_VIEW_JS + _SCRIPT_LOOP
+    _SCRIPT_STATE
+    + _SCRIPT_FETCH
+    + _SCRIPT_RENDER
+    + AUDIT_RULES_JS
+    + AUDIT_VIEW_JS
+    + _SCRIPT_PANELS
+    + _SCRIPT_LOOP
 )
 
 PAGE = (

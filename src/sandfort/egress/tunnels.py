@@ -7,7 +7,10 @@ and the task that handles the connection (docs/egress-v2-design.md section 5.4).
 cancels the task of every tunnel the current entry no longer admits. The cancelled task's
 ``finally`` path in ``EgressProxy.handle`` releases the slots and closes both sides, so the
 client sees a reset connection. A plain tunnel to a name the entry now lists under ``tls``
-(B13 phase 1d) is closed too: such a host may only be reached through termination. The
+(B13 phase 1d) is closed too: such a host may only be reached through termination. So is a
+terminated tunnel (phase 1f, ``terminated``) to a name the entry no longer lists, or whose rule
+differs from the rule it was admitted under (``tls``, phase 1g): the HTTP layer enforces the
+recorded rule, so any edit of the host's methods or path prefixes closes the tunnel. The
 address vetting done at admission is not repeated: the denied networks do not change while
 the process runs.
 
@@ -23,6 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from sandfort.egress.policy_client import PolicyClient, PolicyEntry
+from sandfort.egress.policy_wire import TlsHost
 from sandfort.egress.rules import EgressRules, target_address
 from sandfort.webhooks.ssrf import IpAddress
 
@@ -41,6 +45,18 @@ class TunnelRecord:
     token_version: int
     epoch: int | None
     task: asyncio.Task[None]
+    terminated: bool = False  # the TLS bridge holds this tunnel (B13 phase 1f)
+    tls: TlsHost | None = None  # the rule the HTTP layer enforces (phase 1g), set when terminated
+
+
+def _mode_admitted(record: TunnelRecord, entry: PolicyEntry) -> bool:
+    """A plain tunnel never carries a TLS host; a terminated one keeps its rule, unedited."""
+    rule = entry.tls_rule(record.host)
+    if (rule is not None) != record.terminated:
+        return False
+    if not record.terminated:
+        return True
+    return record.token_version == 2 and record.tls is not None and rule == record.tls
 
 
 def _admitted(record: TunnelRecord, entry: PolicyEntry, rules: EgressRules) -> bool:
@@ -48,7 +64,7 @@ def _admitted(record: TunnelRecord, entry: PolicyEntry, rules: EgressRules) -> b
         return False
     if record.token_version == 1 and entry.generation >= 1:
         return False
-    if entry.terminates(record.host):  # a plain tunnel never carries a TLS host
+    if not _mode_admitted(record, entry):
         return False
     if target_address(record.host) is not None:  # an IP-literal target: CIDR rules only
         return rules.admits_address(record.address)

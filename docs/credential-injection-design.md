@@ -5,7 +5,23 @@ except the CLI flag (see the note under phase 1a in section 11). Phase 1c landed
 listed in section 11): the per-sandbox CA module `src/sandfort/egress/tls_ca.py`, pure functions that nothing calls yet.
 Phase 1d landed in round 114: the proxy reads the v2 policy route and refuses every `egress_tls`
 host with 403 until phase 1f, and admits the plain hosts of the allowlist again. No proxy
-terminates TLS yet. No other proxy code exists for anything below. Every statement about today's
+terminates TLS yet.
+
+Round 115 (2026-12-01 and 2026-12-02, not released, not on the hosted beta, which still runs
+`0.1.0b96`): phases 1b and 1e landed. `SANDFORT_EGRESS_TLS_SECRET` is parsed in
+`src/sandfort/egress/tls_secret.py`, a create with `egress_tls` and no secret, or in jobs mode, is
+refused with 409 (`src/sandfort/services/sandbox_create_rules.py`), and an inline create or reset
+installs the per-sandbox CA and the six trust variables between `driver.create` and `driver.start`
+(`src/sandfort/services/egress_trust.py`, `src/sandfort/egress/trust_bundle.py`). Phases 1f and 1g
+landed in round 115 too: the TLS bridge (`src/sandfort/egress/tls_bridge.py`) and its HTTP layer
+(`src/sandfort/egress/http_bridge.py`, `src/sandfort/egress/http_forward.py`,
+`src/sandfort/egress/http_rules.py`). Termination is on only when `SANDFORT_EGRESS_TLS_SECRET` is
+set on the proxy, and `docs/operations.md` says not to set it there until phase 1h. So no released
+proxy terminates TLS yet, and on every released deployment an `egress_tls` host keeps the round
+114 403. Round 116 (also not released) added the CLI flag `--egress-tls-host` of phase 1a and the
+counter `sandfort_egress_http_denied_total` for requests refused inside a terminated tunnel. Phase
+1h (the live check, the secret on the beta proxy and the text rewording) is pending. Phases 3 to 5
+(bindings, git, docs and live check per tier) have not started. Every statement about today's
 Sandfort names a file. Everything else is a proposal. Backlog item: B13.
 
 ## 1. Problem
@@ -91,11 +107,15 @@ Consistency checks on every terminated request: the client SNI must equal the CO
 A mismatch is a 403 and the connection closes. For terminated hosts this closes the name versus TLS
 gap that `docs/egress-v2-design.md` section 4.7 leaves open for tunnels.
 
-HTTP parsing uses a strict parser (`h11`, today only an indirect dependency through `uvicorn`, so it
-becomes a direct one in `pyproject.toml`). Requests with both `Content-Length` and
-`Transfer-Encoding`, repeated `Content-Length`, obsolete line folding or a request line over the
-existing `MAX_LINE_BYTES` (`relay.py:17`) are refused with 400. The proxy re-serializes each request
-upstream instead of forwarding raw bytes.
+HTTP parsing uses a strict parser, `h11`, a direct dependency since round 115 (`h11>=0.16,<1` in
+`pyproject.toml`, pinned by `tests/test_h11_bound_b13.py`). h11 0.16 hands a request with both
+`Content-Length` and `Transfer-Encoding` to the bridge, so Sandfort refuses it itself with 400
+(`REASON_FRAMING` in `src/sandfort/egress/http_rules.py`). h11 refuses differing `Content-Length`
+values (400) and a request head still arriving past `MAX_REQUEST_HEAD_BYTES` (16 KiB, 431). A
+complete head over the limit is refused by the bridge's own `head_size` check with 431
+(`src/sandfort/egress/http_bridge.py`). h11 merges a repeated equal `Content-Length` into one and unfolds obsolete
+line folding, so those two are neutralized rather than refused: the proxy re-serializes each
+request upstream with one length and unfolded values instead of forwarding raw bytes.
 
 ### 4.2 The per-sandbox CA
 
@@ -350,23 +370,38 @@ As shipped in round 108 no proxy read the v2 route, so a proxy refused all of th
 traffic. Since phase 1d (round 114) a proxy refuses the `egress_tls` hosts with 403 and admits the
 other allowlist hosts, and a proxy older than round 114 still refuses all of it. The briefing of
 the Python SDK, and so the MCP `get_sandbox_briefing` tool, says so for such a sandbox. Not
-shipped: the CLI `--egress-tls-host` flag.
+shipped in round 108: the CLI `--egress-tls-host` flag. It landed in round 116 (not released) on
+`sandfort sandbox create` and `sandfort sandbox egress set`, parsed in
+`cli/src/sandfort_cli/egress_tls_spec.py`, with `--no-egress-tls-hosts` to clear the rules.
 
 Phase 1 is split into sub-phases 1a to 1h (round 114 plan). The labels
 used in the status lines and the changelog:
 
-Phase 1b. The `SANDFORT_EGRESS_TLS_SECRET` setting below, planned with 1e for round 115.
+Phase 1b. The `SANDFORT_EGRESS_TLS_SECRET` setting below, planned with 1e for round 115. Landed
+in round 115 (`src/sandfort/egress/tls_secret.py`), with the create 409 without the secret.
 
 Phase 1c. The per-sandbox CA module `src/sandfort/egress/tls_ca.py` (4.2): pure functions, no I/O.
 
 Phase 1d. The proxy reads the v2 policy route and refuses a CONNECT to an `egress_tls` host with
 403 until 1f exists. The plain hosts of such a sandbox are admitted again.
 
-Phase 1f. The TLS bridge itself: termination at the proxy (4.1). It is also where the SNI and
-`Host` checks that close the gap between the CONNECT name and the TLS name come in.
+Phase 1e. The CA install and the trust variables of 4.3 (`src/sandfort/services/egress_trust.py`,
+`src/sandfort/egress/trust_bundle.py`). Landed in round 115. The docker check
+`tests/test_docker_egress_trust_b13.py` ran on runc only, the runsc and Kata runs need the beta VM.
 
-Phase 1h. The CLI flag of 1a and the live check, once termination works. Phases 1e and 1g have no
-fixed scope yet.
+Phase 1f. The TLS bridge itself: termination at the proxy (4.1). It is also where the SNI and
+`Host` checks that close the gap between the CONNECT name and the TLS name come in. Landed in round
+115 dark (`d7314998`, `bridge_from` built no bridge without an HTTP layer). Phase 1g (`4ff4625f`)
+made `serve_http` the default layer, so today only the TLS secret on the proxy decides.
+
+Phase 1g. The HTTP layer inside a terminated tunnel (4.1 and section 6): h11 parsing, the
+`check_request` rules, the extra refusals of `http_forward.py` and re-serialization. Landed in round
+115. It is the only change that turns termination on, and only on a proxy with
+`SANDFORT_EGRESS_TLS_SECRET` set, which no released deployment has.
+
+Phase 1h. The CLI flag of 1a and the live check, once termination works. Pending: the CLI flag
+landed in round 116, the live check on the beta, the secret on the beta proxy, the snapshot-child
+TLS docker check and the rewording of the API, SDK, MCP and briefing texts have not.
 
 Phase 1. CA and termination, no rules, no bindings. New `egress/tls_ca.py` (derivation, CA
 certificate, leaf issuance) and `egress/tls_terminate.py`. Setting `SANDFORT_EGRESS_TLS_SECRET`

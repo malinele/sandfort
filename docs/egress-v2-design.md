@@ -70,7 +70,8 @@ Non-goals:
 
 - No TLS interception and no packet or content inspection. The proxy sees the CONNECT target,
   meaning the name or address and the port. It does not see the SNI, the Host header, paths or
-  bodies.
+  bodies. The one later exception is a host listed in `egress_tls` (B13), and only on a proxy
+  started with `SANDFORT_EGRESS_TLS_SECRET` (section 4.7).
 - No per-entry ports. Ports stay one node-wide list, `SANDFORT_EGRESS_ALLOWED_PORTS`.
 - No patterns, regexes or globs. The leading dot stays the only wildcard for names.
 - No reaching private ranges through tenant rules. The operator's denied CIDRs always win over
@@ -499,6 +500,25 @@ and `docs/operations.md` states it next to the setting.
   address. Comparing the SNI with the CONNECT name would raise the bar, but Encrypted Client
   Hello hides the SNI and the `Host` header stays encrypted. It is left out of v2
   (section 15).
+
+  Round 115 (B13 phase 1g) closes the gap for one case only: a host listed in the sandbox's
+  `egress_tls`, reached through a proxy started with `SANDFORT_EGRESS_TLS_SECRET`. That proxy
+  runs the TLS bridge for such a host (`src/sandfort/egress/tls_bridge.py`). The handshake fails
+  when the client SNI is absent or names another host, only `http/1.1` is offered (so no HTTP/2
+  coalescing), and every request inside the tunnel is parsed and checked
+  (`src/sandfort/egress/http_bridge.py`). Its `Host` header, and an absolute-form target, must
+  name the CONNECT host and port, and the request must fit the entry's methods and path
+  prefixes. Otherwise the answer is 400 or 403 and the tunnel closes. The bridge also refuses
+  what a host could read differently from that check (`src/sandfort/egress/http_forward.py`):
+  a body on GET, HEAD or OPTIONS (a host that ignores its length would run it as a second
+  request), a `Forwarded` or `X-Forwarded-Host` header, method override headers when the entry
+  lists methods, and URL override headers when it lists path prefixes. A method or path in the
+  query or the body, and a POST, PUT, PATCH or DELETE body that the host misreads as a second
+  request, stay outside the check. The released proxies do
+  not have that secret yet (docs/operations.md, phase 1h), and there an `egress_tls` host keeps
+  the round 114 403. For every other entry the proxy still compares the CONNECT name only:
+  another admitted name (a domain rule or another host entry), a CIDR rule or an IP-literal
+  CONNECT can reach the same server with any SNI or `Host`.
 - **Plain HTTP proxying.** Absolute-URI requests such as `GET http://...` are still refused
   with 405. Clients send `http://` URLs through CONNECT only if they are configured to do so.
 
@@ -926,7 +946,8 @@ following, and these limits must stay in `docs/isolation-tiers.md` and `docs/sec
 3. **CIDR rules admit everything at those addresses.** That includes any SNI and every tenant
    of a shared CDN or cloud range behind the addresses.
 4. **Name versus TLS mismatch.** Domain fronting and HTTP/2 coalescing work inside an allowed
-   tunnel (section 4.7). No SNI check is made.
+   tunnel (section 4.7). No SNI check is made, except for an `egress_tls` host on a proxy
+   started with `SANDFORT_EGRESS_TLS_SECRET` (section 4.7).
 5. **No content, volume or rate limits** on allowed destinations beyond the tunnel cap and the
    idle timeout. Timing and connection-count covert channels to allowed hosts stay open.
 6. **Propagation is bounded, not instant.** It takes up to C + L (7 s by default) for an

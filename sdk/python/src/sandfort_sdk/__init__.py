@@ -90,7 +90,10 @@ from sandfort_sdk.git import (
     GitStatus,
 )
 from sandfort_sdk.image import Image, ImageFile
+from sandfort_sdk.insecure_git_url import InsecureGitUrlWarning
 from sandfort_sdk.insecure_url import InsecureBaseUrlWarning
+from sandfort_sdk.issues import ISSUE_CATEGORIES, AsyncIssues, IssueReport, Issues
+from sandfort_sdk.key_rotation import DependantKeysWarning, KeyRotationError
 from sandfort_sdk.members import AsyncMembers, Members
 from sandfort_sdk.models import (
     AuditEvent,
@@ -137,6 +140,7 @@ from sandfort_sdk.quota import (
     QuotaSnapshot,
 )
 from sandfort_sdk.sandbox import AsyncSandbox, Sandbox
+from sandfort_sdk.scopes import ALL_SCOPES, Scope
 from sandfort_sdk.snapshots import (
     AsyncBuildLogStream,
     AsyncSnapshots,
@@ -172,12 +176,15 @@ from sandfort_sdk.stop_reasons import (
 )
 from sandfort_sdk.usage import AsyncUsage, Usage, UsageGroup, UsageReport, UsageTotal
 from sandfort_sdk.volumes import AsyncVolumes, VolumeInfo, VolumeMount, VolumeRestore, Volumes
-from sandfort_sdk.webhooks import AsyncWebhooks, DeliveryState, Webhooks
+from sandfort_sdk.webhook_verify import WebhookVerificationError, verify_signature
+from sandfort_sdk.webhooks import AsyncWebhooks, DeliveryState, RotatedSecret, Webhooks
 
 __version__ = "0.1.0"
 
 __all__ = [
+    "ALL_SCOPES",
     "ANY_ORG",
+    "ISSUE_CATEGORIES",
     "AmbiguousSandboxName",
     "AnyOrg",
     "ApiError",
@@ -193,6 +200,7 @@ __all__ = [
     "AsyncCodeContext",
     "AsyncCodeContexts",
     "AsyncFs",
+    "AsyncIssues",
     "AsyncGit",
     "AsyncLogStream",
     "AsyncMembers",
@@ -230,6 +238,7 @@ __all__ = [
     "DeliveryAttempt",
     "DeliveryPage",
     "DeliveryState",
+    "DependantKeysWarning",
     "DirListing",
     "DriverError",
     "DriverTimeout",
@@ -264,11 +273,15 @@ __all__ = [
     "Image",
     "ImageFile",
     "InsecureBaseUrlWarning",
+    "InsecureGitUrlWarning",
     "InternalError",
     "InvalidPathSegment",
     "InvalidResponseError",
     "InvalidState",
     "IsolationInfo",
+    "IssueReport",
+    "Issues",
+    "KeyRotationError",
     "LogEvent",
     "LogPage",
     "LogStream",
@@ -296,6 +309,7 @@ __all__ = [
     "ReadOnlyPath",
     "RequestTimedOut",
     "Resources",
+    "RotatedSecret",
     "SANDBOX_STOP_CAUSE_AUTO_STOP",
     "SANDBOX_STOP_CAUSE_CONTAINER_EXITED",
     "SANDBOX_STOP_CAUSE_OOM_KILLED",
@@ -316,6 +330,7 @@ __all__ = [
     "SandboxInfo",
     "SandboxTimeoutError",
     "SandfortSDKError",
+    "Scope",
     "ServiceUnavailable",
     "SessionExecResult",
     "SessionInfo",
@@ -347,6 +362,7 @@ __all__ = [
     "Volumes",
     "WebhookDelivery",
     "WebhookEndpoint",
+    "WebhookVerificationError",
     "Webhooks",
     "build_info",
     "is_known_error_code",
@@ -355,4 +371,5 @@ __all__ = [
     "is_known_stop_reason",
     "verify_export",
     "verify_head",
+    "verify_signature",
 ]

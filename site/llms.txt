@@ -14,7 +14,7 @@ Limits that apply today:
 
 - [Source code](https://github.com/malinele/sandfort): the server, Python SDK, CLI and MCP server in one repository.
 - [Landing page](https://sandfort.dev/): what it does, the two ways to run it, isolation tiers, governance and limits.
-- [Comparison](https://sandfort.dev/compare.html): Sandfort, E2B, Daytona and OpenSandbox on running sandboxes on your own hardware, with sources and check dates.
+- [Comparison](https://sandfort.dev/compare.html): Sandfort, E2B, Daytona, OpenSandbox and OpenShell on running sandboxes on your own hardware, with sources and check dates.
 - [Run the code your agent writes on your own hosts](https://sandfort.dev/run-ai-code-on-your-own-hosts.html): quickstart to agent tool loop, isolation tiers and limits, with real commands.
 - [How to restrict network egress from an AI agent sandbox](https://sandfort.dev/restrict-network-egress-ai-agent-sandbox.html): an allowlist of hostnames, domains and address ranges through a CONNECT proxy, runtime changes, what it stops, what it does not, and its limits.
 - [Migrating from Runloop to Sandfort](https://sandfort.dev/migrating-from-runloop.html): a concept map from Runloop devboxes, blueprints and snapshots to Sandfort, a working Python example and the differences stated up front.

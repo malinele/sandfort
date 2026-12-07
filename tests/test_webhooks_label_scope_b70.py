@@ -47,6 +47,7 @@ WRITE_ACTIONS = {
     "webhook.endpoint_updated",
     "webhook.endpoint_deleted",
     "webhook.redelivered",
+    "webhook.secret_rotated",
 }
 EID = "{eid}"
 DID = "{did}"
@@ -58,6 +59,7 @@ CALLS: list[tuple[str, str, dict[str, Any] | None]] = [
     ("POST", f"{HOOKS}/{EID}/deliveries/{DID}/redeliver", None),
     ("PATCH", f"{HOOKS}/{EID}", {"url": "https://example.org/x"}),
     ("POST", HOOKS, {"url": "https://example.com/h", "enabled": False}),
+    ("POST", f"{HOOKS}/{EID}/rotate-secret", None),  # round 117, B78
     ("DELETE", f"{HOOKS}/{EID}", None),
 ]
 SUCCESS = {("POST", HOOKS): 201}

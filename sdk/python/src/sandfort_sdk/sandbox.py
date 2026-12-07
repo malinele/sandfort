@@ -1,7 +1,8 @@
 """Sandbox facades: a sandbox record bound to the transport that fetched it.
 
 Toolboxes hang off the facade: ``sandbox.fs``, ``sandbox.git``, ``sandbox.process``,
-``sandbox.pty`` and ``sandbox.code_contexts`` (persistent Python kernels). ``process_exec`` and
+``sandbox.pty``, ``sandbox.code_contexts`` (persistent Python kernels) and ``sandbox.issues``
+(issue reports). ``process_exec`` and
 ``code_run`` remain as shortcuts to ``sandbox.process``.
 """
 
@@ -15,6 +16,7 @@ from sandfort_sdk.code_contexts import AsyncCodeContexts, CodeContexts
 from sandfort_sdk.fs import AsyncFs, Fs
 from sandfort_sdk.git import AsyncGit, Git
 from sandfort_sdk.handles import SandboxFields, delete_error_is_ignored, resize_body
+from sandfort_sdk.issues import AsyncIssues, Issues
 from sandfort_sdk.models import ExecResult, PreviewInfo, SandboxInfo
 from sandfort_sdk.process import AsyncProcess, Process
 from sandfort_sdk.pty import AsyncPty, Pty
@@ -41,6 +43,7 @@ class Sandbox(SandboxFields):
         self.process = Process(info.id, transport)
         self.pty = Pty(info.id, transport)
         self.code_contexts = CodeContexts(info.id, transport)
+        self.issues = Issues(info.id, transport)
 
     def __enter__(self) -> Self:
         return self
@@ -183,6 +186,7 @@ class AsyncSandbox(SandboxFields):
         self.process = AsyncProcess(info.id, transport)
         self.pty = AsyncPty(info.id, transport)
         self.code_contexts = AsyncCodeContexts(info.id, transport)
+        self.issues = AsyncIssues(info.id, transport)
 
     async def __aenter__(self) -> Self:
         return self

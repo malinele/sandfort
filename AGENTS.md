@@ -70,9 +70,12 @@ python3.12 -m venv .venv
 The codebase was built through guarded contract runs: narrow tasks for AI
 coding agents, each with an explicit list of allowed files and verification
 commands that a runner outside the agent executes, and each ending after one
-small step. Contributors are welcome to work the same way: keep a change to one
-narrow step, state which files it may touch, and let the verification commands
-above decide whether it is done.
+small step. Later work ran as narrow lanes in separate git worktrees, where the
+agent runs its own checks and a mechanical script verifies the branch (allowed
+files, file size, secrets, protected paths) before merge. Contributors are
+welcome to work the same way: keep a change to one narrow step, state which
+files it may touch, and let the verification commands above decide whether it
+is done.
 
 ## Known Pitfalls
 - Docker-dependent tests must stay skippable, so CI without Docker stays green:

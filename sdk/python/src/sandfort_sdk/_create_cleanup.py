@@ -47,11 +47,9 @@ STATE_STARTED = "started"
 STATE_DESTROYED = "destroyed"
 UNREACHABLE_STATES = frozenset({"error", "destroying", STATE_DESTROYED})
 MAX_LONG_POLL_S = 30.0  # server caps ``timeout_s`` at 60
-# How far the server clock may run behind ours when a sandbox's ``created_at`` is compared
-# with the moment just before the create request.
+# Allowed server clock lag when ``created_at`` is compared with the moment before the request.
 CLOCK_SKEW_ALLOWANCE_S = 60.0
-# A long poll asks the server to answer this much before the deadline, so its answer is not
-# raced by the HTTP timeout of the same request (which ends at the deadline).
+# A long poll ends this much before the deadline, so the HTTP timeout does not race its answer.
 LONG_POLL_HEADROOM_S = 1.0
 # Floor of the timeout of the first attempt when the budget is already spent (a zero budget
 # still sends the request, so the timeout error can name what it made).
@@ -370,6 +368,7 @@ def create_body(
     isolation: str | None = None,
     inherit_resources: bool = False,
     egress_tls: Sequence[EgressTlsRule] | None = None,
+    snapshot_only: bool = False,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "name": name,
@@ -386,6 +385,7 @@ def create_body(
         "egress_tls": None if egress_tls is None else rules_payload(egress_tls),
         "isolation": isolation,
         "inherit_resources": True if inherit_resources else None,
+        "snapshot_only": True if snapshot_only else None,
     }
     return {key: value for key, value in body.items() if value is not None}
 

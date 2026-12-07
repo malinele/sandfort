@@ -18,11 +18,17 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "sdk" / "python" / "src"))
 
 from mcp.server.mcpserver import MCPServer  # noqa: E402
+from mcp.types import ToolAnnotations  # noqa: E402
 from pydantic import Strict  # noqa: E402
 from sandfort_sdk import Client  # noqa: E402
 
 # A JSON true must stay a type error, not become the integer 1 (a one minute delete timer).
 StrictInt = Annotated[int, Strict()]
+
+# Hints for the MCP host. No tool sets an idempotent or open-world hint.
+READ_ONLY = ToolAnnotations(read_only_hint=True)
+DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True)
+NON_DESTRUCTIVE_WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False)
 
 URL_ENV = "SANDFORT_BASE_URL"
 KEY_ENV = "SANDFORT_API_KEY"

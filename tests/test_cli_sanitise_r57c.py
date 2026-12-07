@@ -6,7 +6,6 @@
 """
 
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,11 +15,9 @@ sys.path.insert(0, str(ROOT / "cli" / "src"))
 import pytest  # noqa: E402
 from sandfort_cli.sanitise import mask_queries  # noqa: E402
 from sandfort_cli.sanitise_hosts import scan_word  # noqa: E402
+from tests.linear_time_support import assert_linear_time  # noqa: E402
 
 REPEATS = 50_000
-TIME_LIMIT_SECONDS = 2.0
-GROWTH_FACTOR = 4
-GROWTH_SLACK_SECONDS = 0.5
 WORD_JOINER = "⁠"
 
 
@@ -54,16 +51,8 @@ def test_scan_word_treats_idna_dots_as_narrow() -> None:
     assert scan_word("a/b。ü") == (1, 4)
 
 
-def _elapsed(text: str) -> float:
-    started = time.perf_counter()
-    mask_queries(text)
-    return time.perf_counter() - started
-
-
 @pytest.mark.parametrize("unit", ["a?", "ü?"])
 def test_many_markers_in_one_word_cost_linear_time(unit: str) -> None:
-    single = _elapsed(unit * REPEATS)
-    double = _elapsed(unit * (2 * REPEATS))
-
-    assert single < TIME_LIMIT_SECONDS
-    assert double < GROWTH_FACTOR * single + GROWTH_SLACK_SECONDS
+    assert_linear_time(
+        mask_queries, lambda chars: unit * (chars // len(unit) + 1), 2 * REPEATS * len(unit)
+    )

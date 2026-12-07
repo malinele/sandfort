@@ -5,7 +5,6 @@
 """
 
 import sys
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -16,9 +15,9 @@ sys.path.insert(0, str(ROOT / "cli" / "src"))
 import pytest  # noqa: E402
 from sandfort_cli import sanitise, sanitise_hosts  # noqa: E402
 from sandfort_cli.sanitise import mask_fragments, mask_queries  # noqa: E402
+from tests.linear_time_support import assert_linear_time  # noqa: E402
 
 LONG_WORD_CHARS = 50_000
-TIME_LIMIT_SECONDS = 0.5
 NI_HAO_ZAI_JIAN = "你好。再见"
 KONNICHIWA_SEKAI = "こんにちは、世界"
 
@@ -28,13 +27,7 @@ KONNICHIWA_SEKAI = "こんにちは、世界"
 def test_long_single_word_is_masked_in_bounded_time(
     masker: Callable[[str], str], unit: str
 ) -> None:
-    text = unit * (LONG_WORD_CHARS // len(unit))
-
-    started = time.perf_counter()
-    masker(text)
-    elapsed = time.perf_counter() - started
-
-    assert elapsed < TIME_LIMIT_SECONDS
+    assert_linear_time(masker, lambda chars: unit * (chars // len(unit) + 1), LONG_WORD_CHARS)
 
 
 def test_long_head_still_gives_a_host_context_from_its_tail() -> None:

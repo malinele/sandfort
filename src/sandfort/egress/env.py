@@ -27,11 +27,13 @@ class EgressReminting:
     """What re-minting a sandbox's egress token needs: the proxy, the secret, the max lifetime.
 
     Built from ``Settings.egress_proxy_address``, ``egress_secret`` and ``egress_token_ttl_s``.
+    ``tls_secret`` is ``Settings.egress_tls_secret`` (empty = no TLS CA can be built here).
     """
 
     proxy_address: str
     secret: str = field(repr=False)
     max_ttl_s: int
+    tls_secret: str = field(default="", repr=False)  # per-sandbox TLS CA secret; "" = off
 
 
 def compose_proxy_env(

@@ -20,7 +20,7 @@ export interface SandfortClientOptions extends ResilienceOptions {
   /**
    * Declares that an `http://` base url to a host that is not loopback is intended (a private,
    * trusted network). It keeps `InsecureBaseUrlWarning` from firing. Without it, a later minor
-   * release (planned for 0.3.0) refuses such a url when the client is built.
+   * release refuses such a url when the client is built.
    */
   allowInsecureHttp?: boolean;
   fetch?: FetchLike;

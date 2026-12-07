@@ -32,10 +32,10 @@
       href="mailto:office@sandfort.dev?subject=Sandfort%20beta%20access&amp;body=Team%20%2F%20company%3A%0AWhat%20your%20agent%20runs%3A%0AHosted%20beta%20or%20self-hosted%3A%0AStack%20(Python%2C%20TypeScript%2C%20MCP%2C%20CLI)%3A%0A">Request beta access</a>
   </div>
 </header>
-<div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide" aria-current="page">Connect guide</a><a href="/operations">Runbook</a><a href="/security">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a></nav></div>
+<div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide" aria-current="page">Connect guide</a><a href="/operations">Runbook</a><a href="/security">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a><a href="/sandbox-review-checklist">Sandbox review checklist</a></nav></div>
 <main id="main">
 <div class="frame"><div class="doc has-toc">
-<details class="toc"><summary>On this page</summary><ul><li><a href="#1-what-you-receive-from-the-maintainer">1. What you receive from the maintainer</a><ul><li><a href="#mint-a-working-key-first">Mint a working key first</a></li><li><a href="#scopes-and-what-they-allow">Scopes and what they allow</a></li><li><a href="#keys-limited-to-labelled-sandboxes">Keys limited to labelled sandboxes</a></li><li><a href="#managing-api-keys">Managing API keys</a></li></ul></li><li><a href="#2-install-the-sdks-mcp-server-and-cli">2. Install the SDKs, MCP server and CLI</a><ul><li><a href="#cli-in-five-commands">CLI in five commands</a></li><li><a href="#python-sdk">Python SDK</a></li><li><a href="#typescript-sdk-if-you-received-the-tarball">TypeScript SDK (if you received the tarball)</a></li><li><a href="#mcp-server">MCP server</a></li><li><a href="#command-line-if-you-received-the-cli-wheel">Command-line (if you received the CLI wheel)</a></li></ul></li><li><a href="#3-first-sandbox-in-five-minutes">3. First sandbox in five minutes</a><ul><li><a href="#what-the-default-image-contains">What the default image contains</a></li><li><a href="#retries-and-idempotent-create">Retries and idempotent create</a></li><li><a href="#running-code-output-limits-and-files">Running code, output limits and files</a></li><li><a href="#quotas">Quotas</a></li><li><a href="#usage-report">Usage report</a></li><li><a href="#what-stop-start-resize-reset-and-delete-keep">What stop, start, resize, reset and delete keep</a></li><li><a href="#resizing-a-stopped-sandbox">Resizing a stopped sandbox</a></li><li><a href="#resetting-a-sandbox">Resetting a sandbox</a></li><li><a href="#a-student-facing-run-code-button">A student-facing Run code button</a></li><li><a href="#course-and-grader-walkthrough">Course and grader walkthrough</a></li><li><a href="#network">Network</a></li><li><a href="#choosing-an-isolation-tier">Choosing an isolation tier</a></li><li><a href="#snapshots">Snapshots</a></li><li><a href="#volumes">Volumes</a></li><li><a href="#naming-rules">Naming rules</a></li><li><a href="#long-running-commands-and-the-exec-timeout">Long-running commands and the exec timeout</a></li><li><a href="#data-analysis">Data analysis</a></li><li><a href="#rest-api">REST API</a></li></ul></li><li><a href="#4-preview-urls">4. Preview URLs</a></li><li><a href="#5-beta-limits">5. Beta limits</a></li><li><a href="#6-support-and-what-we-ask">6. Support and what we ask</a><ul><li><a href="#status-and-incidents">Status and incidents</a></li><li><a href="#reporting-a-problem">Reporting a problem</a></li></ul></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#1-what-you-receive-from-the-maintainer">1. What you receive from the maintainer</a><ul><li><a href="#mint-a-working-key-first">Mint a working key first</a></li><li><a href="#scopes-and-what-they-allow">Scopes and what they allow</a></li><li><a href="#keys-limited-to-labelled-sandboxes">Keys limited to labelled sandboxes</a></li><li><a href="#managing-api-keys">Managing API keys</a></li></ul></li><li><a href="#2-install-the-sdks-mcp-server-and-cli">2. Install the SDKs, MCP server and CLI</a><ul><li><a href="#cli-in-five-commands">CLI in five commands</a></li><li><a href="#python-sdk">Python SDK</a></li><li><a href="#typescript-sdk">TypeScript SDK</a></li><li><a href="#mcp-server">MCP server</a></li><li><a href="#command-line-if-you-received-the-cli-wheel">Command-line (if you received the CLI wheel)</a></li></ul></li><li><a href="#3-first-sandbox-in-five-minutes">3. First sandbox in five minutes</a><ul><li><a href="#what-the-default-image-contains">What the default image contains</a></li><li><a href="#retries-and-idempotent-create">Retries and idempotent create</a></li><li><a href="#running-code-output-limits-and-files">Running code, output limits and files</a></li><li><a href="#quotas">Quotas</a></li><li><a href="#usage-report">Usage report</a></li><li><a href="#what-stop-start-resize-reset-and-delete-keep">What stop, start, resize, reset and delete keep</a></li><li><a href="#resizing-a-stopped-sandbox">Resizing a stopped sandbox</a></li><li><a href="#resetting-a-sandbox">Resetting a sandbox</a></li><li><a href="#a-student-facing-run-code-button">A student-facing Run code button</a></li><li><a href="#course-and-grader-walkthrough">Course and grader walkthrough</a></li><li><a href="#network">Network</a></li><li><a href="#choosing-an-isolation-tier">Choosing an isolation tier</a></li><li><a href="#snapshots">Snapshots</a></li><li><a href="#volumes">Volumes</a></li><li><a href="#issue-reports-from-a-sandbox">Issue reports from a sandbox</a></li><li><a href="#naming-rules">Naming rules</a></li><li><a href="#long-running-commands-and-the-exec-timeout">Long-running commands and the exec timeout</a></li><li><a href="#data-analysis">Data analysis</a></li><li><a href="#rest-api">REST API</a></li></ul></li><li><a href="#4-preview-urls">4. Preview URLs</a></li><li><a href="#5-beta-limits">5. Beta limits</a></li><li><a href="#6-support-and-what-we-ask">6. Support and what we ask</a><ul><li><a href="#status-and-incidents">Status and incidents</a></li><li><a href="#reporting-a-problem">Reporting a problem</a></li></ul></li></ul></details>
 <article class="prose">
 <h1 id="sandfort-hosted-beta-connect-guide">Sandfort hosted beta: connect guide<a class="anchor" href="#sandfort-hosted-beta-connect-guide" aria-label="Link to section: Sandfort hosted beta: connect guide">#</a></h1>
 <p>&gt; First time here? The <a href="https://docs.sandfort.dev/quickstart">quickstart</a> is one page:
@@ -72,7 +72,8 @@ grant scopes its creator holds. A scope covers an action, not a single sandbox. 
 key without a label scope can exec in any sandbox of your organization. To restrict a key to
 labelled sandboxes, see &quot;Keys limited to labelled sandboxes&quot; below. The endpoints each scope
 covers are in &quot;Scopes and what they allow&quot; below. The Python SDK has API key helpers
-(<code>create_api_key</code>, <code>list_api_keys</code>, <code>revoke_api_key</code>) and the CLI has <code>sandfort key create</code>, <code>key list</code> and <code>key revoke</code>. The REST calls and both clients are in &quot;Managing API keys&quot; below.</p></li>
+(<code>create_api_key</code>, <code>list_api_keys</code>, <code>revoke_api_key</code> and <code>rotate_api_key</code>) and the CLI has
+<code>sandfort key create</code>, <code>key list</code>, <code>key revoke</code> and <code>key rotate</code>. The REST calls and both clients are in &quot;Managing API keys&quot; below.</p></li>
 <li><p><strong>Delivery package:</strong> the Python SDK wheel is always included. The TypeScript SDK tarball and the
 CLI wheel are included according to your stack, so do not assume all of them are present.
 Use only the sections below that match the files you were sent. The MCP server is not a file: it
@@ -209,13 +210,16 @@ curl -s -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; &quot;$SANDFORT_B
 # Revoke: DELETE on the key id. A repeat answers 200 with the already revoked key.
 curl -s -X DELETE -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; \
   &quot;$SANDFORT_BASE_URL/v1/api-keys/key_...&quot;</code></pre></div>
-<p><code>GET /v1/api-keys?status=active</code> returns only the keys that are neither revoked nor expired, and
-<code>?status=revoked</code> only the revoked ones; without the parameter the list holds every key. Any other
+<p><code>GET /v1/api-keys?status=active</code> returns only the keys that are neither revoked nor expired,
+<code>?status=expired</code> only the keys past their <code>expires_at</code> that are not revoked, and
+<code>?status=revoked</code> only the revoked ones (a revoked key that has also expired counts as revoked).
+Without the parameter the list holds every key. Any other
 value answers 422. The unfiltered key list is unpaginated and grows with every revoked key, so
 scripts should prefer <code>status=active</code>. A repeated <code>status</code> answers 422 &quot;must be given once&quot;
 (see &quot;Unknown query parameters answer 422 on every list route&quot; under &quot;REST API&quot;). The Python SDK&#x27;s
 <code>list_api_keys(status=...)</code> accepts the same filter as the HTTP endpoint and the CLI&#x27;s
-<code>key list --status</code>, so revoked keys can be listed from code too (<code>status=&quot;revoked&quot;</code>).</p>
+<code>key list --status</code>, so expired and revoked keys can be listed from code too (<code>status=&quot;expired&quot;</code> or
+<code>status=&quot;revoked&quot;</code>).</p>
 <p>A label-scoped key (one with <code>sandbox_labels</code>) lists only the keys whose own labels contain every
 label pair of the caller. A key without labels, such as the bootstrap admin key, is therefore not
 in that list, and neither is a key labelled for another scope; an org-wide key lists every key of
@@ -246,7 +250,7 @@ cannot be bypassed by minting a fresh, bigger one.</p>
 list, get and mount read-only the volumes whose labels contain all those pairs, and
 <code>ApiKeyInfo.shared_volume_labels</code> shows it.</p>
 <p><code>list_api_keys()</code> returns the metadata of every key (revoked ones included; pass
-<code>status=&quot;active&quot;</code> or <code>status=&quot;revoked&quot;</code> to have the server filter, any other string raises
+<code>status=&quot;active&quot;</code>, <code>status=&quot;expired&quot;</code> or <code>status=&quot;revoked&quot;</code> to have the server filter, any other string raises
 <code>ValueError</code> before a request is sent). The defaults differ on purpose: the SDK method and the HTTP
 list return every key including revoked ones unless you filter, while <code>sandfort key list</code> hides
 revoked keys unless you pass <code>--all</code>. <code>revoke_api_key(key_id)</code> revokes one. <code>AsyncClient</code> has the same three methods. The SDK&#x27;s
@@ -267,13 +271,15 @@ sandfort key create student-7 -s sandboxes:read -s sandboxes:write -s toolbox:us
 sandfort key list                      # id, name, status, expires (UTC, &quot;-&quot; = never), scopes, labels, cap
 sandfort key list --all                # also the revoked keys
 sandfort key list --status active      # the server filters; --status revoked lists only revoked keys
+sandfort key list --status expired     # only the keys past expires_at that are not revoked
+sandfort key rotate key_...         # mint the replacement, then revoke the old key
 sandfort key revoke key_... key_...    # one id per line; --if-exists skips an unknown id</code></pre></div>
 <p><code>key list</code> hides revoked keys unless you pass <code>--all</code> (<code>-a</code>), and it always prints the ID column in
 full, so an id can be copied into <code>key revoke</code>. The table columns are ID, NAME, STATUS, EXPIRES,
 SCOPES, LABELS and MAX SANDBOXES. STATUS is <code>active</code>, <code>expired</code> (past <code>expires_at</code>) or <code>revoked</code>;
 EXPIRES is the expiry in UTC (<code>YYYY-MM-DD HH:MM</code>), or <code>-</code> for a key that never expires; SCOPES shows
 the first two scope names and then <code>+N more</code>. The revocation time is only in the <code>--json</code> objects,
-which also carry the same <code>status</code> for each key. <code>key list --status active|revoked</code> asks the server
+which also carry the same <code>status</code> for each key. <code>key list --status active|expired|revoked</code> asks the server
 for that subset and overrides the default hiding. With the global <code>--json</code> flag <code>key create</code> prints
 the whole key object. The secret is the field <code>key</code>. <code>key list</code> prints a list of objects, and
 revoked ones only with <code>--all</code>. <code>key revoke</code> prints the revoked key. For several ids it prints a
@@ -283,8 +289,22 @@ scope.</p>
 needs a non-empty &#x27;sandbox_labels&#x27;&quot;) in the SDK before any request is sent; the REST API answers
 the same mistake with 422. An empty <code>name</code> or an empty <code>scopes</code> list also raises <code>ValueError</code>.</p>
 <h4 id="rotating-a-key">Rotating a key<a class="anchor" href="#rotating-a-key" aria-label="Link to section: Rotating a key">#</a></h4>
-<p>There is no rotate call. Mint the replacement with the same scopes and labels, move your code to
-it, then revoke the old key without <code>--cascade</code>:</p>
+<p><strong>Rotate with one command.</strong> <code>sandfort key rotate key_...</code> reads <code>GET /v1/auth/whoami</code>, mints a
+replacement that has the old key&#x27;s scopes, labels, <code>max_sandboxes</code> and shared volume labels, and
+then revokes the old key without cascade. It prints the new secret once on stdout. <code>--name</code> renames
+the new key. <code>--expires-in-days</code> gives it an expiry, <code>--no-expiry</code> gives it none, and without
+either it expires after the lifetime the old key had (a key that never expired gets a key that
+never expires). It refuses to rotate the key that makes the call, a revoked or expired key and a
+platform-admin key, before anything is written, and it needs <code>api_keys:admin</code>.
+If the revoke fails after the mint, the command prints the new secret anyway, exits 1 and names
+the new key id, so you can revoke the old key again. Keys that the old key minted stay alive, and
+a note lists them. In the SDKs the same call is <code>client.rotate_api_key(&quot;key_...&quot;, name=None, expires_in=None, no_expiry=False)</code> in Python (<code>expires_in</code> is a <code>timedelta</code>) and
+<code>client.apiKeys.rotate(&quot;key_...&quot;, { name, expiresInMs, noExpiry })</code> in TypeScript. A failed or
+interrupted revoke raises <code>KeyRotationError</code>, which carries the new key (in Python, a cancellation
+keeps its type and carries the new key as <code>new_key</code>). If your <code>sandfort</code> CLI or SDK has no rotate
+command or call, it predates it, and the steps by hand below do the same.</p>
+<p>By hand, the same steps are: mint the replacement with the same scopes and labels, move your code
+to it, then revoke the old key without <code>--cascade</code>:</p>
 <div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 8" data-copy>Copy</button></div><pre class="code"><code>sandfort key create ci-runner-2 -s sandboxes:read -s sandboxes:write -s toolbox:use
 sandfort key revoke key_...            # the old key, keys it minted stay valid</code></pre></div>
 <p>Mint the replacement with an admin key that is not the old key, such as the key from your one-time
@@ -402,11 +422,11 @@ line shows a 12-character prefix.</p>
 so <code>pip list</code> tells builds apart and installing the newer wheel upgrades the venv without
 <code>--force-reinstall</code>. Wheels from earlier betas all carry <code>0.1.0</code>; for those, use a fresh venv.
 <code>build_info()</code> still reports the commit and the tag.</p>
-<h3 id="typescript-sdk-if-you-received-the-tarball">TypeScript SDK (if you received the tarball)<a class="anchor" href="#typescript-sdk-if-you-received-the-tarball" aria-label="Link to section: TypeScript SDK (if you received the tarball)">#</a></h3>
-<p>The TypeScript SDK is a packed npm tarball named <code>@sandfort/sdk</code>. It ships compiled JavaScript with
-type declarations, so a plain <code>npm install</code> of the file you were sent works in Node (20 or newer)
-with no TypeScript toolchain. It is delivered as a file during the beta, not from a public registry.</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 14" data-copy>Copy</button></div><pre class="code"><code>npm install ./sandfort-sdk-0.1.1.tgz   # use the tarball you were sent</code></pre></div>
+<h3 id="typescript-sdk">TypeScript SDK<a class="anchor" href="#typescript-sdk" aria-label="Link to section: TypeScript SDK">#</a></h3>
+<p>The TypeScript SDK <code>@sandfort/sdk</code> is on npm (0.3.0 from release <code>0.1.0b97</code>). It ships compiled
+JavaScript with type declarations, so it works in Node (20.3 or newer) with no TypeScript
+toolchain.</p>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 14" data-copy>Copy</button></div><pre class="code"><code>npm install @sandfort/sdk              # or: npm install ./sandfort-sdk-0.3.0.tgz, for a tarball you were sent</code></pre></div>
 <h3 id="mcp-server">MCP server<a class="anchor" href="#mcp-server" aria-label="Link to section: MCP server">#</a></h3>
 <p>The MCP server is the PyPI package <code>sandfort-mcp</code> (Python 3.12 or newer), not a file in the
 delivery package. In an MCP client that takes a JSON config, run it with <code>uvx</code> and set
@@ -430,6 +450,9 @@ and a <code>create_sandbox</code> that takes only <code>name</code> and <code>sn
 <code>create_snapshot</code>, <code>run_code</code>, <code>run_command</code> and eight file tools (text and binary upload and
 download, <code>list_directory</code>, <code>stat_path</code>, <code>make_directory</code>, <code>delete_path</code>). Version 0.1.2 adds a
 17th, <code>get_sandbox_briefing</code>, which needs a <code>sandfort-sdk</code> that includes <code>sandfort_sdk.briefing</code>.
+Version 0.1.3 adds <code>report_sandbox_issue</code> and <code>list_sandbox_issues</code> (19 tools) and the
+<code>snapshot_only</code> option of <code>create_sandbox</code>. It needs <code>sandfort-sdk</code> 0.1.0b97 or newer, and the two
+issue tools need a server of <code>0.1.0b97</code> or newer.
 What an agent needs to know:</p>
 <ul>
 <li><code>create_sandbox</code> takes the optional <code>auto_stop_minutes</code>, <code>auto_delete_minutes</code>, <code>labels</code>,
@@ -1219,7 +1242,12 @@ pulled as an image reference, and the create fails in the job as <code>image_not
 image exists. Operators limit which registries a server pulls from with
 <code>SANDFORT_ALLOWED_REGISTRIES</code>, and an empty list allows any registry. A mistyped or deleted
 snapshot name that is also the name of a public repository can therefore pull and run that image
-when its registry is allowed. With the default <code>wait=True</code>, an unresolvable reference makes the create
+when its registry is allowed. To refuse that fallback, set <code>snapshot_only</code> to <code>true</code> in the create
+body (Python <code>snapshot_only=True</code>, TypeScript <code>snapshotOnly: true</code>, CLI <code>--snapshot-only</code>). A value
+without the <code>snap_</code> prefix that matches no snapshot visible to the key is then answered with 404 at
+create, and no job, sandbox or quota reservation is made. A snapshot id and a visible snapshot name
+behave as without the flag, and the flag has no effect when no <code>snapshot</code> is given. The default is
+<code>false</code>, which keeps the image fallback. With the default <code>wait=True</code>, an unresolvable reference makes the create
 call raise <code>SandboxFailedError</code>, and the message carries the reason <code>no such image or snapshot: &lt;reference&gt;</code>. With <code>wait=False</code> the call returns a sandbox object that is in the <code>error</code> state with
 that same reason. <code>SandboxFailedError</code> carries <code>sandbox_id</code>, <code>state</code>, <code>code == &quot;SANDBOX_FAILED&quot;</code>,
 <code>error_reason</code>, <code>error_code</code>, <code>deleted</code> and <code>request_id</code> (the <code>x-request-id</code> of the reply that
@@ -2322,6 +2350,7 @@ needs the <code>snapshots:read</code> scope; the call is audited as <code>snapsh
 <div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 48" data-copy>Copy</button></div><pre class="code"><code>size = client.export_snapshot(snap.id, &quot;after-setup.tar&quot;)   # bytes written; streamed, not buffered</code></pre></div>
 <div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 49" data-copy>Copy</button></div><pre class="code"><code>sandfort snapshot export snap_... -o after-setup.tar         # REST: GET /v1/snapshots/{id}/export
 docker load -i after-setup.tar                                # on any Docker host</code></pre></div>
+<p>The CLI refuses an existing <code>-o</code> file (exit 1, before any request) unless you add <code>--force</code>: <code>sandfort snapshot export snap_... -o after-setup.tar --force</code>. A file that appears at <code>-o</code> during the download is kept as well (exit 1).</p>
 <ul>
 <li><p>A snapshot that is not <code>ready</code> answers 409 <code>INVALID_STATE</code> (<code>details.state</code> names the state).
 The body is <code>application/x-tar</code>, with the file name taken from the snapshot name.</p></li>
@@ -2434,6 +2463,7 @@ the sandbox.</p>
 one. Export needs <code>volumes:read</code>, restore needs <code>volumes:write</code>; both are audited (<code>volume.export</code>, <code>volume.restore</code>).</p>
 <div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 55" data-copy>Copy</button></div><pre class="code"><code>sandfort volume export dataset -o dataset.tar.gz       # REST: GET  /v1/volumes/{id}/export
 sandfort volume restore dataset dataset.tar.gz         # REST: POST /v1/volumes/{id}/restore, raw gzip body</code></pre></div>
+<p><code>sandfort volume export</code> refuses an existing <code>-o</code> file (exit 1, before any request) unless you add <code>--force</code>. A file that appears at <code>-o</code> during the download is kept as well (exit 1).</p>
 <div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 56" data-copy>Copy</button></div><pre class="code"><code>written = client.volumes.export(vol.id, &quot;dataset.tar.gz&quot;)      # bytes written; streamed, not buffered
 result = client.volumes.restore(vol.id, &quot;dataset.tar.gz&quot;)      # a path, bytes or a binary file object
 print(result.restored_bytes)                                   # decompressed tar bytes, headers included
@@ -2486,6 +2516,29 @@ the server 8; over that is 409 <code>org_transfer_limit</code> or <code>transfer
 during the restore can still mount the volume, so do not create sandboxes that mount it until the restore returns.</li>
 <li>The TypeScript SDK does not have these calls; use REST.</li>
 </ul>
+<h3 id="issue-reports-from-a-sandbox">Issue reports from a sandbox<a class="anchor" href="#issue-reports-from-a-sandbox" aria-label="Link to section: Issue reports from a sandbox">#</a></h3>
+<p>A sandbox can report a problem it found in its own isolation (an escape, a network policy gap, an
+exposed credential, a resource limit, an audit gap or something else). A report is one row of your
+organization&#x27;s audit log. It records a problem, it does not fix it.</p>
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 58" data-copy>Copy</button></div><pre class="code"><code>sandfort sandbox report-issue sbx_... --category network_policy --summary &quot;egress is open&quot; \
+  --detail-file evidence.txt
+sandfort sandbox issues sbx_...        # newest first, at most 200</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 59" data-copy>Copy</button></div><pre class="code"><code>report = sbx.issues.report(&quot;network_policy&quot;, &quot;egress is open&quot;, detail=&quot;curl answered 200&quot;)
+for item in sbx.issues.list():
+    print(item.created_at, item.category, item.summary)</code></pre></div>
+<p><code>category</code> is one of <code>isolation_escape</code>, <code>network_policy</code>, <code>credential_exposure</code>,
+<code>resource_limit</code>, <code>audit_gap</code> and <code>other</code>. The summary takes 1 to 200 characters and the detail up
+to 2000. Filing a report needs <code>sandboxes:write</code> and listing the reports of a sandbox needs
+<code>sandboxes:read</code>, and a key with <code>sandbox_labels</code> gets 404 for a sandbox outside its labels. A
+sandbox may file 10 reports and a key 30 in a rolling hour, and the next one answers 429
+<code>RATE_LIMITED</code>. A report identical to one filed for the same sandbox in the last 24 hours answers
+200 with that earlier report and writes nothing. The server replaces secrets it recognises with
+<code>[redacted]</code> on a best-effort basis, so a secret of another form is stored as written. The text of
+a listed report came from code in the sandbox, so treat it as untrusted. Evidence that holds a
+secret goes through <code>--detail-file PATH</code> (<code>-</code> reads stdin), not through an argument, because
+arguments stay in shell history and in the process list. The command sends a report once and shows
+a 429 at once, with no retry. If your <code>sandfort</code> CLI or SDK has no <code>report-issue</code> command or
+<code>issues</code> call, it predates them.</p>
 <h3 id="naming-rules">Naming rules<a class="anchor" href="#naming-rules" aria-label="Link to section: Naming rules">#</a></h3>
 <p>A name that breaks a rule answers 422 and the message names the rule. The rules differ by what
 you name: names and hosts are ASCII only, labels are not.</p>
@@ -2545,7 +2598,7 @@ command asynchronously and returns a handle with <code>info()</code>, <code>logs
 exit if it is still running. This replaces <code>create_session</code> +
 <code>execute_session_command(run_async=True)</code> + <code>kill_command</code>; those calls still work. Without
 <code>timeout_s</code> the command gets the 60 s default budget, so pass a larger one for a dev server:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 58" data-copy>Copy</button></div><pre class="code"><code># A dev server for a preview URL; it is killed when the with block ends.
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 60" data-copy>Copy</button></div><pre class="code"><code># A dev server for a preview URL; it is killed when the with block ends.
 with sbx.process.start(&quot;python -m http.server 8000&quot;, cwd=&quot;/tmp&quot;, timeout_s=1800) as server:
     print(sbx.preview(8000).url)
     input(&quot;open the URL, then press Enter to stop the server&quot;)
@@ -2578,7 +2631,7 @@ command, so put what you need there or set it in each command. When commands of 
 run at the same time, the one that finishes last decides the directory.</p>
 <p>Clean up in this order: a sandbox started from a snapshot must be deleted before the snapshot itself.
 Deleting a snapshot that a sandbox still uses returns a 409 conflict.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 59" data-copy>Copy</button></div><pre class="code"><code>for box in (sbx, again):
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 61" data-copy>Copy</button></div><pre class="code"><code>for box in (sbx, again):
     box.delete()                    # a running sandbox can be deleted; no stop needed
 client.snapshots.delete(snap.id)    # last, after every sandbox started from it is gone
 client.close()</code></pre></div>
@@ -2594,7 +2647,7 @@ identical spec was built before); poll <code>client.snapshots.get(snap.id)</code
 <li><strong>Snapshot after setup:</strong> install into one sandbox, then
 <code>client.snapshots.create_from_sandbox(sbx.id, &quot;pandas&quot;, wait=True)</code> (see Snapshots above).</li>
 </ul>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 60" data-copy>Copy</button></div><pre class="code"><code>import time
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 62" data-copy>Copy</button></div><pre class="code"><code>import time
 from sandfort_sdk.image import Image
 
 spec = Image.debian_slim().pip_install(&quot;pandas&quot;, &quot;numpy&quot;, &quot;matplotlib&quot;).workdir(&quot;/work&quot;)
@@ -2634,7 +2687,7 @@ loaded data of the earlier steps, as in a notebook, use a code context instead.<
 <h4 id="code-contexts-state-that-survives-between-runs">Code contexts: state that survives between runs<a class="anchor" href="#code-contexts-state-that-survives-between-runs" aria-label="Link to section: Code contexts: state that survives between runs">#</a></h4>
 <p><code>sbx.code_contexts.create()</code> starts a Python kernel inside a started sandbox. <code>ctx.run(code)</code>
 executes a cell in it, and what earlier cells defined is still there:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 61" data-copy>Copy</button></div><pre class="code"><code>box.fs.upload_file(&quot;/work/sales.csv&quot;, open(&quot;sales.csv&quot;, &quot;rb&quot;).read())
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 63" data-copy>Copy</button></div><pre class="code"><code>box.fs.upload_file(&quot;/work/sales.csv&quot;, open(&quot;sales.csv&quot;, &quot;rb&quot;).read())
 ctx = box.code_contexts.create(cwd=&quot;/work&quot;)          # cwd is optional
 
 ctx.run(&quot;import pandas as pd\ndf = pd.read_csv(&#x27;sales.csv&#x27;)&quot;)           # loaded once
@@ -2771,7 +2824,7 @@ kernel host, so use a pool of sandboxes for parallel work. A run can wait longer
 executing. The run never started. The context and its state are kept, so send that cell again.</p></li>
 <li><p><strong>Plots.</strong> There are no inline images. Write the figure to a file with <code>plt.savefig(...)</code> and
 download it:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 62" data-copy>Copy</button></div><pre class="code"><code>ctx.run(&quot;import matplotlib\nmatplotlib.use(&#x27;Agg&#x27;)\nimport matplotlib.pyplot as plt\n&quot;
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 64" data-copy>Copy</button></div><pre class="code"><code>ctx.run(&quot;import matplotlib\nmatplotlib.use(&#x27;Agg&#x27;)\nimport matplotlib.pyplot as plt\n&quot;
         &quot;plt.plot([1, 2, 3])\nplt.savefig(&#x27;/work/plot.png&#x27;)&quot;)
 png = box.fs.read_bytes(&quot;/work/plot.png&quot;)           # the PNG as bytes</code></pre></div></li>
 <li><p><strong>Cells that print a lot.</strong> Output is buffered: the kernel collects the writes of each stream and
@@ -2789,7 +2842,7 @@ such children are alive, <code>error.message</code> ends with a hint line. The s
 <code>stderr</code>. The hint is &quot;hint: functions defined in cells are not importable by spawn/forkserver
 children; use multiprocessing.get_context(&quot;fork&quot;) or put the function in a module file&quot;. The hint
 explains the hang; it does not prevent it. Ask for the fork context explicitly:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 63" data-copy>Copy</button></div><pre class="code"><code>ctx.run(&quot;&quot;&quot;
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 65" data-copy>Copy</button></div><pre class="code"><code>ctx.run(&quot;&quot;&quot;
 import multiprocessing
 
 def square(x):
@@ -2808,7 +2861,7 @@ ends; a context that is gone already is ignored.</p></li>
 <p>A context can carry a name, unique among the live contexts of its sandbox. The name follows the
 character rules of sandbox names (letters, digits, <code>_</code>, <code>.</code>, <code>-</code>, starting with a letter or digit,
 at most 63 characters). <code>ensure</code> returns the live context of that name, or starts one:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 64" data-copy>Copy</button></div><pre class="code"><code>ctx = sbx.code_contexts.ensure(&quot;analysis&quot;, cwd=&quot;/work&quot;)   # async: await ...ensure(...)
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 66" data-copy>Copy</button></div><pre class="code"><code>ctx = sbx.code_contexts.ensure(&quot;analysis&quot;, cwd=&quot;/work&quot;)   # async: await ...ensure(...)
 ctx.run(&quot;import pandas as pd\ndf = pd.read_csv(&#x27;sales.csv&#x27;)&quot;)
 print(ctx.name)                                           # analysis</code></pre></div>
 <ul>
@@ -2823,7 +2876,7 @@ call.</p></li>
 <li><p>A call on a context whose kernel is gone raises <code>NoContainer</code> (the sandbox is stopped) or
 <code>NotFound</code> (the context or the sandbox was deleted). <code>CONTEXT_GONE_ERRORS</code>, exported from the
 package root, is that pair <code>(NoContainer, NotFound)</code>, so one <code>except</code> covers both:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 65" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import CONTEXT_GONE_ERRORS
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 67" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import CONTEXT_GONE_ERRORS
 
 ctx = sbx.code_contexts.ensure(&quot;analysis&quot;, cwd=&quot;/work&quot;)
 if ctx.created:                      # a new, empty kernel: run the setup
@@ -2864,7 +2917,7 @@ may both succeed. Not tested: this race with more than one server process.</p></
 <p><code>ctx.run_stream(code, timeout_s=60)</code> runs a cell like <code>run</code>, but yields the output as it is
 written: an <code>OutputChunk</code> (<code>stream</code> is <code>&quot;stdout&quot;</code> or <code>&quot;stderr&quot;</code>, <code>data</code> is the text) for each
 output event, then the same <code>CellResult</code> that <code>run</code> returns as the last item.</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 66" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import CellResult
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 68" data-copy>Copy</button></div><pre class="code"><code>from sandfort_sdk import CellResult
 
 for event in ctx.run_stream(&quot;for i in range(3): print(i)\n42&quot;):
     if isinstance(event, CellResult):
@@ -2915,7 +2968,7 @@ both shows it twice; print one of them.</li>
 </ul>
 <p>A blocking <code>code_run</code> or <code>process_exec</code> has a default timeout of 60 s; <code>timeout_s</code> goes up to
 3600. For long jobs, start the command in the background and stream its output:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 67" data-copy>Copy</button></div><pre class="code"><code>job = box.process.start(&quot;python analyze.py&quot;, cwd=&quot;/work&quot;, timeout_s=3600)
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 69" data-copy>Copy</button></div><pre class="code"><code>job = box.process.start(&quot;python analyze.py&quot;, cwd=&quot;/work&quot;, timeout_s=3600)
 with job.follow() as stream:
     for event in stream:
         print(event.line, end=&quot;&quot;)
@@ -3033,7 +3086,7 @@ when the command exits non-zero; look at <code>exit_code</code>, <code>timed_out
 <li><p><strong>Followed logs (SSE).</strong> <code>GET .../process/sessions/{session}/commands/{command}/logs/follow</code>
 answers <code>text/event-stream</code>. Each frame is an <code>event:</code> line, an <code>id:</code> line, a <code>data:</code> line with
 compact JSON, and a blank line:</p>
-<div class="slab"><div class="rail"><button class="tool" type="button" aria-label="Copy code: text block 68" data-copy>Copy</button></div><pre class="code"><code>event: stdout
+<div class="slab"><div class="rail"><button class="tool" type="button" aria-label="Copy code: text block 70" data-copy>Copy</button></div><pre class="code"><code>event: stdout
 id: 12
 data: {&quot;stream&quot;:&quot;stdout&quot;,&quot;offset&quot;:6,&quot;line&quot;:&quot;hello\n&quot;}
 
@@ -3334,10 +3387,12 @@ runbook). <code>vcpu</code> and <code>memory_mib</code> are exact. <code>group_b
 sandboxes and label groups. Metering records allocation; it does not imply billing. See &quot;Usage
 report&quot; under &quot;First sandbox in five minutes&quot;.</p></li>
 <li><p><em>Webhooks</em> (scope <code>webhooks:write</code>, an org-wide key only: a key with <code>sandbox_labels</code> gets
-403): the server emits five event types, all for
-sandboxes: <code>sandbox.created</code>, <code>sandbox.started</code>, <code>sandbox.stopped</code>, <code>sandbox.deleted</code> and
-<code>sandbox.error</code>. Snapshot, volume and quota events and <code>sandbox.auto_stopped</code> are not emitted
-yet, and a filter for one of them is accepted but matches nothing. An auto stop arrives as
+403): the server emits six event types, all for
+sandboxes: <code>sandbox.created</code>, <code>sandbox.started</code>, <code>sandbox.stopped</code>, <code>sandbox.deleted</code>,
+<code>sandbox.error</code> and <code>sandbox.issue_reported</code>. Snapshot, volume and quota events and
+<code>sandbox.auto_stopped</code> are not emitted yet, and a filter entry for one of them is refused:
+create and <code>PATCH</code> answer 422 <code>VALIDATION_ERROR</code> on <code>event_types</code>. <code>*</code>, <code>sandbox.*</code> and the
+six exact names stay valid, and an endpoint stored before the check keeps working. An auto stop arrives as
 <code>sandbox.stopped</code> with <code>stop_cause</code> <code>auto_stop</code>. A <code>sandbox.error</code> event is sent once
 when a sandbox enters the state <code>error</code>; its payload has <code>sandbox_id</code>, <code>state</code>, <code>reason</code> (the
 sandbox&#x27;s <code>error_reason</code>) and <code>error_code</code> (see the <code>error_code</code> table above), so branch on
@@ -3353,7 +3408,7 @@ does not exist answers 422. If the server&#x27;s DNS lookup of your host only fa
 create answers 503 <code>DNS_UNAVAILABLE</code> with <code>Retry-After</code> and creates nothing: send it again.
 Create an
 endpoint with <code>url</code> and <code>event_types</code>; the secret is in the create answer only:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 69" data-copy>Copy</button></div><pre class="code"><code>curl -s &quot;$SANDFORT_BASE_URL/v1/webhooks&quot; \
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 71" data-copy>Copy</button></div><pre class="code"><code>curl -s &quot;$SANDFORT_BASE_URL/v1/webhooks&quot; \
   -H &quot;Authorization: Bearer $SANDFORT_API_KEY&quot; -H &quot;Content-Type: application/json&quot; \
   -d &#x27;{&quot;url&quot;:&quot;https://hooks.example.com/sandfort&quot;,
        &quot;event_types&quot;:[&quot;sandbox.error&quot;,&quot;sandbox.stopped&quot;]}&#x27;</code></pre></div>
@@ -3406,7 +3461,7 @@ note is not printed with <code>--json</code>.</li>
 <code>webhook-id</code> header.</p>
 <p><strong>Webhooks from the CLI.</strong> The <code>sandfort webhook</code> group needs the <code>webhooks:write</code> scope and a key without sandbox labels.
 Add the global <code>--json</code> before the group name for machine-readable output.</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 70" data-copy>Copy</button></div><pre class="code"><code># Create: --event repeats (&#x27;*&#x27;, &#x27;group.*&#x27; or &#x27;group.name&#x27;). The server generates the secret
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 72" data-copy>Copy</button></div><pre class="code"><code># Create: --event repeats (&#x27;*&#x27;, &#x27;group.*&#x27; or &#x27;group.name&#x27;). The server generates the secret
 # and returns it once; it prints only with the global --json and --show-secret.
 sandfort --json webhook create https://hooks.example.com/sandfort \
   --event sandbox.error --event sandbox.stopped --show-secret
@@ -3421,11 +3476,31 @@ sandfort webhook deliveries &lt;endpoint-id&gt; --state failed --event-type sand
 sandfort webhook deliveries &lt;endpoint-id&gt; --all --limit 100
 # One delivery with its attempt history (not combinable with the list options).
 sandfort webhook deliveries &lt;endpoint-id&gt; --show &lt;delivery-id&gt;
-sandfort webhook redeliver &lt;endpoint-id&gt; &lt;delivery-id&gt;</code></pre></div>
+sandfort webhook redeliver &lt;endpoint-id&gt; &lt;delivery-id&gt;
+# Replace the signing secret: print the new one (needs the global --json), or throw it away.
+sandfort --json webhook rotate-secret &lt;endpoint-id&gt; --show-secret
+sandfort webhook rotate-secret &lt;endpoint-id&gt; --discard-secret</code></pre></div>
 <p><code>--state</code> is <code>pending</code>, <code>delivered</code>, <code>failed</code> or <code>disabled</code>. There is no option to pass
 your own secret: <code>create</code> has no <code>--secret-file</code> or <code>--secret-stdin</code>. Keep the printed
 secret; no later call returns it. With <code>--json</code>, one page of <code>deliveries</code> prints
-<code>{&quot;deliveries&quot;: [...], &quot;next_cursor&quot;: ...}</code> and <code>--all</code> prints a plain list.</p></li>
+<code>{&quot;deliveries&quot;: [...], &quot;next_cursor&quot;: ...}</code> and <code>--all</code> prints a plain list.</p>
+<p><strong>Replacing a signing secret.</strong> <code>sandfort webhook rotate-secret &lt;endpoint-id&gt; [--expires-in-s SECONDS]</code> calls <code>POST /v1/webhooks/&lt;endpoint id&gt;/rotate-secret</code>, which needs
+<code>webhooks:write</code> and a key without sandbox labels. The server returns the new <code>whsec_</code>
+secret once, next to <code>previous_secret_expires_at</code>. The old secret keeps signing next to the
+new one until <code>previous_secret_expires_at</code>, for <code>expires_in_s</code> seconds (0 to 604800, one day
+when left out, and 0 switches at once), and a second rotation inside the window ends the old
+secret at once. Every delivery of the window, retries and redeliveries included, carries two
+<code>v1</code> entries in <code>webhook-signature</code>, the new secret&#x27;s first. A receiver that accepts either
+secret takes all of them, so give it the new secret before the window ends and drop the old
+one after. The CLI refuses to rotate, before it sends any request, unless the new secret will be
+shown with the global <code>--json</code> and <code>--show-secret</code> or is thrown away on purpose with
+<code>--discard-secret</code>, because the server returns the new secret to the rotate call only.
+A lost rotate answer is recovered by rotating again only while the receivers accept both
+secrets, since a second rotation inside the window ends the old secret at once. In the SDKs
+the same call is <code>client.webhooks.rotate_secret(endpoint_id, expires_in_s=None)</code> in Python
+and <code>client.webhooks.rotateSecret(endpointId, { expiresInS })</code> in TypeScript. The call is
+audited as <code>webhook.secret_rotated</code>, and the full recipe is in <code>docs/governance.md</code>,
+section &quot;Replacing a webhook secret&quot;.</p></li>
 </ul></li>
 <li><p>Sandboxes auto-stop on a timer (<code>auto_stop_minutes</code>, API default 15) and can auto-delete
 (<code>auto_delete_minutes</code>, API default off). Do not keep state in a sandbox you cannot recreate.
@@ -3486,9 +3561,10 @@ per key per minute per server process, so a client that keeps sending a revoked 
 flood the chain; the repeats within that minute leave no row. Unknown, malformed, missing and
 wrong-secret keys are not audited, because no organization is known for them. In the details, <code>env</code>
 keeps only the variable names, and
-<code>stdin</code>, <code>code</code>, <code>command</code>, <code>args</code>, <code>cmd</code> and <code>token</code> keep only a SHA-256 digest and the byte
-length (the digests are unsalted, so a short guessable value can be confirmed by hashing a
-guess). A snapshot export is recorded as <code>snapshot.exported</code>. For the historical <code>link_broken</code>
+<code>code</code>, <code>command</code>, <code>args</code>, <code>cmd</code> and <code>token</code> keep only a SHA-256 digest and the byte length
+(the digests are unsalted, so a short guessable value can be confirmed by hashing a guess).
+<code>stdin</code> keeps a digest keyed with a key derived from <code>SANDFORT_AUDIT_CHAIN_KEY</code> and the
+organization, or only its byte length when that key is not set (round 119, B192). A snapshot export is recorded as <code>snapshot.exported</code>. For the historical <code>link_broken</code>
 findings on some evaluation orgs, see the first item of this section.</p>
 <p><strong>Re-anchor.</strong> A re-anchor is an operator action: the maintainer runs the server-side admin
 command <code>audit-reanchor</code> for one organization, with a required note and, optionally, an operator
@@ -3521,7 +3597,7 @@ carries a signed <code>unfiltered: true</code> instead, and <code>--require-comp
 for an empty export or a server without a chain key. It names no row and is not signed.</li>
 </ul>
 <p>A consumer that parses each line as a row must skip the last line:</p>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 71" data-copy>Copy</button></div><pre class="code"><code>lines = [json.loads(x) for x in body.splitlines() if x.strip()]
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 73" data-copy>Copy</button></div><pre class="code"><code>lines = [json.loads(x) for x in body.splitlines() if x.strip()]
 rows, trailer = lines[:-1], lines[-1]   # trailer[&quot;type&quot;] is audit_head or export_summary</code></pre></div>
 <p><strong>Rows per call.</strong> A call can write more than one row, and the rows share its request id.
 <code>POST /v1/org/members</code> with an email that has no user yet writes <code>user.created</code> and then
@@ -3577,7 +3653,7 @@ head when the operator set <code>SANDFORT_AUDIT_SIGNING_KEY</code>. <code>GET /v
 returns the matching <code>audit_public_key</code>, an Ed25519 public key as urlsafe base64, or <code>null</code>
 when there is no signing key, and <code>audit_key_fingerprint</code>. Check the head with the public key
 alone:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 72" data-copy>Copy</button></div><pre class="code"><code>sandfort audit export --output audit.ndjson
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 74" data-copy>Copy</button></div><pre class="code"><code>sandfort audit export --output audit.ndjson
 # stderr: audit head signed with Ed25519 key fingerprint &lt;16 hex characters&gt; ...
 sandfort audit verify-head audit.ndjson                      # key from GET /v1/status
 sandfort audit verify-head audit.ndjson --public-key &lt;key&gt;   # a key you pinned earlier
@@ -3619,7 +3695,7 @@ evidence of the exported chain&#x27;s shape. It does not recompute the keyed has
 run <code>audit-verify --head &lt;export file&gt;</code> to check that the live chain still reaches each
 head in an earlier export, which detects truncation.</p>
 <p>The action names you will see in <code>GET /v1/audit-events</code> (filter with <code>?action=</code>):</p>
-<div class="tbl-wrap" role="region" aria-label="Table: 5. Beta limits (2)" tabindex="0"><table><thead><tr><th scope="col">Action</th><th scope="col">Written when</th></tr></thead><tbody><tr><td><code>org.created</code></td><td>The operator creates the org with <code>bootstrap</code> or <code>create-org</code> (the first row of the org&#x27;s chain; orgs created before 2026-11-26 do not have it)</td></tr><tr><td><code>api_key.created</code>, <code>.revoked</code></td><td>A key is created or revoked (a repeat revoke writes nothing). The first key of an org is recorded with actor type <code>platform_admin</code> and actor id <code>sandfort-admin</code></td></tr><tr><td><code>request.denied</code></td><td>An authenticated request, or one with a revoked or expired key (<code>reason</code>), is refused (statuses above), outcome <code>denied</code></td></tr><tr><td><code>sandbox.create</code>, <code>.start</code>, <code>.stop</code>, <code>.delete</code></td><td>A sandbox is created, started, stopped or deleted (<code>sandbox.create</code> and <code>sandbox.delete</code> details both carry the sandbox <code>name</code> and <code>labels</code>)</td></tr><tr><td><code>sandbox.create_refused</code></td><td>A create is refused with 503 because the host is full, or with 429 because the key is at its <code>max_sandboxes</code> cap (target: the org), outcome <code>denied</code></td></tr><tr><td><code>sandbox.start_refused</code></td><td>A start is refused with 503 because the host is full (target: the sandbox), outcome <code>denied</code></td></tr><tr><td><code>sandbox.update</code>, <code>sandbox.resized</code></td><td>Sandbox settings change; a stopped sandbox is resized</td></tr><tr><td><code>sandbox.reset</code>, <code>.reset_failed</code></td><td>A sandbox is reset, or the reset fails after removal</td></tr><tr><td><code>sandbox.failed</code></td><td>A create or start fails and the sandbox moves to <code>error</code> (outcome <code>error</code>)</td></tr><tr><td><code>sandbox.claim</code></td><td>A sandbox is claimed from the warm pool</td></tr><tr><td><code>sandbox.logs.read</code></td><td>Sandbox logs are read</td></tr><tr><td><code>sandbox.auto_stopped</code>, <code>sandbox.auto_deleted</code></td><td>An auto-stop or auto-delete timer fires</td></tr><tr><td><code>sandbox.preview_token_created</code></td><td>A preview token is minted (port, <code>ttl_seconds</code>, <code>expires_at</code>; never the token or the URL)</td></tr><tr><td><code>sandbox.drift_detected</code>, <code>.orphan_removed</code></td><td>The reconciler finds state drift, or removes an orphan. For a container that exited, the row carries <code>exit_code</code> and <code>oom_killed</code> (<code>true</code>, or <code>null</code> when the runtime did not report it)</td></tr><tr><td><code>snapshot.register</code>, <code>.create</code>, <code>.delete</code>, <code>.exported</code></td><td>A snapshot is registered, created, deleted, exported</td></tr><tr><td><code>image.build.request</code>, <code>image.build.complete</code></td><td>A declarative image build is requested or ends</td></tr><tr><td><code>volume.create</code>, <code>volume.delete</code></td><td>A volume is created or deleted</td></tr><tr><td><code>toolbox.process.execute</code>, <code>toolbox.process.code_run</code></td><td>A command or code snippet is run</td></tr><tr><td><code>toolbox.code_contexts.create</code>, <code>.delete</code>, <code>.interrupt</code>, <code>.run</code></td><td>A code context is created, deleted, interrupted or run</td></tr><tr><td><code>toolbox.session.create</code>, <code>.exec</code>, <code>.kill</code></td><td>A session is created, runs a command or is killed</td></tr><tr><td><code>toolbox.pty.create</code>, <code>.resize</code>, <code>.close</code></td><td>A terminal is opened, resized or closed</td></tr><tr><td><code>toolbox.fs.stat</code>, <code>.list</code>, <code>.mkdir</code>, <code>.move</code>, <code>.delete</code>, <code>.upload</code>, <code>.download</code></td><td>A file operation</td></tr><tr><td><code>toolbox.git.clone</code>, <code>.status</code>, <code>.add</code>, <code>.commit</code>, <code>.push</code>, <code>.pull</code></td><td>A git operation</td></tr><tr><td><code>webhook.endpoint_created</code>, <code>.endpoint_updated</code>, <code>.endpoint_deleted</code></td><td>A webhook endpoint is created, updated or deleted (an update lists the changed field names in <code>changed</code>, never the URL or the secret, and is written even when nothing changed)</td></tr><tr><td><code>webhook.endpoint_disabled</code></td><td>An endpoint is disabled after repeated delivery failures</td></tr><tr><td><code>user.created</code></td><td>A member add names an email that has no user yet (target: the user id)</td></tr><tr><td><code>membership.added</code>, <code>.removed</code></td><td>A member is added to the org or removed from it</td></tr><tr><td><code>membership.role_changed</code></td><td>A member&#x27;s role changes (details: <code>from_role</code>, <code>role</code>)</td></tr><tr><td><code>membership.external_id_changed</code></td><td>A member&#x27;s external id is set, changed or cleared</td></tr><tr><td><code>audit.chain_reanchored</code></td><td>An operator acknowledges historical chain breaks of the org (<code>audit-reanchor</code>)</td></tr><tr><td><code>quota.updated</code></td><td>An organization quota is changed</td></tr><tr><td><code>gc.image_removed</code>, <code>.volume_removed</code></td><td>The garbage collector removes an image or a volume</td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: 5. Beta limits (2)" tabindex="0"><table><thead><tr><th scope="col">Action</th><th scope="col">Written when</th></tr></thead><tbody><tr><td><code>org.created</code></td><td>The operator creates the org with <code>bootstrap</code> or <code>create-org</code> (the first row of the org&#x27;s chain; orgs created before 2026-11-26 do not have it)</td></tr><tr><td><code>api_key.created</code>, <code>.revoked</code></td><td>A key is created or revoked (a repeat revoke writes nothing). The first key of an org is recorded with actor type <code>platform_admin</code> and actor id <code>sandfort-admin</code></td></tr><tr><td><code>request.denied</code></td><td>An authenticated request, or one with a revoked or expired key (<code>reason</code>), is refused (statuses above), outcome <code>denied</code></td></tr><tr><td><code>sandbox.create</code>, <code>.start</code>, <code>.stop</code>, <code>.delete</code></td><td>A sandbox is created, started, stopped or deleted (<code>sandbox.create</code> and <code>sandbox.delete</code> details both carry the sandbox <code>name</code> and <code>labels</code>)</td></tr><tr><td><code>sandbox.create_refused</code></td><td>A create is refused with 503 because the host is full, or with 429 because the key is at its <code>max_sandboxes</code> cap (target: the org), outcome <code>denied</code></td></tr><tr><td><code>sandbox.start_refused</code></td><td>A start is refused with 503 because the host is full (target: the sandbox), outcome <code>denied</code></td></tr><tr><td><code>sandbox.update</code>, <code>sandbox.resized</code></td><td>Sandbox settings change; a stopped sandbox is resized</td></tr><tr><td><code>sandbox.reset</code>, <code>.reset_failed</code></td><td>A sandbox is reset, or the reset fails after removal</td></tr><tr><td><code>sandbox.failed</code></td><td>A create or start fails and the sandbox moves to <code>error</code> (outcome <code>error</code>)</td></tr><tr><td><code>sandbox.claim</code></td><td>A sandbox is claimed from the warm pool</td></tr><tr><td><code>sandbox.logs.read</code></td><td>Sandbox logs are read</td></tr><tr><td><code>sandbox.auto_stopped</code>, <code>sandbox.auto_deleted</code></td><td>An auto-stop or auto-delete timer fires</td></tr><tr><td><code>sandbox.preview_token_created</code></td><td>A preview token is minted (port, <code>ttl_seconds</code>, <code>expires_at</code>; never the token or the URL)</td></tr><tr><td><code>sandbox.drift_detected</code>, <code>.orphan_removed</code></td><td>The reconciler finds state drift, or removes an orphan. For a container that exited, the row carries <code>exit_code</code> and <code>oom_killed</code> (<code>true</code>, or <code>null</code> when the runtime did not report it)</td></tr><tr><td><code>snapshot.register</code>, <code>.create</code>, <code>.delete</code>, <code>.exported</code></td><td>A snapshot is registered, created, deleted, exported</td></tr><tr><td><code>image.build.request</code>, <code>image.build.complete</code></td><td>A declarative image build is requested or ends</td></tr><tr><td><code>volume.create</code>, <code>volume.delete</code></td><td>A volume is created or deleted</td></tr><tr><td><code>toolbox.process.execute</code>, <code>toolbox.process.code_run</code></td><td>A command or code snippet is run</td></tr><tr><td><code>toolbox.process.execute.completed</code>, <code>toolbox.process.code_run.completed</code></td><td>A command or code snippet ended (written only for an org listed in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>). Details: <code>exec_audit_id</code> (the first row&#x27;s id), <code>result</code> (<code>exited</code>, <code>timed_out</code>, <code>client_disconnected</code>, <code>failed</code> or <code>cancelled</code>), <code>exit_code</code> only when the command exited, never stdout or stderr</td></tr><tr><td><code>toolbox.code_contexts.create</code>, <code>.delete</code>, <code>.interrupt</code>, <code>.run</code></td><td>A code context is created, deleted, interrupted or run</td></tr><tr><td><code>toolbox.session.create</code>, <code>.exec</code>, <code>.kill</code></td><td>A session is created, runs a command or is killed</td></tr><tr><td><code>toolbox.pty.create</code>, <code>.resize</code>, <code>.close</code></td><td>A terminal is opened, resized or closed</td></tr><tr><td><code>toolbox.fs.stat</code>, <code>.list</code>, <code>.mkdir</code>, <code>.move</code>, <code>.delete</code>, <code>.upload</code>, <code>.download</code></td><td>A file operation</td></tr><tr><td><code>toolbox.git.clone</code>, <code>.status</code>, <code>.add</code>, <code>.commit</code>, <code>.push</code>, <code>.pull</code></td><td>A git operation</td></tr><tr><td><code>webhook.endpoint_created</code>, <code>.endpoint_updated</code>, <code>.endpoint_deleted</code></td><td>A webhook endpoint is created, updated or deleted (an update lists the changed field names in <code>changed</code>, never the URL or the secret, and is written even when nothing changed)</td></tr><tr><td><code>webhook.secret_rotated</code></td><td>A webhook signing secret is rotated (details: <code>expires_in_s</code>, <code>previous_secret_expires_at</code> and <code>replaced_window</code>, never a secret)</td></tr><tr><td><code>webhook.endpoint_disabled</code></td><td>An endpoint is disabled after repeated delivery failures</td></tr><tr><td><code>user.created</code></td><td>A member add names an email that has no user yet (target: the user id)</td></tr><tr><td><code>membership.added</code>, <code>.removed</code></td><td>A member is added to the org or removed from it</td></tr><tr><td><code>membership.role_changed</code></td><td>A member&#x27;s role changes (details: <code>from_role</code>, <code>role</code>)</td></tr><tr><td><code>membership.external_id_changed</code></td><td>A member&#x27;s external id is set, changed or cleared</td></tr><tr><td><code>audit.chain_reanchored</code></td><td>An operator acknowledges historical chain breaks of the org (<code>audit-reanchor</code>)</td></tr><tr><td><code>quota.updated</code></td><td>An organization quota is changed</td></tr><tr><td><code>gc.image_removed</code>, <code>.volume_removed</code></td><td>The garbage collector removes an image or a volume</td></tr></tbody></table></div>
 <p><strong>A refused create or start is audited.</strong> <code>sandbox.create_refused</code> and <code>sandbox.start_refused</code>
 have outcome <code>denied</code> and are the request&#x27;s only audit row (no <code>request.denied</code> next to them).
 A host-full refusal carries <code>reason</code> <code>capacity</code>, <code>requested</code> (the resources of the request) and
@@ -3661,8 +3737,8 @@ error answer (see &quot;Reporting a problem&quot;). The full terms are in the
 <a href="https://docs.sandfort.dev/beta-terms">beta terms</a>.</p>
 <h3 id="status-and-incidents">Status and incidents<a class="anchor" href="#status-and-incidents" aria-label="Link to section: Status and incidents">#</a></h3>
 <p><code>GET /v1/status</code> needs no API key. Check it before you debug your own code:</p>
-<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 73" data-copy>Copy</button></div><pre class="code"><code>curl -s https://api.sandfort.dev/v1/status</code></pre></div>
-<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 74" data-copy>Copy</button></div><pre class="code"><code>info = client.status()          # also on AsyncClient; works without a valid key
+<div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 75" data-copy>Copy</button></div><pre class="code"><code>curl -s https://api.sandfort.dev/v1/status</code></pre></div>
+<div class="slab"><div class="rail"><span class="tab static">python</span><button class="tool" type="button" aria-label="Copy code: python block 76" data-copy>Copy</button></div><pre class="code"><code>info = client.status()          # also on AsyncClient; works without a valid key
 print(info.status, info.version, info.build_sha, info.started_at)
 if info.notice:
     print(info.notice.message, info.notice.updated_at)</code></pre></div>
@@ -3723,7 +3799,7 @@ beta period; paid plans come after the beta, and no prices are quoted
       <p>Sandboxes for AI-generated code, on infrastructure you control.</p>
     </div>
     <div><p class="fh" id="footer-product">Product</p><ul aria-labelledby="footer-product"><li><a href="https://sandfort.dev/#agent-loop">Agent loop</a></li><li><a href="https://sandfort.dev/#two-ways">Run it</a></li><li><a href="https://sandfort.dev/#isolation">Isolation</a></li><li><a href="https://sandfort.dev/#governance">Governance</a></li></ul></div>
-    <div><p class="fh" id="footer-developers">Developers</p><ul aria-labelledby="footer-developers"><li><a href="/">API reference</a></li><li><a href="/quickstart">Quickstart</a></li><li><a href="/guide">Connect guide</a></li><li><a href="/operations">Runbook</a></li><li><a href="/security">Security</a></li><li><a href="/isolation-tiers">Isolation tiers</a></li><li><a href="/beta-terms">Beta terms</a></li><li><a href="/release">Releases</a></li><li><a href="/governance">Governance page</a></li><li><a href="/audit-reviewers">Audit for reviewers</a></li><li><a href="https://sandfort.dev/#deploy">Deployment</a></li><li><a href="https://sandfort.dev/#limits">Limits</a></li><li><a href="https://sandfort.dev/#measured">How we measured</a></li></ul></div>
+    <div><p class="fh" id="footer-developers">Developers</p><ul aria-labelledby="footer-developers"><li><a href="/">API reference</a></li><li><a href="/quickstart">Quickstart</a></li><li><a href="/guide">Connect guide</a></li><li><a href="/operations">Runbook</a></li><li><a href="/security">Security</a></li><li><a href="/isolation-tiers">Isolation tiers</a></li><li><a href="/beta-terms">Beta terms</a></li><li><a href="/release">Releases</a></li><li><a href="/governance">Governance page</a></li><li><a href="/audit-reviewers">Audit for reviewers</a></li><li><a href="/sandbox-review-checklist">Sandbox review checklist</a></li><li><a href="https://sandfort.dev/#deploy">Deployment</a></li><li><a href="https://sandfort.dev/#limits">Limits</a></li><li><a href="https://sandfort.dev/#measured">How we measured</a></li></ul></div>
     <div><p class="fh" id="footer-contact">Contact</p><ul aria-labelledby="footer-contact"><li><a data-umami-event="beta_request" data-umami-event-placement="footer" href="mailto:office@sandfort.dev?subject=Sandfort%20beta%20access&amp;body=Team%20%2F%20company%3A%0AWhat%20your%20agent%20runs%3A%0AHosted%20beta%20or%20self-hosted%3A%0AStack%20(Python%2C%20TypeScript%2C%20MCP%2C%20CLI)%3A%0A">Request beta access</a></li><li><a href="mailto:office@sandfort.dev">office@sandfort.dev</a></li></ul></div>
     <div class="legal">
       <span>&#169; 2026 Polygon Consulting doo, Beograd, Serbia</span>

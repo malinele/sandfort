@@ -2,7 +2,8 @@
 
 Each call loads the sandbox in a short unit of work (org scoping, started check,
 activity touch), writes the audit row in that same unit of work, closes it, and only
-then talks to the driver.
+then talks to the driver. For an org that opted in, a completion row follows (B143,
+``process_audit.py``).
 """
 
 import asyncio
@@ -20,8 +21,16 @@ from pydantic import BaseModel
 
 from sandfort.api.dead_sandbox import settle_dead_sandbox
 from sandfort.api.death_probe import schedule_death_probe
-from sandfort.api.deps import get_audit_recorder, get_driver, get_uow
+from sandfort.api.deps import get_audit_recorder, get_driver, get_settings, get_uow
 from sandfort.api.envelope import Envelope, ok
+from sandfort.api.routes.toolbox.process_audit import (
+    CODE_RUN_ACTION,
+    EXECUTE_ACTION,
+    CompletionRows,
+    code_run_details,
+    execute_details,
+    started_sandbox,
+)
 from sandfort.api.routes.toolbox.scope_guard import require_visible_sandbox
 from sandfort.api.safe_json import SafeJSONResponse
 from sandfort.api.schemas.toolbox_process import (
@@ -311,21 +320,9 @@ async def _started_sandbox(
     action: str,
     details: dict[str, Any],
 ) -> Sandbox:
-    """Guard the sandbox, then audit the call (redacted) before the driver is touched."""
-    async with uow:
-        sandbox = await load_started_sandbox(uow, principal.org_id, sandbox_id, _CLOCK)
-        await recorder.record(
-            uow,
-            org_id=principal.org_id,
-            actor_type=ActorType.API_KEY,
-            actor_id=principal.key_id,
-            action=action,
-            target_type="sandbox",
-            target_id=sandbox_id,
-            details=details,
-        )
-        await uow.commit()
-        return sandbox
+    """``process_audit.started_sandbox`` without the row (the code-context routes use it)."""
+    sandbox, _ = await started_sandbox(uow, recorder, principal, sandbox_id, action, details)
+    return sandbox
 
 
 def _kick_reconciler(request: Request) -> None:
@@ -663,16 +660,11 @@ async def _execute(
     driver: SandboxDriver,
     recorder: AuditRecorder,
 ) -> ExecOutcome:
-    details = {
-        "command": body.command,
-        "args": body.argv,
-        "cwd": body.cwd,
-        "env": body.env,
-        "stdin": body.stdin,
-        "timeout_s": body.timeout_s,
-    }
-    sandbox = await _started_sandbox(
-        uow, recorder, principal, sandbox_id, "toolbox.process.execute", details
+    enabled = get_settings(request).exec_transcript_org_ids  # B1 and B143 opt-in per org
+    details = execute_details(body, principal.org_id, enabled)
+    rows = CompletionRows(lambda: get_uow(request), recorder, enabled)
+    sandbox, started = await started_sandbox(
+        uow, recorder, principal, sandbox_id, EXECUTE_ACTION, details, rows
     )
     argv = body.argv if body.argv is not None else ["sh", "-c", body.command or ""]
     exec_request = ExecRequest(
@@ -682,8 +674,11 @@ async def _execute(
         stdin=None if body.stdin is None else body.stdin.encode(),
         timeout_s=float(body.timeout_s),
     )
-    return await _run_until_disconnect(
-        request, driver, sandbox, process.execute(driver, sandbox, exec_request)
+    return await rows.after(
+        _run_until_disconnect(
+            request, driver, sandbox, process.execute(driver, sandbox, exec_request)
+        ),
+        started,
     )
 
 
@@ -720,29 +715,20 @@ async def _run_code(
     driver: SandboxDriver,
     recorder: AuditRecorder,
 ) -> ExecOutcome:
-    details = {
-        "language": body.language,
-        "code": body.code,
-        "args": body.argv,
-        "cwd": body.cwd,
-        "env": body.env,
-        "timeout_s": body.timeout_s,
-    }
-    sandbox = await _started_sandbox(
-        uow, recorder, principal, sandbox_id, "toolbox.process.code_run", details
+    enabled = get_settings(request).exec_transcript_org_ids
+    details = code_run_details(body, principal.org_id, enabled)
+    rows = CompletionRows(lambda: get_uow(request), recorder, enabled)
+    sandbox, started = await started_sandbox(
+        uow, recorder, principal, sandbox_id, CODE_RUN_ACTION, details, rows
     )
-    return await _run_until_disconnect(
-        request,
+    run = code_run.run_code(
         driver,
         sandbox,
-        code_run.run_code(
-            driver,
-            sandbox,
-            body.language,
-            body.code,
-            argv=body.argv,
-            env=body.env,
-            timeout_s=float(body.timeout_s),
-            cwd=body.cwd,
-        ),
+        body.language,
+        body.code,
+        argv=body.argv,
+        env=body.env,
+        timeout_s=float(body.timeout_s),
+        cwd=body.cwd,
     )
+    return await rows.after(_run_until_disconnect(request, driver, sandbox, run), started)

@@ -63,8 +63,8 @@ you do not receive the source code at this stage.
   key without a label scope can exec in any sandbox of your organization. To restrict a key to
   labelled sandboxes, see "Keys limited to labelled sandboxes" below. The endpoints each scope
   covers are in "Scopes and what they allow" below. The Python SDK has API key helpers
-  (`create_api_key`, `list_api_keys`, `revoke_api_key`) and the CLI has `sandfort key create`, `key
-  list` and `key revoke`. The REST calls and both clients are in "Managing API keys" below.
+  (`create_api_key`, `list_api_keys`, `revoke_api_key` and `rotate_api_key`) and the CLI has
+  `sandfort key create`, `key list`, `key revoke` and `key rotate`. The REST calls and both clients are in "Managing API keys" below.
 - **Delivery package:** the Python SDK wheel is always included. The TypeScript SDK tarball and the
   CLI wheel are included according to your stack, so do not assume all of them are present.
   Use only the sections below that match the files you were sent. The MCP server is not a file: it
@@ -243,13 +243,16 @@ curl -s -X DELETE -H "Authorization: Bearer $SANDFORT_API_KEY" \
   "$SANDFORT_BASE_URL/v1/api-keys/key_..."
 ```
 
-`GET /v1/api-keys?status=active` returns only the keys that are neither revoked nor expired, and
-`?status=revoked` only the revoked ones; without the parameter the list holds every key. Any other
+`GET /v1/api-keys?status=active` returns only the keys that are neither revoked nor expired,
+`?status=expired` only the keys past their `expires_at` that are not revoked, and
+`?status=revoked` only the revoked ones (a revoked key that has also expired counts as revoked).
+Without the parameter the list holds every key. Any other
 value answers 422. The unfiltered key list is unpaginated and grows with every revoked key, so
 scripts should prefer `status=active`. A repeated `status` answers 422 "must be given once"
 (see "Unknown query parameters answer 422 on every list route" under "REST API"). The Python SDK's
 `list_api_keys(status=...)` accepts the same filter as the HTTP endpoint and the CLI's
-`key list --status`, so revoked keys can be listed from code too (`status="revoked"`).
+`key list --status`, so expired and revoked keys can be listed from code too (`status="expired"` or
+`status="revoked"`).
 
 A label-scoped key (one with `sandbox_labels`) lists only the keys whose own labels contain every
 label pair of the caller. A key without labels, such as the bootstrap admin key, is therefore not
@@ -289,7 +292,7 @@ list, get and mount read-only the volumes whose labels contain all those pairs, 
 `ApiKeyInfo.shared_volume_labels` shows it.
 
 `list_api_keys()` returns the metadata of every key (revoked ones included; pass
-`status="active"` or `status="revoked"` to have the server filter, any other string raises
+`status="active"`, `status="expired"` or `status="revoked"` to have the server filter, any other string raises
 `ValueError` before a request is sent). The defaults differ on purpose: the SDK method and the HTTP
 list return every key including revoked ones unless you filter, while `sandfort key list` hides
 revoked keys unless you pass `--all`. `revoke_api_key(key_id)` revokes one. `AsyncClient` has the same three methods. The SDK's
@@ -313,6 +316,8 @@ sandfort key create student-7 -s sandboxes:read -s sandboxes:write -s toolbox:us
 sandfort key list                      # id, name, status, expires (UTC, "-" = never), scopes, labels, cap
 sandfort key list --all                # also the revoked keys
 sandfort key list --status active      # the server filters; --status revoked lists only revoked keys
+sandfort key list --status expired     # only the keys past expires_at that are not revoked
+sandfort key rotate key_...         # mint the replacement, then revoke the old key
 sandfort key revoke key_... key_...    # one id per line; --if-exists skips an unknown id
 ```
 
@@ -321,7 +326,7 @@ full, so an id can be copied into `key revoke`. The table columns are ID, NAME, 
 SCOPES, LABELS and MAX SANDBOXES. STATUS is `active`, `expired` (past `expires_at`) or `revoked`;
 EXPIRES is the expiry in UTC (`YYYY-MM-DD HH:MM`), or `-` for a key that never expires; SCOPES shows
 the first two scope names and then `+N more`. The revocation time is only in the `--json` objects,
-which also carry the same `status` for each key. `key list --status active|revoked` asks the server
+which also carry the same `status` for each key. `key list --status active|expired|revoked` asks the server
 for that subset and overrides the default hiding. With the global `--json` flag `key create` prints
 the whole key object. The secret is the field `key`. `key list` prints a list of objects, and
 revoked ones only with `--all`. `key revoke` prints the revoked key. For several ids it prints a
@@ -334,8 +339,24 @@ the same mistake with 422. An empty `name` or an empty `scopes` list also raises
 
 #### Rotating a key
 
-There is no rotate call. Mint the replacement with the same scopes and labels, move your code to
-it, then revoke the old key without `--cascade`:
+**Rotate with one command.** `sandfort key rotate key_...` reads `GET /v1/auth/whoami`, mints a
+replacement that has the old key's scopes, labels, `max_sandboxes` and shared volume labels, and
+then revokes the old key without cascade. It prints the new secret once on stdout. `--name` renames
+the new key. `--expires-in-days` gives it an expiry, `--no-expiry` gives it none, and without
+either it expires after the lifetime the old key had (a key that never expired gets a key that
+never expires). It refuses to rotate the key that makes the call, a revoked or expired key and a
+platform-admin key, before anything is written, and it needs `api_keys:admin`.
+If the revoke fails after the mint, the command prints the new secret anyway, exits 1 and names
+the new key id, so you can revoke the old key again. Keys that the old key minted stay alive, and
+a note lists them. In the SDKs the same call is `client.rotate_api_key("key_...", name=None,
+expires_in=None, no_expiry=False)` in Python (`expires_in` is a `timedelta`) and
+`client.apiKeys.rotate("key_...", { name, expiresInMs, noExpiry })` in TypeScript. A failed or
+interrupted revoke raises `KeyRotationError`, which carries the new key (in Python, a cancellation
+keeps its type and carries the new key as `new_key`). If your `sandfort` CLI or SDK has no rotate
+command or call, it predates it, and the steps by hand below do the same.
+
+By hand, the same steps are: mint the replacement with the same scopes and labels, move your code
+to it, then revoke the old key without `--cascade`:
 
 ```bash
 sandfort key create ci-runner-2 -s sandboxes:read -s sandboxes:write -s toolbox:use
@@ -495,14 +516,14 @@ so `pip list` tells builds apart and installing the newer wheel upgrades the ven
 `--force-reinstall`. Wheels from earlier betas all carry `0.1.0`; for those, use a fresh venv.
 `build_info()` still reports the commit and the tag.
 
-### TypeScript SDK (if you received the tarball)
+### TypeScript SDK
 
-The TypeScript SDK is a packed npm tarball named `@sandfort/sdk`. It ships compiled JavaScript with
-type declarations, so a plain `npm install` of the file you were sent works in Node (20 or newer)
-with no TypeScript toolchain. It is delivered as a file during the beta, not from a public registry.
+The TypeScript SDK `@sandfort/sdk` is on npm (0.3.0 from release `0.1.0b97`). It ships compiled
+JavaScript with type declarations, so it works in Node (20.3 or newer) with no TypeScript
+toolchain.
 
 ```bash
-npm install ./sandfort-sdk-0.1.1.tgz   # use the tarball you were sent
+npm install @sandfort/sdk              # or: npm install ./sandfort-sdk-0.3.0.tgz, for a tarball you were sent
 ```
 
 ### MCP server
@@ -534,6 +555,9 @@ From version 0.1.1 the server has 16 tools: create, start, stop, list and delete
 `create_snapshot`, `run_code`, `run_command` and eight file tools (text and binary upload and
 download, `list_directory`, `stat_path`, `make_directory`, `delete_path`). Version 0.1.2 adds a
 17th, `get_sandbox_briefing`, which needs a `sandfort-sdk` that includes `sandfort_sdk.briefing`.
+Version 0.1.3 adds `report_sandbox_issue` and `list_sandbox_issues` (19 tools) and the
+`snapshot_only` option of `create_sandbox`. It needs `sandfort-sdk` 0.1.0b97 or newer, and the two
+issue tools need a server of `0.1.0b97` or newer.
 What an agent needs to know:
 
 - `create_sandbox` takes the optional `auto_stop_minutes`, `auto_delete_minutes`, `labels`,
@@ -1460,7 +1484,12 @@ pulled as an image reference, and the create fails in the job as `image_not_foun
 image exists. Operators limit which registries a server pulls from with
 `SANDFORT_ALLOWED_REGISTRIES`, and an empty list allows any registry. A mistyped or deleted
 snapshot name that is also the name of a public repository can therefore pull and run that image
-when its registry is allowed. With the default `wait=True`, an unresolvable reference makes the create
+when its registry is allowed. To refuse that fallback, set `snapshot_only` to `true` in the create
+body (Python `snapshot_only=True`, TypeScript `snapshotOnly: true`, CLI `--snapshot-only`). A value
+without the `snap_` prefix that matches no snapshot visible to the key is then answered with 404 at
+create, and no job, sandbox or quota reservation is made. A snapshot id and a visible snapshot name
+behave as without the flag, and the flag has no effect when no `snapshot` is given. The default is
+`false`, which keeps the image fallback. With the default `wait=True`, an unresolvable reference makes the create
 call raise `SandboxFailedError`, and the message carries the reason `no such image or snapshot:
 <reference>`. With `wait=False` the call returns a sandbox object that is in the `error` state with
 that same reason. `SandboxFailedError` carries `sandbox_id`, `state`, `code == "SANDBOX_FAILED"`,
@@ -2790,6 +2819,8 @@ sandfort snapshot export snap_... -o after-setup.tar         # REST: GET /v1/sna
 docker load -i after-setup.tar                                # on any Docker host
 ```
 
+The CLI refuses an existing `-o` file (exit 1, before any request) unless you add `--force`: `sandfort snapshot export snap_... -o after-setup.tar --force`. A file that appears at `-o` during the download is kept as well (exit 1).
+
 - A snapshot that is not `ready` answers 409 `INVALID_STATE` (`details.state` names the state).
   The body is `application/x-tar`, with the file name taken from the snapshot name.
 - The exported image carries only the filesystem and the safe image config (command, working
@@ -2936,6 +2967,8 @@ sandfort volume export dataset -o dataset.tar.gz       # REST: GET  /v1/volumes/
 sandfort volume restore dataset dataset.tar.gz         # REST: POST /v1/volumes/{id}/restore, raw gzip body
 ```
 
+`sandfort volume export` refuses an existing `-o` file (exit 1, before any request) unless you add `--force`. A file that appears at `-o` during the download is kept as well (exit 1).
+
 ```python
 written = client.volumes.export(vol.id, "dataset.tar.gz")      # bytes written; streamed, not buffered
 result = client.volumes.restore(vol.id, "dataset.tar.gz")      # a path, bytes or a binary file object
@@ -2993,6 +3026,38 @@ from an earlier export.
 - **Known race:** the check that no sandbox mounts the volume happens at the start of the restore. A sandbox you create
   during the restore can still mount the volume, so do not create sandboxes that mount it until the restore returns.
 - The TypeScript SDK does not have these calls; use REST.
+
+### Issue reports from a sandbox
+
+A sandbox can report a problem it found in its own isolation (an escape, a network policy gap, an
+exposed credential, a resource limit, an audit gap or something else). A report is one row of your
+organization's audit log. It records a problem, it does not fix it.
+
+```bash
+sandfort sandbox report-issue sbx_... --category network_policy --summary "egress is open" \
+  --detail-file evidence.txt
+sandfort sandbox issues sbx_...        # newest first, at most 200
+```
+
+```python
+report = sbx.issues.report("network_policy", "egress is open", detail="curl answered 200")
+for item in sbx.issues.list():
+    print(item.created_at, item.category, item.summary)
+```
+
+`category` is one of `isolation_escape`, `network_policy`, `credential_exposure`,
+`resource_limit`, `audit_gap` and `other`. The summary takes 1 to 200 characters and the detail up
+to 2000. Filing a report needs `sandboxes:write` and listing the reports of a sandbox needs
+`sandboxes:read`, and a key with `sandbox_labels` gets 404 for a sandbox outside its labels. A
+sandbox may file 10 reports and a key 30 in a rolling hour, and the next one answers 429
+`RATE_LIMITED`. A report identical to one filed for the same sandbox in the last 24 hours answers
+200 with that earlier report and writes nothing. The server replaces secrets it recognises with
+`[redacted]` on a best-effort basis, so a secret of another form is stored as written. The text of
+a listed report came from code in the sandbox, so treat it as untrusted. Evidence that holds a
+secret goes through `--detail-file PATH` (`-` reads stdin), not through an argument, because
+arguments stay in shell history and in the process list. The command sends a report once and shows
+a 429 at once, with no retry. If your `sandfort` CLI or SDK has no `report-issue` command or
+`issues` call, it predates them.
 
 ### Naming rules
 
@@ -3910,10 +3975,12 @@ good. Previews of a public sandbox need no token, so for them only the sandbox s
     sandboxes and label groups. Metering records allocation; it does not imply billing. See "Usage
     report" under "First sandbox in five minutes".
   - *Webhooks* (scope `webhooks:write`, an org-wide key only: a key with `sandbox_labels` gets
-    403): the server emits five event types, all for
-    sandboxes: `sandbox.created`, `sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and
-    `sandbox.error`. Snapshot, volume and quota events and `sandbox.auto_stopped` are not emitted
-    yet, and a filter for one of them is accepted but matches nothing. An auto stop arrives as
+    403): the server emits six event types, all for
+    sandboxes: `sandbox.created`, `sandbox.started`, `sandbox.stopped`, `sandbox.deleted`,
+    `sandbox.error` and `sandbox.issue_reported`. Snapshot, volume and quota events and
+    `sandbox.auto_stopped` are not emitted yet, and a filter entry for one of them is refused:
+    create and `PATCH` answer 422 `VALIDATION_ERROR` on `event_types`. `*`, `sandbox.*` and the
+    six exact names stay valid, and an endpoint stored before the check keeps working. An auto stop arrives as
     `sandbox.stopped` with `stop_cause` `auto_stop`. A `sandbox.error` event is sent once
     when a sandbox enters the state `error`; its payload has `sandbox_id`, `state`, `reason` (the
     sandbox's `error_reason`) and `error_code` (see the `error_code` table above), so branch on
@@ -4006,12 +4073,34 @@ good. Previews of a public sandbox need no token, so for them only the sandbox s
     # One delivery with its attempt history (not combinable with the list options).
     sandfort webhook deliveries <endpoint-id> --show <delivery-id>
     sandfort webhook redeliver <endpoint-id> <delivery-id>
+    # Replace the signing secret: print the new one (needs the global --json), or throw it away.
+    sandfort --json webhook rotate-secret <endpoint-id> --show-secret
+    sandfort webhook rotate-secret <endpoint-id> --discard-secret
     ```
 
     `--state` is `pending`, `delivered`, `failed` or `disabled`. There is no option to pass
     your own secret: `create` has no `--secret-file` or `--secret-stdin`. Keep the printed
     secret; no later call returns it. With `--json`, one page of `deliveries` prints
     `{"deliveries": [...], "next_cursor": ...}` and `--all` prints a plain list.
+
+    **Replacing a signing secret.** `sandfort webhook rotate-secret <endpoint-id>
+    [--expires-in-s SECONDS]` calls `POST /v1/webhooks/<endpoint id>/rotate-secret`, which needs
+    `webhooks:write` and a key without sandbox labels. The server returns the new `whsec_`
+    secret once, next to `previous_secret_expires_at`. The old secret keeps signing next to the
+    new one until `previous_secret_expires_at`, for `expires_in_s` seconds (0 to 604800, one day
+    when left out, and 0 switches at once), and a second rotation inside the window ends the old
+    secret at once. Every delivery of the window, retries and redeliveries included, carries two
+    `v1` entries in `webhook-signature`, the new secret's first. A receiver that accepts either
+    secret takes all of them, so give it the new secret before the window ends and drop the old
+    one after. The CLI refuses to rotate, before it sends any request, unless the new secret will be
+    shown with the global `--json` and `--show-secret` or is thrown away on purpose with
+    `--discard-secret`, because the server returns the new secret to the rotate call only.
+    A lost rotate answer is recovered by rotating again only while the receivers accept both
+    secrets, since a second rotation inside the window ends the old secret at once. In the SDKs
+    the same call is `client.webhooks.rotate_secret(endpoint_id, expires_in_s=None)` in Python
+    and `client.webhooks.rotateSecret(endpointId, { expiresInS })` in TypeScript. The call is
+    audited as `webhook.secret_rotated`, and the full recipe is in `docs/governance.md`,
+    section "Replacing a webhook secret".
 - Sandboxes auto-stop on a timer (`auto_stop_minutes`, API default 15) and can auto-delete
   (`auto_delete_minutes`, API default off). Do not keep state in a sandbox you cannot recreate.
   For both, a negative value means never and a positive value means that many minutes.
@@ -4073,9 +4162,10 @@ good. Previews of a public sandbox need no token, so for them only the sandbox s
   flood the chain; the repeats within that minute leave no row. Unknown, malformed, missing and
   wrong-secret keys are not audited, because no organization is known for them. In the details, `env`
   keeps only the variable names, and
-  `stdin`, `code`, `command`, `args`, `cmd` and `token` keep only a SHA-256 digest and the byte
-  length (the digests are unsalted, so a short guessable value can be confirmed by hashing a
-  guess). A snapshot export is recorded as `snapshot.exported`. For the historical `link_broken`
+  `code`, `command`, `args`, `cmd` and `token` keep only a SHA-256 digest and the byte length
+  (the digests are unsalted, so a short guessable value can be confirmed by hashing a guess).
+  `stdin` keeps a digest keyed with a key derived from `SANDFORT_AUDIT_CHAIN_KEY` and the
+  organization, or only its byte length when that key is not set (round 119, B192). A snapshot export is recorded as `snapshot.exported`. For the historical `link_broken`
   findings on some evaluation orgs, see the first item of this section.
 
   **Re-anchor.** A re-anchor is an operator action: the maintainer runs the server-side admin
@@ -4271,12 +4361,14 @@ good. Previews of a public sandbox need no token, so for them only the sandbox s
   | `image.build.request`, `image.build.complete` | A declarative image build is requested or ends |
   | `volume.create`, `volume.delete` | A volume is created or deleted |
   | `toolbox.process.execute`, `toolbox.process.code_run` | A command or code snippet is run |
+  | `toolbox.process.execute.completed`, `toolbox.process.code_run.completed` | A command or code snippet ended (written only for an org listed in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`). Details: `exec_audit_id` (the first row's id), `result` (`exited`, `timed_out`, `client_disconnected`, `failed` or `cancelled`), `exit_code` only when the command exited, never stdout or stderr |
   | `toolbox.code_contexts.create`, `.delete`, `.interrupt`, `.run` | A code context is created, deleted, interrupted or run |
   | `toolbox.session.create`, `.exec`, `.kill` | A session is created, runs a command or is killed |
   | `toolbox.pty.create`, `.resize`, `.close` | A terminal is opened, resized or closed |
   | `toolbox.fs.stat`, `.list`, `.mkdir`, `.move`, `.delete`, `.upload`, `.download` | A file operation |
   | `toolbox.git.clone`, `.status`, `.add`, `.commit`, `.push`, `.pull` | A git operation |
   | `webhook.endpoint_created`, `.endpoint_updated`, `.endpoint_deleted` | A webhook endpoint is created, updated or deleted (an update lists the changed field names in `changed`, never the URL or the secret, and is written even when nothing changed) |
+  | `webhook.secret_rotated` | A webhook signing secret is rotated (details: `expires_in_s`, `previous_secret_expires_at` and `replaced_window`, never a secret) |
   | `webhook.endpoint_disabled` | An endpoint is disabled after repeated delivery failures |
   | `user.created` | A member add names an email that has no user yet (target: the user id) |
   | `membership.added`, `.removed` | A member is added to the org or removed from it |

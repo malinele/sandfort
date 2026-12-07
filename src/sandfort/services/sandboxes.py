@@ -43,6 +43,7 @@ from sandfort.services.admission import (
     audit_key_cap_refusal,
 )
 from sandfort.services.audit import AuditRecorder
+from sandfort.services.egress_trust import egress_trust
 from sandfort.services.events import EventPublisher, OutboxEventPublisher, with_sandbox_events
 from sandfort.services.label_scope import merge_scope
 from sandfort.services.quota import QuotaService
@@ -138,6 +139,7 @@ class SandboxService(
         self._audit = audit or AuditRecorder(clock)
         self._use_jobs = use_jobs
         self._quota = quota
+        trust = egress_trust(settings)  # both cores install the TLS CA of an egress_tls sandbox
         self._core = MountingLifecycle(
             uow_factory,
             driver,
@@ -145,6 +147,7 @@ class SandboxService(
             self._audit,
             self._releasing(on_stopped),
             node_id=settings.node_id,
+            trust=trust,
         )
         self._uow_factory = uow_factory
         self._driver = driver
@@ -160,6 +163,7 @@ class SandboxService(
             self._releasing(on_stopped),
             node_id=settings.node_id,
             egress=egress_reminting(settings),
+            trust=trust,
         )
         self._reset = SandboxReset(
             reset_core,
@@ -177,6 +181,7 @@ class SandboxService(
         command = self._with_carried_mounts(command)
         command = self._with_default_network(command)
         command = await self._with_snapshot_id(org_id, command)  # a name becomes its id first
+        self._require_named_snapshot(command)  # B61: snapshot_only refuses an unmatched name
         self._validate_create(command)
         scope = current_label_scope()
         if scope is not None and not command.standby:  # a scoped key creates inside its scope

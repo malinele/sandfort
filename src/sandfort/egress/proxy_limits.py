@@ -41,6 +41,7 @@ from sandfort.egress.metrics_listener import (
     parse_metrics_listen,
 )
 from sandfort.egress.rules import EgressRules
+from sandfort.egress.tls_secret import ENV_TLS_SECRET, parse_tls_secret
 from sandfort.webhooks.ssrf import IpAddress
 
 ENV_SECRET = "SANDFORT_EGRESS_SECRET"
@@ -133,6 +134,8 @@ class ProxyConfig:
     dns_pin_s: int = DEFAULT_DNS_PIN_S  # DNS pin window per sandbox and name (0 = off)
     dns_sink_address: str = ""  # serve the DNS sink here, udp and tcp 53; "" = no sink
     metrics_listen: MetricsListen | None = None  # GET /metrics on loopback; None = off
+    # Per-sandbox TLS CA secret (B13 1b); "" = terminate nothing. Never required to start.
+    tls_secret: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> Self:
@@ -171,6 +174,9 @@ class ProxyConfig:
             ),
             metrics_listen=parse_metrics_listen(
                 environ.get(ENV_METRICS_LISTEN, ""), proxy_port=int(port_text)
+            ),
+            tls_secret=parse_tls_secret(
+                environ.get(ENV_TLS_SECRET, ""), egress_secret=secret, env_name=ENV_TLS_SECRET
             ),
         )
 

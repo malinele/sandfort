@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from sandfort_mcp_core import (
     DEFAULT_TIMEOUT_S,
+    DESTRUCTIVE,
     ConfigError,
     error_text,
     exec_json,
@@ -13,7 +14,7 @@ from sandfort_mcp_core import (
 from sandfort_sdk import SandfortSDKError
 
 
-@mcp.tool()
+@mcp.tool(title="Run code", annotations=DESTRUCTIVE)
 def run_code(
     sandbox_id: str, language: str, code: str, timeout_seconds: int = DEFAULT_TIMEOUT_S
 ) -> str:
@@ -26,7 +27,7 @@ def run_code(
         return error_text(exc)
 
 
-@mcp.tool()
+@mcp.tool(title="Run command", annotations=DESTRUCTIVE)
 def run_command(
     sandbox_id: str,
     command: str,

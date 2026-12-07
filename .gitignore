@@ -7,7 +7,8 @@ __pycache__/
 *.db
 .coverage
 .obsidian/
-node_modules/
+# no trailing slash: a symlink named node_modules is not a directory and must be ignored too
+node_modules
 media/video/out/
 .env
 .playwright-mcp/
@@ -28,3 +29,8 @@ media/video/pitch/**/*.mp4
 
 # personal Claude Code permission overrides
 .claude/settings.local.json
+media/video/audit-demo/footage/
+media/video/audit-demo/**/*.mp4
+media/video/audit-demo/**/*.mov
+media/video/audit-demo/**/*.webm
+media/video/audit-demo/**/work/

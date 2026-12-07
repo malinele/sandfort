@@ -64,6 +64,7 @@ DOC_LINKS = (
     ("release.html", "Releases"),
     ("governance.html", "Governance page"),
     ("audit-reviewers.html", "Audit for reviewers"),
+    ("sandbox-review-checklist.html", "Sandbox review checklist"),
 )
 
 STYLESHEET_FILE = "docs.css"

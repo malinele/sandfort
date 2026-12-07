@@ -5,7 +5,7 @@
  * verifies under that key as well as org A's. Only the org named in the signed head tells them
  * apart, and a check that names no org accepts either. `anyOrg: true` says that on purpose. Without
  * either, the free functions keep the old result for now and emit a process warning with code
- * `SANDFORT_UNBOUND_ORG`: `@sandfort/sdk` 0.3.0 requires one of them. The `client.audit` facade
+ * `SANDFORT_UNBOUND_ORG`: a later minor release will require one of them. The `client.audit` facade
  * defaults to the caller's org instead (`GET /v1/auth/whoami`).
  */
 
@@ -77,7 +77,7 @@ export function orgOrWarn(options: OrgOptions, name: string): OrgCheck {
     process.emitWarning(
       `${name} was called without expectedOrgId, so a genuine export of any org signed by this key ` +
         "verifies; pass the org id, or anyOrg: true for a deliberate check of another org. " +
-        "@sandfort/sdk 0.3.0 requires one of them",
+        "a later minor release of @sandfort/sdk will require one of them",
       { type: "DeprecationWarning", code: UNBOUND_ORG_CODE },
     );
   }

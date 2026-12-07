@@ -1,9 +1,17 @@
 {
   "name": "@sandfort/sdk",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "description": "TypeScript SDK for the Sandfort self-hosted sandbox platform.",
   "license": "Apache-2.0",
   "homepage": "https://sandfort.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/malinele/sandfort.git",
+    "directory": "sdk/typescript"
+  },
+  "bugs": {
+    "url": "https://github.com/malinele/sandfort/issues"
+  },
   "keywords": [
     "sandbox",
     "ai-agents",

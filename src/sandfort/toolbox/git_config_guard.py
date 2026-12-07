@@ -44,10 +44,10 @@ move ``victim``. Every ``remote.<x>.fetch`` value must map ``refs/heads/<name>``
 ``refs/remotes/<x>/<name>`` (the ref the service deletes before a push, so a symref planted
 there cannot be followed), have no destination at all, or start with ``^`` (negative); a key
 with no value is refused. The 422 adds a fixed hint and never echoes the value.
-Residual, not closed here (open backlog item from the round 114 review): the service deletes
-only the tracking ref of the remote the caller named. A second remote whose url equals the
-pushed url, with a planted symref under its own ``refs/remotes/<y>/``, is not seen by this
-listing check, because it does not know the named remote or the bound url.
+This listing check does not know the named remote or the bound url, so a second remote whose
+url equals the pushed url, with a planted symref under its own ``refs/remotes/<y>/``, is not
+seen here. Since round 116 ``toolbox.git_refs.sweep_remote_refs`` deletes those refs and every
+symref under ``refs/remotes/`` before the call (B132).
 
 Limits, stated plainly: a process running in the sandbox can change the config after the
 check (the live-process class, B13), and ``filter.*`` is not refused because Git LFS repos

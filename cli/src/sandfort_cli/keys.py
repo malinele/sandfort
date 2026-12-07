@@ -1,5 +1,6 @@
 """The ``key`` command group (create, list, revoke) over the SDK API key methods."""
 
+import warnings
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -8,9 +9,10 @@ from typing import Annotated, Any
 
 import typer
 from sandfort_sdk import ApiKeyInfo, Client, CreatedApiKey, NotFound
-from sandfort_sdk.api_keys import RevokedApiKey
+from sandfort_sdk.api_keys import DependantKeysWarning, RevokedApiKey
 
 from sandfort_cli.config import open_client
+from sandfort_cli.key_rotate_cmd import register_rotate
 from sandfort_cli.output import (
     CliError,
     app_state,
@@ -73,12 +75,14 @@ class KeyStatusFilter(StrEnum):
     """The values ``key list --status`` accepts (the server's key status filter)."""
 
     ACTIVE = "active"
+    EXPIRED = "expired"
     REVOKED = "revoked"
 
 
 key_app = typer.Typer(
     name="key", help="Manage API keys.", epilog=JSON_ERROR_EPILOG, no_args_is_help=True
 )
+register_rotate(key_app)
 
 
 def key_payload(info: ApiKeyInfo, now: datetime | None = None) -> dict[str, Any]:
@@ -265,7 +269,7 @@ def list_keys(
         KeyStatusFilter | None,
         typer.Option(
             "--status",
-            help="Ask the server for only active or only revoked keys "
+            help="Ask the server for only active, only expired or only revoked keys "
             "(overrides the default hiding of revoked keys).",
         ),
     ] = None,
@@ -290,6 +294,9 @@ def list_keys(
     # Free text, highest priority first; the id is never cut (it goes into `key revoke`),
     # the status, the dates and the numbers are never squeezed.
     print_table("api keys", columns, rows, free=KEY_LIST_FREE)
+    for info in infos:
+        if info.platform_admin:
+            typer.echo(f"{_cell(info.id)}  platform admin: yes")
 
 
 def _revoke_one(
@@ -297,7 +304,10 @@ def _revoke_one(
 ) -> RevokedApiKey | None:
     """Revoke ``key_id``; ``None`` when ``if_exists`` and the key does not exist."""
     try:
-        return client.revoke_api_key(key_id, cascade=cascade)
+        with warnings.catch_warnings():
+            # The hint below already lists the live dependants.
+            warnings.simplefilter("ignore", DependantKeysWarning)
+            return client.revoke_api_key(key_id, cascade=cascade)
     except NotFound:
         if not if_exists:
             raise

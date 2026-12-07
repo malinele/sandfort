@@ -9,7 +9,9 @@ from typing import Annotated, Any
 import typer
 from sandfort_sdk import BuildLogEvent, Client, SnapshotInfo
 
+from sandfort_cli.atomic_write import plan_target
 from sandfort_cli.config import open_client
+from sandfort_cli.export_file import export_to_target
 from sandfort_cli.output import (
     LABELS_FIELD,
     AppState,
@@ -213,9 +215,7 @@ def create(
     with ref_errors(), open_client() as client:
         resolved_id = resolve_sandbox_id(client, sandbox_id)
         try:
-            info = client.snapshots.create_from_sandbox(
-                resolved_id, name, labels=labels, wait=wait
-            )
+            info = client.snapshots.create_from_sandbox(resolved_id, name, labels=labels, wait=wait)
         except ValueError as exc:  # the SDK checks the labels before sending anything
             raise typer.BadParameter(str(exc), param_hint=LABEL_OPTION) from None
         render_snapshot(app_state(ctx), info)
@@ -265,16 +265,25 @@ def export(
         str,
         typer.Option(OUTPUT_OPTION, "-o", metavar="PATH", help="File to write the image tar to."),
     ],
+    force: Annotated[bool, typer.Option("--force", help="Overwrite an existing -o file.")] = False,
 ) -> None:
-    """Download a ready snapshot as an image tar (load it with: docker load -i FILE)."""
+    """Download a ready snapshot as an image tar (load it with: docker load -i FILE).
+
+    An existing -o file is kept and the command fails (exit 1) before any request unless
+    --force is given. A file that appears at -o during the download is kept too (exit 1).
+    """
     reject_empty_name(snapshot_id, SNAPSHOT_ID_METAVAR)
     # Taken as text: typer would turn an empty path into ".", which is never a file to write.
     reject_empty_name(output_text, OUTPUT_OPTION)
     output = Path(output_text)
     state = app_state(ctx)
     with cli_errors(), open_client() as client:
+        # Before any request: an existing file needs --force.
+        target = plan_target(output, force=force)
         try:
-            written = client.snapshots.export(snapshot_id, output)
+            written = export_to_target(
+                target, lambda path: client.snapshots.export(snapshot_id, path), force=force
+            )
         except OSError as exc:
             raise CliError(f"cannot write {output}: {exc.strerror or exc}") from None
         if state.json_output:

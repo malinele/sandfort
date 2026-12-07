@@ -49,6 +49,8 @@ export interface CreateFields {
   egressTls?: readonly EgressTlsRule[];
   /** Fill resource fields you leave out from the snapshot's recorded resources (a field you set always wins). */
   inheritResources?: boolean;
+  /** Answer 404 at create when `snapshot` is a name no visible snapshot has, instead of pulling it as an image reference. */
+  snapshotOnly?: boolean;
 }
 
 export const MAX_VOLUMES = 16;
@@ -148,6 +150,9 @@ function checkScalars(fields: CreateFields): void {
       fail(`snapshot is longer than ${MAX_SNAPSHOT_LENGTH}`);
     }
   }
+  if (fields.snapshotOnly !== undefined && typeof fields.snapshotOnly !== "boolean") {
+    fail("snapshotOnly must be a boolean");
+  }
   if (fields.isolation !== undefined && !ISOLATION_TIERS.includes(fields.isolation)) {
     fail(`isolation must be one of ${ISOLATION_TIERS.join(", ")}`);
   }
@@ -182,5 +187,6 @@ export function createBody(
     egress_tls: fields.egressTls === undefined ? undefined : egressTlsPayload(fields.egressTls),
     isolation: fields.isolation,
     inherit_resources: fields.inheritResources,
+    snapshot_only: fields.snapshotOnly === true ? true : undefined,
   });
 }

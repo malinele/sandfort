@@ -21,6 +21,7 @@ from sandfort_cli.create_helpers import (
     report_immediate_error,
     settle_failed_start,
 )
+from sandfort_cli.egress_tls_spec import EgressTlsHostOption, parse_egress_tls_hosts
 from sandfort_cli.mounts import (
     MOUNT_HELP,
     name_mount_option,
@@ -82,6 +83,7 @@ def create(
             help="Restrict outbound traffic to this host through the egress proxy (repeatable).",
         ),
     ] = None,
+    egress_tls_host: EgressTlsHostOption = None,
     block_network: Annotated[
         bool | None,
         typer.Option(
@@ -139,11 +141,19 @@ def create(
             help="Fill resource fields you leave out from the snapshot's recorded resources.",
         ),
     ] = False,
+    snapshot_only: Annotated[
+        bool,
+        typer.Option(
+            "--snapshot-only",
+            help="Answer 404 when --snapshot is a name no snapshot has, instead of an image pull.",
+        ),
+    ] = False,
 ) -> None:
     """Create a sandbox."""
     reject_empty_name(name, NAME_METAVAR)
     reject_empty_option(snapshot, "--snapshot")
     reject_empty_options(egress, "--egress")
+    egress_tls = parse_egress_tls_hosts(egress_tls_host)
     mounts = [parse_mount(value) for value in mount] if mount else None
     auto_stop = parse_optional_whole_number(auto_stop_text, "--auto-stop")
     auto_delete = parse_optional_whole_number(auto_delete_text, "--auto-delete")
@@ -171,6 +181,7 @@ def create(
                     **timeout_args,
                     mounts=mounts,
                     egress_allowlist=egress_allowlist,
+                    egress_tls=egress_tls,
                     block_network=block_network,
                     auto_stop_minutes=auto_stop,
                     auto_delete_minutes=auto_delete,
@@ -179,6 +190,7 @@ def create(
                     resources=resources,
                     isolation=None if isolation is None else isolation.value,
                     inherit_resources=inherit_resources,
+                    snapshot_only=snapshot_only,
                 )
             except SandboxFailedError as failed:
                 settled = settle_failed_start(client, failed, keep=keep_on_failure)

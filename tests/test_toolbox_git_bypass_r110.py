@@ -234,12 +234,17 @@ def sandbox_repo(env: dict[str, str], tmp_path: Path, served: Served) -> Path:
 async def server_run(
     client: httpx.AsyncClient, key: str, driver: FakeDriver, action: str, remote_url: str
 ) -> ExecRequest:
-    """The credentialed push or pull exec the server sends for ``remote_url``."""
+    """The credentialed push or pull exec the server sends for ``remote_url``.
+
+    A credentialed pull is ``git pull`` or, once B97b splits it, ``git fetch``: both carry the
+    same pins, bound url and refspec, and both run under the helper.
+    """
     sandbox_id = await create_sandbox(client, key)
     handler = script(driver, git={"remote": out(remote_url + "\n")})
     payload = {"path": REPO, "branch": "main", "credential": CREDENTIAL, "remote_url": remote_url}
     await post_git(client, key, sandbox_id, action, payload)
-    (run,) = [request for request in handler.git_requests() if subcommand(request.argv) == action]
+    names = {action, "fetch"} if action == "pull" else {action}
+    (run,) = [request for request in handler.git_requests() if subcommand(request.argv) in names]
     return run
 
 

@@ -41,6 +41,7 @@ from sandfort.drivers.errors import (
     DriverNotFound,
     DriverTimeout,
 )
+from sandfort.drivers.fake_image import image_layer
 
 ExecHandler = Callable[[Mapping[str, str], ExecRequest], ExecResult]
 
@@ -215,9 +216,12 @@ class FakeDriver:
             created_at=instance.info.created_at,
         )
 
-    def _require_running(self, ref: str) -> _Instance:
-        instance = self._get(ref)
-        if instance.info.state is not InstanceState.RUNNING:
+    def _require_running(self, ref: str, *, created_ok: bool = False) -> _Instance:
+        instance = self._get(ref)  # archives also reach a created container, as in docker
+        state = instance.info.state
+        if state is not InstanceState.RUNNING and not (
+            created_ok and state is InstanceState.CREATED
+        ):
             raise DriverConflict(f"instance {ref} is not running", ref=ref)
         return instance
 
@@ -390,7 +394,7 @@ class FakeDriver:
         )
 
     async def put_archive(self, ref: str, dest_path: str, data: AsyncIterator[bytes]) -> None:
-        instance = self._require_running(ref)
+        instance = self._require_running(ref, created_ok=True)
         payload = b"".join([chunk async for chunk in data])
         with tarfile.open(fileobj=io.BytesIO(payload), mode="r:*") as archive:
             for member in archive.getmembers():
@@ -420,13 +424,13 @@ class FakeDriver:
         return view
 
     def _build_archive(self, ref: str, path: str) -> tuple[dict[str, Any], bytes]:
-        instance = self._require_running(ref)
+        instance = self._require_running(ref, created_ok=True)
         base = path.rstrip("/")
         matches = {
             name: content
             for name, content in self._view(instance).items()
             if name == base or name.startswith(base + "/")
-        }
+        } or image_layer(instance.info.image, base)  # exact-path reads only
         if not matches:
             raise DriverNotFound(f"no such path: {path}", ref=ref)
         buffer = io.BytesIO()

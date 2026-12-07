@@ -5,6 +5,11 @@ deduplicate retries), ``webhook-timestamp`` (unix seconds) and ``webhook-signatu
 more space separated ``v1,<base64 hmac-sha256>`` entries. The signed content is
 ``{id}.{timestamp}.{payload}`` and the HMAC key is the base64-decoded endpoint secret with its
 ``whsec_`` prefix stripped.
+
+During a secret rotation window (B78) ``sign_headers`` gets the replaced secret as
+``previous_secret`` and the header carries two entries, the current secret's first. A receiver
+that holds either secret finds its entry, and one whose verifier checks every entry needs no
+change.
 """
 
 import base64
@@ -44,12 +49,21 @@ def compute_signature(secret: str, message_id: str, timestamp: int, payload: byt
     return f"{SIGNATURE_VERSION},{base64.b64encode(digest).decode()}"
 
 
-def sign_headers(secret: str, message_id: str, timestamp: int, payload: bytes) -> dict[str, str]:
-    """The three delivery headers for ``payload``."""
+def sign_headers(
+    secret: str,
+    message_id: str,
+    timestamp: int,
+    payload: bytes,
+    *,
+    previous_secret: str | None = None,
+) -> dict[str, str]:
+    """The three delivery headers for ``payload``, signed by ``previous_secret`` too if given."""
+    secrets_in_use = (secret,) if previous_secret is None else (secret, previous_secret)
+    entries = [compute_signature(key, message_id, timestamp, payload) for key in secrets_in_use]
     return {
         ID_HEADER: message_id,
         TIMESTAMP_HEADER: str(timestamp),
-        SIGNATURE_HEADER: compute_signature(secret, message_id, timestamp, payload),
+        SIGNATURE_HEADER: " ".join(entries),
     }
 
 

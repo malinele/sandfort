@@ -48,16 +48,18 @@ class _Raising:
         raise RuntimeError("boom")
 
 
-def test_the_catalog_is_exactly_the_two_egress_counters() -> None:
+def test_the_catalog_is_exactly_the_three_egress_counters() -> None:
     m = EgressMetrics()
     m.allowed()
     m.denied(METHOD_DENY)
+    m.http_denied("http_path")  # B13 round 116: refusals inside a terminated tunnel
 
     text = m.render().decode()
 
     assert EGRESS_METRIC_NAMES == {
         "sandfort_egress_decisions_total",
         "sandfort_egress_connection_cap_hits_total",
+        "sandfort_egress_http_denied_total",
     }
     assert set(re.findall(r"^# TYPE (\S+)", text, re.MULTILINE)) == EGRESS_METRIC_NAMES
     assert "_created" not in text

@@ -16,7 +16,11 @@ land in between.
 the policy entry lists under ``tls`` is refused with a 403 right after the rule match, before a
 slot or a dial, and again at step 11, because this proxy has no TLS bridge yet. The refusal is
 counted under the ``allowlist`` reason class, and ``Seen`` records ``terminate`` and the epoch
-first, so the phase 1f bridge can take the connection over at that point instead.
+first. Phases 1f and 1g: with ``bridge`` set (a proxy built with ``SANDFORT_EGRESS_TLS_SECRET``)
+a v2 credential of the entry's epoch is admitted to any TLS host instead, and the tunnel registers
+as ``terminated`` with the host's rule (``TunnelRecord.tls``), whose methods and path prefixes the
+HTTP layer (``sandfort.egress.http_bridge``) checks on every request. A v1 credential keeps the
+refusal.
 
 ``check_target_name`` runs first in ``admit_target``: a name target may hold only letters,
 digits, dots, hyphens and underscores (400 otherwise). The rule match and the TLS check compare
@@ -49,6 +53,9 @@ NO_POLICY_WARNING = (
     " with no revocation"
 )
 NO_GENERATION = "-"  # the gen= log value when no lookup decided the request
+TERMINATION_REFUSED = (
+    "host is not in the allowlist: host needs TLS termination, not available on this proxy"
+)
 _TARGET_NAME = re.compile(r"[A-Za-z0-9._-]+")  # the only characters a target name may hold
 
 
@@ -111,24 +118,33 @@ def check_target_name(host: str, address: IpAddress | None) -> None:
 
 
 def refuse_terminated(
-    entry: PolicyEntry | None, host: str, address: IpAddress | None, seen: "Seen | None"
+    entry: PolicyEntry | None,
+    host: str,
+    address: IpAddress | None,
+    seen: "Seen | None",
+    *,
+    credential: EgressCredential | None = None,
+    bridge: bool = False,
 ) -> None:
     """Refuse (403) a name the entry terminates TLS for; mark ``seen`` before the refusal.
 
     A sandbox without ``egress_tls``, an IP-literal target and a lookup-free decision (policy
-    URL unset) pass untouched.
+    URL unset) pass untouched, and ``seen`` then says the tunnel is plain (step 11 decides the
+    mode again). With ``bridge`` (phases 1f and 1g) a v2 ``credential`` of the entry's epoch
+    passes to the bridge, whose HTTP layer enforces the host's methods and path prefixes.
     """
     if entry is None or address is not None or not entry.terminates(host):
+        if seen is not None:
+            seen.terminate, seen.epoch = False, None
         return
     if seen is not None:
         seen.terminate = True
         seen.epoch = entry.epoch
+    v2 = credential is not None and credential.version == 2 and credential.epoch == entry.epoch
+    if bridge and v2:
+        return
     # the head before the colon keeps the existing allowlist reason class (metrics.classify)
-    raise Deny(
-        403,
-        "Forbidden",
-        "host is not in the allowlist: host needs TLS termination, not available on this proxy",
-    )
+    raise Deny(403, "Forbidden", TERMINATION_REFUSED)
 
 
 async def current_entry(client: PolicyClient, sandbox_id: str) -> PolicyEntry:
@@ -147,6 +163,7 @@ async def recheck(
     host: str,
     address: IpAddress | None,
     seen: "Seen | None" = None,
+    bridge: bool = False,
 ) -> PolicyEntry | None:
     """Step 11: decide again under the current policy; ``address`` is the literal target.
 
@@ -165,7 +182,7 @@ async def recheck(
         seen.gen = generation_label(entry)
     rules, _ = decide(credential, entry, policy_configured=True)
     match_rules(rules, host, address)
-    refuse_terminated(entry, host, address, seen)
+    refuse_terminated(entry, host, address, seen, credential=credential, bridge=bridge)
     return entry
 
 
@@ -190,11 +207,16 @@ def register(
     host: str,
     address: IpAddress,
     port: int,
+    terminated: bool = False,
 ) -> TunnelRecord:
-    """Step 12: record the tunnel with the handler's task. Call it with no await since recheck."""
+    """Step 12: record the tunnel with the handler's task. Call it with no await since recheck.
+
+    A terminated tunnel records the entry's rule for ``host``, the one the HTTP layer enforces.
+    """
     task = asyncio.current_task()
     if task is None:
         raise RuntimeError("an egress tunnel registers from inside its handler task")
+    rule = entry.tls_rule(host) if terminated and entry is not None else None
     return registry.register(
         TunnelRecord(
             sandbox_id=credential.sandbox_id,
@@ -205,6 +227,8 @@ def register(
             token_version=credential.version,
             epoch=credential.epoch,
             task=task,
+            terminated=terminated,
+            tls=rule,
         )
     )
 
@@ -236,17 +260,20 @@ async def admit_target(
     port: int,
     take_slot: Callable[[], None],
     dial: Callable[[], Awaitable[tuple[Connection, list[IpAddress]]]],
+    bridge: bool = False,
 ) -> Connection:
     """Steps 5 to 12 for a parsed target: policy, rules, slot, connect, re-check, register.
 
     ``take_slot`` raises the 429 ``Deny`` when the sandbox is at its tunnel cap; ``dial`` vets
-    and connects and returns the upstream connection with the vetted addresses.
+    and connects and returns the upstream connection with the vetted addresses. ``bridge``
+    (default off, the round 114 refusal) is whether the proxy has a TLS bridge (phase 1f).
     """
     check_target_name(host, address)  # before the lookup: the matched name is the dialled one
     entry = None if policy is None else await current_entry(policy, credential.sandbox_id)
     rules, seen.gen = decide(credential, entry, policy_configured=policy is not None)
     match_rules(rules, host, address)
-    refuse_terminated(entry, host, address, seen)  # before any slot or dial
+    # before any slot or dial
+    refuse_terminated(entry, host, address, seen, credential=credential, bridge=bridge)
     take_slot()
     seen.slot_held = True
     upstream, addresses = await dial()
@@ -259,6 +286,7 @@ async def admit_target(
             host=host,
             address=address,
             seen=seen,
+            bridge=bridge,
         )
     except Deny:
         seen.upstream = None
@@ -267,7 +295,9 @@ async def admit_target(
     seen.gen = generation_label(entry)
     # no await from the re-check to the registration: no cache update lands in between
     reached = connected_address(upstream, addresses[0])
-    seen.tunnel = register(tunnels, credential, entry, host=host, address=reached, port=port)
+    seen.tunnel = register(
+        tunnels, credential, entry, host=host, address=reached, port=port, terminated=seen.terminate
+    )
     return upstream
 
 

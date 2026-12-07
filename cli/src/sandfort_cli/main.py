@@ -17,8 +17,10 @@ from sandfort_cli import (  # noqa: F401
     brief_cmd,
     build_info,
     egress_cmd,
+    issues_cmd,
     resize_cmd,
     shell_cmd,
+    webhook_rotate_cmd,
 )
 from sandfort_cli.audit import audit_app
 from sandfort_cli.cmd_cmd import cmd_app, preview_command

@@ -72,6 +72,9 @@ REDOC_CONTENT_SECURITY_POLICY_VALUE = _docs_policy(f"{_DOCS_IMG_SRC} {_REDOC_LOG
 _JSON_TYPE = "application/json"
 _JSON_SUFFIX = "+json"
 _REQUEST_ID_KEY = "request_id"
+# Set in ``scope["state"]`` once this middleware built (and so logged) the 500 answer; the
+# generic ``Exception`` handler that runs next skips its own line for the request (B178).
+UNHANDLED_LOGGED_KEY = "unhandled_error_logged"
 
 
 def is_json_or_empty(headers: Headers) -> bool:
@@ -127,5 +130,7 @@ async def _send_internal_error(exc: Exception, scope: Scope, receive: Receive, s
     # Deferred: api.errors imports the header constants from this module.
     from sandfort.api.errors import error_response
 
-    request_id = scope.get("state", {}).get(_REQUEST_ID_KEY)
-    await error_response(exc, request_id=request_id)(scope, receive, send)
+    state = scope.setdefault("state", {})
+    answer = error_response(exc, request_id=state.get(_REQUEST_ID_KEY))
+    state[UNHANDLED_LOGGED_KEY] = True
+    await answer(scope, receive, send)

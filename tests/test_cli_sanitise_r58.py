@@ -7,7 +7,6 @@
 """
 
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +16,7 @@ sys.path.insert(0, str(ROOT / "cli" / "src"))
 import pytest  # noqa: E402
 from sandfort_cli.sanitise import MAX_RAW_CHARS, mask_credentials, mask_queries  # noqa: E402
 from sandfort_cli.sanitise_hosts import scan_boundaries  # noqa: E402
+from tests.linear_time_support import assert_linear_time  # noqa: E402
 
 HOSTS = ["café", "bücher.example", "пример.рф", "例子.测试", "example.com"]
 SEPARATORS = [
@@ -37,8 +37,6 @@ SEPARATORS = [
     "*",
     "`",
 ]
-CREDENTIAL_BYTES = 32_000
-CREDENTIAL_LIMIT_SECONDS = 0.5
 
 
 @pytest.mark.parametrize("host", HOSTS)
@@ -104,13 +102,14 @@ def test_boundaries_are_found_once_in_increasing_order() -> None:
 
 
 def test_credential_masker_is_linear_on_repeated_userinfo_with_tabs() -> None:
-    text = "u:p@\t" * (CREDENTIAL_BYTES // 5)
+    unit = "u:p@\t"
 
-    started = time.perf_counter()
-    mask_credentials(text)
-    elapsed = time.perf_counter() - started
-
-    assert elapsed < CREDENTIAL_LIMIT_SECONDS
+    # The stage cuts its input to MAX_RAW_CHARS first, so a larger size would be cut to one size
+    # and the ratio would stay near 1 whatever the masking costs: time it at the cap, where both
+    # inputs (an eighth of the cap and the cap) reach the patterns uncut.
+    assert_linear_time(
+        mask_credentials, lambda chars: unit * (chars // len(unit) + 1), MAX_RAW_CHARS
+    )
 
 
 def test_credential_masker_cuts_its_input_to_the_raw_cap() -> None:

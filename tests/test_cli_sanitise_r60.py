@@ -13,7 +13,6 @@
 """
 
 import sys
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -23,6 +22,7 @@ sys.path.insert(0, str(ROOT / "cli" / "src"))
 
 import pytest  # noqa: E402
 from sandfort_cli.sanitise import mask_fragments, mask_queries, sanitise_text  # noqa: E402
+from tests.linear_time_support import assert_linear_time  # noqa: E402
 
 # Realistic secret lengths: a 36-character token, a 43-character ``sf_`` key and 64 hex digits.
 TOKEN = "tok_9fK2mQx7LpR4vB8nZc3Wd5YhA1sE6uJt"
@@ -31,7 +31,6 @@ HEX_SECRET = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 SECRETS = [TOKEN, API_KEY, HEX_SECRET]
 HOST = "host.example"
 PERFORMANCE_CHARS = 200_000
-TIME_LIMIT_SECONDS = 2.0
 
 SEPARATORS = {
     "arabic comma": "،",
@@ -356,14 +355,13 @@ def test_sanitise_text_is_idempotent(text: str) -> None:
     assert sanitise_text(once) == once
 
 
-# --- performance guard: 200k characters in under two seconds --------------------------------
+# --- performance guard: time grows linearly with the input (B138) ---------------------------
+# No wall-clock limit: each test times the stage on PERFORMANCE_CHARS // 8 and on PERFORMANCE_CHARS
+# characters and bounds the ratio of the two best-of-three CPU times (tests/linear_time_support.py).
 
 
-def _elapsed(stage: Stage, text: str) -> float:
-    assert len(text) >= PERFORMANCE_CHARS
-    started = time.perf_counter()
-    stage(text)
-    return time.perf_counter() - started
+def _assert_linear(stage: Stage, make_text: Callable[[int], str]) -> None:
+    assert_linear_time(stage, make_text, PERFORMANCE_CHARS)
 
 
 @pytest.mark.parametrize("stage", [mask_queries, mask_fragments, sanitise_text])
@@ -378,31 +376,28 @@ def _elapsed(stage: Stage, text: str) -> float:
     ],
 )
 def test_many_markers_and_separators_in_one_word_stay_linear(stage: Stage, unit: str) -> None:
-    text = unit * (PERFORMANCE_CHARS // len(unit) + 1)
-
-    assert _elapsed(stage, text) < TIME_LIMIT_SECONDS
+    _assert_linear(stage, lambda chars: unit * (chars // len(unit) + 1))
 
 
 @pytest.mark.parametrize("stage", [mask_queries, mask_fragments])
 def test_a_long_run_of_separators_before_one_marker_stays_linear(stage: Stage) -> None:
-    text = "،" * PERFORMANCE_CHARS + "host.example#x?a=b"
-
-    assert _elapsed(stage, text) < TIME_LIMIT_SECONDS
+    _assert_linear(stage, lambda chars: "،" * chars + "host.example#x?a=b")
 
 
 @pytest.mark.parametrize("stage", [mask_queries, mask_fragments])
 def test_a_long_value_without_a_sentence_end_stays_linear(stage: Stage) -> None:
-    text = f"{HOST}?a=b#" + "日本語" * (PERFORMANCE_CHARS // 3 + 1)
-
-    assert _elapsed(stage, text) < TIME_LIMIT_SECONDS
+    _assert_linear(stage, lambda chars: f"{HOST}?a=b#" + "日本語" * (chars // 3 + 1))
 
 
 @pytest.mark.parametrize("stage", [mask_queries, mask_fragments])
 def test_many_words_with_sentence_ends_stay_linear(stage: Stage) -> None:
     unit = f"{HOST}?a={TOKEN}#{TOKEN}。 "
-    text = unit * (PERFORMANCE_CHARS // len(unit) + 1)
+    _assert_linear(stage, lambda chars: unit * (chars // len(unit) + 1))
 
-    assert _elapsed(stage, text) < TIME_LIMIT_SECONDS
+
+@pytest.mark.parametrize("unit", ["a#1,", "h.e/p#12。", "a://b#7、"])
+def test_many_numeric_anchors_in_one_word_stay_linear(unit: str) -> None:
+    _assert_linear(mask_fragments, lambda chars: unit * (chars // len(unit) + 1))
 
 
 # --- ines: bracketed IPv6 hosts and the remaining punctuation -------------------------------
@@ -603,16 +598,12 @@ def test_ipv6_stages_are_idempotent(text: str) -> None:
     ["key=[::1]:8080#x?a=b、", "[fe80::1%eth0]:80#y。", "،[::1]#x", "[[[[a:a:a:", "[:::::::::::"],
 )
 def test_many_ipv6_literals_in_one_word_stay_linear(stage: Stage, unit: str) -> None:
-    text = unit * (PERFORMANCE_CHARS // len(unit) + 1)
-
-    assert _elapsed(stage, text) < TIME_LIMIT_SECONDS
+    _assert_linear(stage, lambda chars: unit * (chars // len(unit) + 1))
 
 
 @pytest.mark.parametrize("stage", [mask_queries, mask_fragments])
 def test_a_long_unclosed_bracket_run_before_a_marker_stays_linear(stage: Stage) -> None:
-    text = "[" + "a:" * (PERFORMANCE_CHARS // 2) + "#x?a=b"
-
-    assert _elapsed(stage, text) < TIME_LIMIT_SECONDS
+    _assert_linear(stage, lambda chars: "[" + "a:" * (chars // 2) + "#x?a=b")
 
 
 # --- 5. whitespace after a numeric anchor vs. the sentence end (r56b and r60 reconciled) -------

@@ -1,0 +1,22 @@
+{
+  "name": "sandfort-sandbox",
+  "version": "0.1.0",
+  "description": "Run AI-generated or untrusted code in an isolated Sandfort sandbox through the sandfort-mcp tools.",
+  "homepage": "https://sandfort.dev",
+  "repository": "https://github.com/malinele/sandfort",
+  "license": "Apache-2.0",
+  "keywords": ["sandbox", "mcp", "ai-agents", "code-execution", "self-hosted"],
+  "userConfig": {
+    "base_url": {
+      "type": "string",
+      "title": "Sandfort server URL",
+      "description": "Base URL of your Sandfort server, for example http://127.0.0.1:8000"
+    },
+    "api_key": {
+      "type": "string",
+      "title": "Sandfort API key",
+      "description": "A Sandfort API key (it starts with sf_). The server acts with the scopes of this key.",
+      "sensitive": true
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "sandfort": {
+      "command": "uvx",
+      "args": ["sandfort-mcp==0.1.3"],
+      "env": {
+        "SANDFORT_BASE_URL": "${user_config.base_url}",
+        "SANDFORT_API_KEY": "${user_config.api_key}"
+      }
+    }
+  }
+}

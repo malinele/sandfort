@@ -9,6 +9,9 @@ comes from reading the source and was not run, the text says so. Where a limit m
 decision, it is stated next to the feature. Environment variables carry the `SANDFORT_` prefix. The
 server side of the audit trail is described in [the governance
 page](https://docs.sandfort.dev/governance.html), section Audit.
+The [sandbox review
+checklist](https://docs.sandfort.dev/sandbox-review-checklist.html) answers the wider question
+list a reviewer brings to a sandbox, and its group on visibility points back to this page.
 
 ## Who this is for
 
@@ -173,10 +176,15 @@ Notes on reading these fields:
   the session token, not a user id.
 - `ip` and `user_agent` are stored as received and are not part of the row hash. Anyone with
   `audit:read` can read them.
-- In `details`, `env` keeps only the sorted key names and a value count. The keys `stdin`, `code`,
+- In `details`, `env` keeps only the sorted key names and a value count. The keys `code`,
   `command`, `args`, `cmd` and `token` keep only `redacted-sha256:` and the byte length. These
   digests are unsalted, so a guessable value can be confirmed by hashing a guess
-  (`src/sandfort/services/audit.py`).
+  (`src/sandfort/services/audit.py`). The `stdin` of an exec, and the `args` of a code run for an
+  organization listed in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`, keep `redacted-hmac-sha256:` (under
+  `hmac_sha256`) keyed with a key derived from `SANDFORT_AUDIT_CHAIN_KEY` and the organization,
+  plus the byte length,
+  or the byte length alone when that key is not set (round 119, B192). Rows written before keep
+  their unsalted digest.
 - The server also writes rows for itself: auto-stop, auto-delete, the reconciler and garbage
   collection use `actor_type` `system`. Operator commands such as `create-key` use `platform_admin`.
 
@@ -388,10 +396,14 @@ Check this list against your control objectives before you rely on the log.
   expose sandbox, volume or snapshot content: `sandbox.logs.read`, `toolbox.fs.list`,
   `toolbox.fs.stat`, `toolbox.fs.download`, `toolbox.git.status`, `volume.export` and
   `snapshot.exported`. Reads of the audit log are recorded too, with limits. An export writes one
-  `audit.exported` row each time, before its first byte. A list or a verify writes an `audit.read`
-  row, but at most one per API key and route per hour, and the calls it suppresses are counted in
-  the next row as `reads_coalesced`. So the log shows that a key read it and roughly how often,
-  not each call, and not which filters or cursor a list used. The hourly limit is kept in memory by
+  `audit.exported` row each time, before its first byte. A list, a verify or a listing of the
+  issue reports of a sandbox writes an `audit.read` row with `route` set to `list`, `verify` or
+  `issues` in the details, but at most one per API key and route per hour, and the calls it
+  suppresses are counted in the next row as `reads_coalesced`. The listing of issue reports needs
+  `sandboxes:read`, not `audit:read`, so the audit-only key of a reviewer never writes an
+  `issues` row, but the log shows the row of any other key that listed them. The `issues` row
+  counts across all sandboxes of the key and does not name the sandbox. So the log shows that a
+  key read it and roughly how often, not each call, and not which filters or cursor a list used. The hourly limit is kept in memory by
   each server process, so a restart or several `api` processes can write more rows. The admin
   commands `audit-export` and `audit-verify` read the database directly and write no row. A read
   that is refused after a valid key and after the route matched does
@@ -426,10 +438,26 @@ Check this list against your control objectives before you rely on the log.
   no row. The exceptions are `create-org`, `bootstrap`, `create-key`, `revoke-key`, `set-quota` and
   `audit-reanchor`.
 - **Command text, stdin and output.** A `toolbox.process.execute` row holds a digest and byte length
-  of the command, the arguments and stdin, the names of the environment variables and no values, and
+  of the command and the arguments, the byte length of stdin with a keyed digest only when
+  `SANDFORT_AUDIT_CHAIN_KEY` is set, the names of the environment variables and no values, and
   `cwd` and `timeout_s` in clear. A `toolbox.process.code_run` row does the same for the code and
   the arguments. The text of the command and of stdin is not stored, and neither is the output.
-  Terminal sessions record only create, resize and close, not keystrokes or output.
+  Terminal sessions record only create, resize and close, not keystrokes or output. The exception
+  is an organization the operator lists in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS` (empty by default).
+  Its exec and code-run rows also hold the redacted command text, cut to 512 characters, with
+  control, format (bidirectional, zero-width, tag) and line separator characters, the other
+  default-ignorable characters (Hangul fillers, variation selectors) and every space other than
+  U+0020 written as visible escapes, and a second row
+  (`toolbox.process.execute.completed` or `toolbox.process.code_run.completed`) holds the exit
+  code or why there is none. The text of stdin and the output are not stored for it either. Since
+  round 119 (B192) stdin, and the arguments of a code run for a listed organization, keep a
+  digest keyed with a key derived from the chain key and the organization, so a reader of the
+  row cannot confirm a guessed stdin secret by hashing it. Whoever holds
+  `SANDFORT_AUDIT_CHAIN_KEY` still can, a principal with `toolbox` and `audit:read` in the same
+  organization can confirm a guess with one exec per guess, equal inputs give equal values
+  within one organization, and the exact byte length is still stored.
+  Rows written before round 119 keep the unsalted digest. The details are in `governance.md`
+  (Exec command text).
 - **Sandbox traffic.** Outbound network attempts of a sandbox are not in the audit log. The egress
   proxy and the preview proxy write no audit rows.
 - **Some mutating routes.** A test walks every mutating route the app registers and requires an
@@ -444,10 +472,11 @@ Check this list against your control objectives before you rely on the log.
 
 ## Getting events out continuously
 
-There is no audit webhook. Webhook events are lifecycle only, and the server emits five types,
-all for sandboxes: `sandbox.created`, `sandbox.started`, `sandbox.stopped`, `sandbox.deleted` and
-`sandbox.error`. The other eight types in the catalog are not emitted yet. None of them is an
-audit row.
+There is no audit webhook. Webhook events are about sandboxes only, and the server emits six
+types: `sandbox.created`, `sandbox.started`, `sandbox.stopped`, `sandbox.deleted`,
+`sandbox.error` and `sandbox.issue_reported`. The other eight types in the catalog are not
+emitted yet. A problem report filed for a sandbox is an audit row with the action
+`sandbox.issue_reported`, and its text is untrusted (see "Issue reports" in the governance page).
 
 Your own reads are recorded (see "What is not recorded"). Each export adds an `audit.exported` row
 before it starts, and the export contains that row when its filters admit it, so two exports run
@@ -525,10 +554,76 @@ From sandfort-sdk 0.2.0 the argument is required. Pass `expected_org_id=ANY_ORG`
 `GET /v1/auth/whoami`. Any valid key can read that route, an audit-only key included, and it
 writes no audit row. A head that binds no content fails with `not_content_bound` unless you pass
 `require_content_bound=False`. The TypeScript SDK has the same defaults: `anyOrg: true`, a process
-warning with code `SANDFORT_UNBOUND_ORG` on the free functions (`@sandfort/sdk` 0.3.0 requires the
-org), and `requireContentBound: false`. In TypeScript an `expectedOrgId` of `null`, or any value
+warning with code `SANDFORT_UNBOUND_ORG` on the free functions (a later minor release of `@sandfort/sdk`
+requires the org), and `requireContentBound: false`. In TypeScript an `expectedOrgId` of `null`, or any value
 that is not a non-empty text, throws `ValidationError` before any request instead of skipping the
 org check.
+
+## Keeping the head outside the database
+
+A chain inside one database cannot show that its own newest rows are still there. Whoever can
+write the database can delete the newest rows, and the shorter chain is still internally
+consistent. A signed head, a line that names an org's last row and hash, closes that gap only if it
+is stored where the database writer cannot rewrite it. This section is a design note for the
+operator and the reviewer. It compares three places to keep the head and says what the check
+against it proves.
+
+### Producing the anchor
+
+`python -m sandfort.admin_cli audit-heads --append FILE` writes one signed head line per org, in
+the format of the `audit-export` trailer, and skips an org whose newest head in the file is
+unchanged. It runs on the server host or as a Kubernetes CronJob and needs
+`SANDFORT_AUDIT_CHAIN_KEY`. It opens no connection except to the database it reads, and it never
+sends the heads to a network service. Copying the file to the place you chose is a separate step. The procedure is in `docs/operations.md`.
+
+### Where to keep it
+
+| Place | What it gives | What it costs and leaves open |
+|---|---|---|
+| Object storage with write-once retention | The file can be appended to by copying a new version, and the earlier versions cannot be changed or deleted during the retention period. The storage account is separate from the database host. | You pay for and run an account that Sandfort does not manage. Whoever holds the storage credentials can still add a head, and a retention setting that the account owner can shorten gives less than it seems to. Sandfort does not write to it. |
+| A second database, or a table in another one | The same query tooling, and another set of credentials. | It is only as separate as its credentials and its administrators. If the same people administer both, it adds little. Sandfort does not write to it. |
+| A transparency log | Anyone can check that a head was published at a time and that the log never removed it. | Sandfort does not integrate with one, and a log makes the heads public to everyone who reads it, so the org identifiers go with them. This is an option to evaluate, not a feature. |
+
+Any of the three works only if the people who can change the database cannot change the copy.
+Say who holds each credential before you rely on it.
+
+### What `audit-verify --head` proves
+
+```sh
+python -m sandfort.admin_cli audit-verify --head heads.ndjson --public-key "$AUDIT_PUBLIC_KEY"
+```
+
+With the chain key, the command recomputes every row hash of the live chain. For each head in the
+file it then checks the head's HMAC, and that the live chain still holds the row the head names
+with the same hash. With `--public-key` it also checks the Ed25519 signature of every head. Against
+an earlier anchor that proves:
+
+- the newest rows up to that head were not truncated, because the head row is still there,
+- rows up to that head were not replaced, because a change to any earlier row changes every later
+  hash, including the head row's hash. The command then reports a chain finding or `head_missing`
+  for that head,
+- a head that someone appended to the file without the chain key (or, with `--public-key`,
+  without the signing key) is reported as `head_invalid`.
+
+It does not prove:
+
+- **Anything about rows after the newest head.** The window between two runs of `audit-heads` is
+  open. Rows written after the last anchor can be removed or rewritten with no trace, so the
+  schedule sets how long the window is.
+- **Anything against someone who holds the chain key.** That person can recompute every hash after
+  a change. The signing key narrows this for a reviewer who has the public key, but a server that
+  holds both keys can sign any head. Keep the keys away from the people who administer the
+  database.
+- **That the file itself is intact.** If the file can be rewritten, an attacker can drop its newer
+  lines, and the check then accepts a shorter chain back to the last line left. Removing the
+  whole file makes the command exit 1, because it holds no head. Keep the file where the previous
+  section says.
+- **Who made a change.** The check reports that rows are missing or different, not by whom.
+
+Retention matters here. With `SANDFORT_AUDIT_RETENTION_DAYS` above 0 the server prunes the oldest
+rows. A head whose row was pruned fails the check as `head_missing`, because the command cannot tell
+pruning from truncation. Start a new file, or drop the heads older than the retention window, and
+keep the old file as the record of what was anchored.
 
 ## Open questions for the operator
 

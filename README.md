@@ -31,6 +31,8 @@ python3.12 -m venv .venv
 .venv/bin/pip install -e cli
 ```
 
+The SDK version comes from the git tag (`hatch-vcs`, `sdk/python/pyproject.toml`), and the CLI needs `sandfort-sdk>=0.1.0b97`. A checkout that has the tag `v0.1.0-beta.97` or a newer one builds a matching SDK. A checkout without that tag, or a copy without git history (it falls back to `0.1.0.dev0`), builds a lower version, and then `pip install -e cli` fails or pulls the SDK from PyPI instead of your checkout. Fetch the tags (`git fetch --tags`) before the install.
+
 Configuration comes from `SANDFORT_*` environment variables (see `src/sandfort/config.py`):
 
 ```bash
@@ -90,7 +92,7 @@ The gate scripts in `examples/` (`quickstart.py` and `gate2.py` to `gate10.py`) 
 |---|---|---|
 | Sandbox lifecycle | Create, start, stop, reset, resize (stopped sandboxes only) and delete, run inline by default and as async jobs when jobs mode is enabled (`reset` is unavailable in jobs mode); auto-stop and auto-delete timers; per-sandbox resources, env and labels. `reset` replaces the container from the same spec and keeps the sandbox id | `src/sandfort/services/sandbox_reset.py`, `src/sandfort/workers/`, `src/sandfort/config.py` |
 | Toolbox | Process exec and code-run; sessions with a persisted working directory; async commands with live log follow over SSE; interactive PTY with resize (CLI `shell` and a web terminal); preview URLs for dev servers inside a sandbox | `src/sandfort/toolbox/`, `src/sandfort/proxy/` |
-| Files and git | Filesystem: list, stat, upload, download, mkdir, move, delete. Git: clone, status, add, commit, push, pull, with a temporary askpass credential that is removed afterwards | `src/sandfort/api/routes/toolbox/fs.py`, `git.py` |
+| Files and git | Filesystem: list, stat, upload, download, mkdir, move, delete. Git: clone, status, add, commit, push, pull, with a temporary askpass credential that is removed afterwards. From release 0.1.0b97: a credentialed pull is a fetch under the credential helper followed by a merge or rebase without it (a private Git LFS endpoint that needs the token then fails with 409), and the optional `credential.allowed_host` makes the server answer 422 before anything runs when the url names another host or port | `src/sandfort/api/routes/toolbox/fs.py`, `git.py` |
 | Code contexts | Named persistent Python kernels: variables survive between runs; run, streamed run and interrupt. Python only; state is lost on stop, reset and delete | `src/sandfort/toolbox/code_contexts.py` |
 | Images | Register a public image as a snapshot; build from a declarative image spec (cache keyed by `spec_hash`); snapshot a running sandbox (state `pending` until the commit finishes, then `ready`); export a ready snapshot as a `docker save` tar; named volumes | `src/sandfort/images/`, `src/sandfort/api/routes/snapshots.py` |
 | Isolation | `cap_drop=ALL` plus a short allow list, `no-new-privileges`, seccomp, `pids_limit`, CPU/memory/disk limits, blocked metadata IP (requires `deploy/host-setup.sh` run as root on the host; `prod` refuses to start without it), `network.block_all`, per-sandbox egress allowlist (needs the egress proxy, see [Limits](#limits)), runtime choice per sandbox (`container`, `gvisor`, `microvm`) | `docs/architecture.md` §1, `docs/isolation-tiers.md`, `deploy/seccomp.json`, `deploy/host-setup.sh` |
@@ -99,7 +101,7 @@ The gate scripts in `examples/` (`quickstart.py` and `gate2.py` to `gate10.py`) 
 | Audit | Per-org hash-chained audit log; every non-GET route writes an audit row (meta-test; named exceptions, see `docs/governance.md`); `audit-verify` and `audit-export` admin commands; `audit-export` appends signed head lines that `audit-verify --head` checks for truncation | `src/sandfort/services/audit_chain.py`, `src/sandfort/admin_cli.py` |
 | Operations | `/metrics` (Prometheus), `/healthz`, `/readyz`; OpenTelemetry tracing; JSON logs with request id; process roles `api`, `worker`, `all`; Kubernetes kit for one sandbox node in `deploy/k8s/` (single pod, role `all`; multi-node manifests are not shipped); runbook in `docs/operations.md`; SQLite for development, Postgres for production | `docs/operations.md`, `deploy/` |
 | Extensibility | Frozen driver protocols (`src/sandfort/drivers/base.py`), entry-point registry and a driver conformance suite. The only production driver is Docker | `src/sandfort/drivers/` |
-| Interfaces | 92 HTTP operations on 71 paths in the exported OpenAPI spec (counted 2026-11-29; includes `/healthz` and `/readyz`; excludes the PTY WebSocket, `/metrics`, the preview proxy, the web terminal, `/v1/nodes` and the SCIM routes). Python SDK (sync and async), TypeScript SDK (subset, see below), CLI `sandfort`, an MCP server over stdio | `openapi/sandfort.v1.json`, `sdk/`, `cli/`, `mcp_server/sandfort_mcp.py` |
+| Interfaces | 95 HTTP operations on 73 paths in the exported OpenAPI spec of release 0.1.0b97 (counted 2026-12-02 at HEAD 567d16c7 and again at HEAD 03a60caa after round 118, same result. Release 0.1.0b96 has 92 on 71, and the two issue report routes `POST` and `GET /v1/sandboxes/{sandbox_id}/issues` and the webhook route `POST /v1/webhooks/{endpoint_id}/rotate-secret` are new in 0.1.0b97. The count includes `/healthz` and `/readyz`; excludes the PTY WebSocket, `/metrics`, `GET /robots.txt`, the preview proxy, the web terminal, `/v1/nodes` and the SCIM routes). Python SDK (sync and async), TypeScript SDK (subset, see below), CLI `sandfort`, an MCP server over stdio | `openapi/sandfort.v1.json`, `sdk/`, `cli/`, `mcp_server/sandfort_mcp.py` |
 
 ### Isolation tiers
 
@@ -140,10 +142,10 @@ If you want to try the API before installing anything, the maintainer runs an in
 
 ## SDKs and CLI
 
-- **Python SDK** (`sdk/python/`, sync `Client` and async `AsyncClient`): lifecycle, exec, code contexts, fs, git, PTY, snapshots, image DSL, volumes, members, usage report. Requires Python 3.12. Published on PyPI as `sandfort-sdk` (pre-release, current version 0.1.0b83: `pip install --pre sandfort-sdk`); installing from a checkout also works.
-- **TypeScript SDK** (`sdk/typescript/`, `@sandfort/sdk`, ESM only, Node 20.3 or newer): lifecycle (create with `egressAllowlist`, get, list, start, stop, delete), update, reset, resize, isolation info, preview token, exec, code-run, code contexts, sessions and async commands with SSE follow, fs, git, snapshots (including export), volumes, API keys, webhooks, audit (list, chain verification, NDJSON export, and client-side verification of the signed `audit_head` trailer with `verifyHead` and `verifyExport`), interactive PTY (0.1.9), image builder (0.1.10), usage and status. No jobs, org quota, members, SSO or SCIM (checked 2026-11-24).
+- **Python SDK** (`sdk/python/`, sync `Client` and async `AsyncClient`): lifecycle, exec, code contexts, fs, git, PTY, snapshots, image DSL, volumes, members, usage report. Requires Python 3.12. Published on PyPI as `sandfort-sdk` (pre-release, current version 0.1.0b97: `pip install --pre sandfort-sdk`); installing from a checkout also works.
+- **TypeScript SDK** (`sdk/typescript/`, `@sandfort/sdk`, ESM only, Node 20.3 or newer): lifecycle (create with `egressAllowlist`, get, list, start, stop, delete), update, reset, resize, isolation info, preview token, exec, code-run, code contexts, sessions and async commands with SSE follow, fs, git, snapshots (including export), volumes, API keys, webhooks, audit (list, chain verification, NDJSON export, and client-side verification of the signed `audit_head` trailer with `verifyHead` and `verifyExport`), interactive PTY (0.1.9), image builder (0.1.10), usage and status. No jobs, org quota, members, SSO or SCIM (checked 2026-11-24). npm has 0.3.0 (`sdk/typescript/package.json`, release notes in `sdk/typescript/README.md` "Changes in 0.3.0").
 - **CLI** `sandfort` (`cli/src/sandfort_cli/`): `login`, `sandbox`, `snapshot`, `volume`, `members`, `key`, `usage`, `quota`, `webhook`, `audit` (list, verify, verify-head, export), `cmd`, `preview`, `exec`, `cp`, `shell`, `version`, and a global `--json` flag.
-- **MCP server** over stdio (`mcp_server/sandfort_mcp.py`, 17 tools from `sandfort-mcp` 0.1.2): create (with optional timers, labels, network block, egress allowlist and isolation tier), start and stop, run_code, run_command, upload and download of text and binary files (1 MiB limit in both directions, text uploads count UTF-8 bytes, binary transfer is base64), directory list/stat/mkdir/delete, sandbox list, delete, snapshot, and `get_sandbox_briefing` (a short text about the sandbox limits, needs a `sandfort-sdk` that includes `sandfort_sdk.briefing`).
+- **MCP server** over stdio (`mcp_server/sandfort_mcp.py`, 19 tools in `sandfort-mcp` 0.1.3, 17 in 0.1.2. The two sandbox issue report tools, `report_sandbox_issue` and `list_sandbox_issues`, are new in 0.1.3): create (with optional timers, labels, network block, egress allowlist and isolation tier, and `snapshot_only`, new in 0.1.3, which needs `sandfort-sdk` 0.1.0b97 or newer), start and stop, run_code, run_command, upload and download of text and binary files (1 MiB limit in both directions, text uploads count UTF-8 bytes, binary transfer is base64), directory list/stat/mkdir/delete, sandbox list, delete, snapshot, and `get_sandbox_briefing` (a short text about the sandbox limits, needs a `sandfort-sdk` that includes `sandfort_sdk.briefing`).
 
 ## Development
 
@@ -153,6 +155,8 @@ If you want to try the API before installing anything, the maintainer runs an in
 .venv/bin/python -m pytest -q -m "docker and not load"   # driver tests, require a Docker daemon
 .venv/bin/python -m pytest -q -m load tests/load/test_load_profile.py   # load profile, run alone on an idle host
 .venv/bin/python -m mypy --strict src/sandfort
+MYPYPATH=sdk/python/src .venv/bin/python -m mypy --strict cli/src/sandfort_cli   # imports sandfort_sdk from source
+.venv/bin/python -m mypy --strict sdk/python/src/sandfort_sdk
 .venv/bin/ruff check .
 .venv/bin/lint-imports                        # import-linter layering contracts
 ```
@@ -162,7 +166,7 @@ Docker-dependent tests are marked `@pytest.mark.docker`, so CI without Docker st
 ## Status
 
 - Eleven delivery phases are documented in `CHANGELOG.md` (phases 7 and 8 are still marked in progress there); acceptance gates 1-10 pass (gates 1-5 on local Docker, recorded in commit messages; gates 6-10 run locally on 2026-11-01 and 2026-11-02).
-- The suite has 18462 collected tests (`pytest --collect-only -q`, 2026-11-28, HEAD 40f0bbb6)<!-- re-pin count and commit at publication -->. That is a collected count, not a pass count. CI (lint, strict mypy, import contracts, unit and docker jobs) was green on GitHub as of the last pushed commit, 2026-11-28.
+- The suite has 25333 collected tests (`pytest --collect-only -q`, 2026-12-07, HEAD b942252a, the tree released as `v0.1.0-beta.97`)<!-- re-pin count and commit at publication -->. That is a collected count, not a pass count. CI (lint, strict mypy, import contracts, unit and docker jobs) was green on GitHub for the public tag `v0.1.0-beta.96` (CI run 46685579299, both jobs, 2026-12-01).
 - Latency, from `examples/benchmark.py`, single local runs and not service levels: on macOS arm64 with Docker 29.8.2 and `alpine:3.20` pre-pulled (2026-11-01), sandbox create waiting for `started` took p50 107 ms and p95 145 ms over 20 creates, and a short exec took p50 18 ms and p95 25 ms over 50 commands in one sandbox. On a Linux KubeVirt VM with 6 vCPU on a shared Hetzner host (nested virtualization, Ubuntu 24.04, Docker 29.9.2, XFS pquota; 2026-11-03), create took p50 248 ms and p95 323 ms and exec took p50 52 ms and p95 60 ms. Run `examples/benchmark.py` on your own host; the numbers depend on it.
 
 ## License

@@ -3,12 +3,15 @@
 Parsing is lenient about the fields that were added over time: a payload without them (an
 older server) gives ``None``, ``0`` or an empty tuple. Only the identifying keys are required.
 The signing secret is present on the answer of ``create`` only and never appears in a repr.
+``from_created_payload`` requires it and ``from_payload`` refuses it, so a get, list or update
+answer that carries a secret is an ``InvalidResponseError`` that does not repeat the value.
 """
 
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from sandfort_sdk.exceptions import InvalidResponseError
 from sandfort_sdk.models import (
     _as_dict,
     _as_list,
@@ -69,8 +72,23 @@ class WebhookEndpoint:
     secret: str | None = field(default=None, repr=False)  # set by ``create`` only
 
     @classmethod
-    def from_payload(cls, data: Any) -> "WebhookEndpoint":
+    def from_created_payload(cls, data: Any) -> "WebhookEndpoint":
+        """The answer of ``create``: the signing secret must be there."""
         raw = _as_dict(data, "webhook endpoint")
+        if raw.get("secret") is None:
+            raise InvalidResponseError("the webhook create answer carries no signing secret")
+        return cls._parse(raw)
+
+    @classmethod
+    def from_payload(cls, data: Any) -> "WebhookEndpoint":
+        """Any other answer (get, list, update, delete): the server never sends a secret."""
+        raw = _as_dict(data, "webhook endpoint")
+        if raw.get("secret") is not None:
+            raise InvalidResponseError("a webhook answer other than create carries a secret")
+        return cls._parse(raw)
+
+    @classmethod
+    def _parse(cls, raw: dict[str, Any]) -> "WebhookEndpoint":
         endpoint_id, url = _required(raw, "webhook endpoint", "id", "url")
         enabled = raw.get("enabled")
         failures = raw.get("failure_count")

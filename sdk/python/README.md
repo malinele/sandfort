@@ -1,7 +1,7 @@
 # Sandfort Python SDK
 
 Synchronous (`Client`) and asynchronous (`AsyncClient`) client for the Sandfort REST API.
-Version `0.1.0`. Python 3.12 or newer. Runtime dependencies are `httpx` (0.27 or newer, below 1.0),
+Version `0.1.0b97` (a pre-release, so pip needs `--pre`). Python 3.12 or newer. Runtime dependencies are `httpx` (0.27 or newer, below 1.0),
 `websockets` (17.1 or newer) and `cryptography`.
 
 This guide assumes the server from the repo quickstart is running on port 8000. Every call
@@ -10,10 +10,17 @@ below exists in `src/sandfort_sdk/`; the end-to-end versions are the gate script
 
 ## Install
 
-The package is not published on a package index. From a repo checkout:
+The SDK is on PyPI as `sandfort-sdk`. Every release so far is a pre-release (`0.1.0bN`), so
+pip needs `--pre`:
 
 ```bash
 python3.12 -m venv .venv
+.venv/bin/pip install --pre sandfort-sdk
+```
+
+From a repo checkout, for development:
+
+```bash
 .venv/bin/pip install -e sdk/python
 ```
 
@@ -59,6 +66,10 @@ client.delete(sbx.id)
   `examples/quickstart.py` omits it. A snapshot name wins over an image of the same name, and a
   value that matches no snapshot of yours is treated as an image reference; the server
   resolves the name to the id, so the rest is the same as a create by id.
+  Pass `snapshot_only=True` to `create_sandbox` to have the server answer 404 `NOT_FOUND` when
+  `snapshot` is a name that matches no snapshot visible to the key, instead of treating it as an
+  image reference. It needs a server that knows the field, and `False` leaves it out of the
+  request. The MCP `create_sandbox` tool takes the same `snapshot_only` argument.
 - `wait=True` (the default) polls until the sandbox is `started`. `wait_timeout_s` (default
   120) and `poll_interval_s` (default 0.5) bound that wait. With `wait=False` the call
   returns the record as the server first reported it.
@@ -252,7 +263,7 @@ stop, delete or reset of the sandbox, a failed attempt, and output over 256 KiB 
   any range on an empty file (read an empty file without a range).
 - `download_dir(path)` streams a directory as an uncompressed tar archive.
 
-The SDK has no filesystem search or replace calls. `sbx.git` also exists; see `git.py`.
+The SDK has no filesystem search or replace calls. `sbx.git` also exists; see "Git credentials" below.
 
 ```python
 sbx.fs.mkdir("/work/app")
@@ -288,6 +299,41 @@ with the whole file instead of `206` when the file has changed. The `ETag` is we
 form of `If-Range` never matches. If-Range is compared to the weak ETag; this deviates from
 RFC 9110, which forbids weak validators there, so a changed file with an unchanged mtime could
 resume wrongly.
+
+## Git credentials
+
+`sbx.git` has `clone`, `status`, `add`, `commit`, `push` and `pull`. A `GitCredential` is passed
+per call, goes only into that request's JSON body, and its token is left out of `repr`. A
+credentialed `push` or `pull` needs `remote_url` and `branch` (a plain branch name). Any
+credential handed to a sandbox is disclosed to the code running there.
+
+A credentialed `pull` is two steps. The fetch runs under the credential helper. The merge or
+rebase of the fetched commit runs after the helper is removed, and picks its mode as `git pull`
+does: `branch.<current>.rebase` before `pull.rebase`, then `pull.ff`. A diverged history with none
+of them set answers 409 with `exit_code` 128, after the fetch has run. Filters (including the Git
+LFS smudge), merge drivers and anything else git runs in the second step get no credential, so an
+LFS object behind an endpoint that needs the token fails the pull with 409.
+
+`GitCredential(username, token, allowed_host=None)`: `allowed_host` (`host` or `host:port`) names
+the one host the credential may be used for. The SDK lowercases it and raises `ValueError` before
+any request for userinfo, a scheme, a path or a port outside 1..65535, and sends it as
+`credential.allowed_host` only when set. A value longer than 255 characters is refused too. A server older than the release that adds `credential.allowed_host` answers 422 to a request that carries it, so leave it unset against such a server.
+
+`allow_insecure_http` must be a real `bool`, any other value raises `TypeError` before a request.
+
+A credentialed `clone`, `push` or `pull` to an `http://` url whose host is not loopback sends the
+token in clear text. The SDK emits one `InsecureGitUrlWarning` (a `UserWarning`) per call and the
+call still runs. Pass `allow_insecure_http=True` to declare the choice and keep it quiet (sent
+only when true). HTTPS and loopback urls never warn.
+
+```python
+sbx.git.push(
+    "/work/repo",
+    remote_url="https://github.com/acme/app.git",
+    branch="main",
+    credential=GitCredential("x-access-token", token, allowed_host="github.com"),
+)
+```
 
 ## Sessions and long commands
 
@@ -374,6 +420,44 @@ assert b.fs.read_bytes("/data/x.txt") == b"shared\n"
 
 `client.volumes` also has `list`, `iter`, `get` and `delete`. Deleting a volume while a
 sandbox mounts it raises `Conflict` (gate 3 checks this).
+
+## Issue reports
+
+A sandbox can report a problem it found in its own isolation (an escape, a network policy gap,
+an exposed credential, a resource limit, an audit gap or something else). A report is one row of
+the org's audit log. It records a problem, it does not fix it.
+
+```python
+from sandfort_sdk import ISSUE_CATEGORIES
+
+report = sbx.issues.report(
+    "network_policy", "egress is open", detail="curl https://example.com answered 200"
+)
+print(report.id, report.redacted, report.duplicate)
+for item in sbx.issues.list():  # newest first, at most 200
+    print(item.created_at, item.category, item.summary)
+```
+
+`category` is one of `ISSUE_CATEGORIES` (`isolation_escape`, `network_policy`,
+`credential_exposure`, `resource_limit`, `audit_gap`, `other`). The summary takes 1 to 200
+characters and the detail up to 2000, counted after NFC composition. Newline and tab are the
+only control characters accepted. A bad category, an over-long text or a refused character
+raises `ValueError` before any request is sent. The server replaces secrets it recognises with
+`[redacted]` (`report.redacted` says it did), on a best-effort basis.
+
+An identical report filed for the sandbox in the last 24 hours returns the earlier report with
+`duplicate=True` and writes nothing. A sandbox may file 10 reports and a key 30 in a rolling
+hour. The next one raises `RateLimited`, with `retry_after_s` and `retry_after_header_s`. The
+default client resends a limited report twice, waiting the server's `Retry-After` up to 30 s
+each time, and the limit lasts up to an hour, so those resends fail. Open the client with
+`max_retries=0` to get the `RateLimited` at once. A destroyed or unknown sandbox raises
+`NotFound`. The text of a listed report came from code in
+the sandbox, so treat it as untrusted. `AsyncSandbox.issues` has the same two methods with
+`await`. From the shell: `sandfort sandbox report-issue` and `sandfort sandbox issues`. The
+shell command sends a report once and shows a 429 at once. Evidence that holds a secret goes
+through `--detail-file PATH` (`-` reads stdin, `--summary-file` works the same way), not through
+an argument, because arguments stay in shell history and in the process list. The server
+redacts only the patterns it knows, so a secret of another form stays readable in the report.
 
 ## Code contexts, status and API keys
 
@@ -583,8 +667,10 @@ base64, that verifies signed audit heads; `None` unless heads are signed) and
 `audit_key_fingerprint` (`None` unless the server sends one). All four are optional and `None`
 on older servers. The route needs no authentication.
 
-API keys need the `api_keys:admin` scope. The plaintext key is in the answer of the create
-and nowhere else:
+API keys need the `api_keys:admin` scope. `sandfort_sdk.Scope` is a `Literal` of the twelve
+scopes the server grants and `ALL_SCOPES` lists them in the server's order. They help type
+checkers and autocomplete only: the calls still accept plain `str`. The plaintext key is in the
+answer of the create and nowhere else:
 
 ```python
 from datetime import UTC, datetime
@@ -598,6 +684,8 @@ print(created.key)                                      # shown once
 keys = client.list_api_keys()                           # metadata only
 client.revoke_api_key(created.id)                       # repeating it is harmless
 ```
+
+`KeyRotationError` and `DependantKeysWarning`, which a key rotation or a revoke without cascade can raise or warn with, are exported from `sandfort_sdk`.
 
 Every key answer carries a `status`, computed by the server when it answers: `revoked` once
 `revoked_at` is set, otherwise `expired` once `expires_at` has passed, otherwise `active`
@@ -619,6 +707,35 @@ key gets `null` for `node_id`, `job_id` and `snapshot` in sandbox objects and fo
 (`SnapshotInfo.image_ref` and `digest` are optional, `None` for such a key).
 
 All of these exist on `AsyncClient` and `AsyncSandbox` with `await`.
+
+## Webhooks
+
+`client.webhooks` manages endpoints and their delivery history (`create`, `list`, `get`,
+`update`, `delete`, `deliveries`, `iter_deliveries`, `get_delivery`, `redeliver`). The signing
+secret comes back on the answer of `create` only (`WebhookEndpoint.secret`, kept out of its
+repr). A get, list or update answer that carries a secret raises `InvalidResponseError`, and so
+does a create answer without one. The error text never repeats the secret.
+
+A receiver verifies each delivery against the raw request body before it parses it, then
+deduplicates on `webhook-id`, then processes it (the recipe is in `docs/governance.md`,
+section "Receiving deliveries"):
+
+```python
+from sandfort_sdk import WebhookVerificationError, verify_signature
+
+try:
+    verify_signature(secret, request_headers, raw_body)  # tolerance_s=300 by default
+except WebhookVerificationError:
+    ...  # answer 4xx and do not read the body
+```
+
+`verify_signature` returns `None` when the delivery is authentic and fresh. It matches header
+names case-insensitively, accepts any one of several `v1` signature entries, and refuses a
+timestamp more than `tolerance_s` seconds from `now`. It refuses an empty secret and a header
+that occurs twice, and it raises `ValueError` for a `now` or `tolerance_s` that is not finite.
+It checks one secret per call.
+
+`client.webhooks.rotate_secret(endpoint_id, expires_in_s=None)` (sync and async) replaces the signing secret and returns a `RotatedSecret` with `secret`, `endpoint` and `previous_secret_expires_at`. The new secret is returned by the rotation only, it is kept out of every repr, and no later call returns it. The old secret keeps signing next to the new one until `previous_secret_expires_at`, for `expires_in_s` seconds (0 to 604800, one day when left out, and 0 switches at once), and a second rotation inside the window ends the old secret at once. So a receiver that holds both secrets calls `verify_signature` once per secret until the window ends. A rotation that loses a race with another rotation of the same endpoint raises `Conflict` (409): send it again. A bad `expires_in_s` raises `ValueError` before any request. The CLI refuses to rotate, before it sends any request, unless the new secret is printed with `sandfort --json webhook rotate-secret <endpoint-id> --show-secret` or thrown away on purpose with `--discard-secret`. The walk-through is in `docs/governance.md`, section "Replacing a webhook secret".
 
 ## Retries and idempotent create
 

@@ -28,6 +28,7 @@ import git_redteam_support as support
 from git_redteam_support import World, call_git, git, sync_payload
 from sandfort.drivers.base import ExecRequest, ExecResult
 from sandfort.drivers.fake import FakeDriver
+from sandfort.toolbox.git_refs import SYMREF_FORMAT
 from test_toolbox_git import (
     CREDENTIAL,
     HARDENING,
@@ -176,10 +177,11 @@ async def test_push_names_the_branch_and_updates_tracking_after_the_helper_is_go
     head = [*ISOLATE, "git", "-C", REPO, *HARDENING]
     pushed = [*head, *TARGET_PINS, "push", "--no-recurse-submodules", URL, PUSH_REFSPEC]
     programs = [argv[0] if argv[0] != "env" else "git" for argv in handler.argvs()]
-    assert programs == ["git", "git", "git", "mkdir", "sh", "git", "rm", "git"]
+    assert programs == ["git", "git", "git", "git", "mkdir", "sh", "git", "rm", "git"]
+    assert handler.argvs()[2] == [*head, "for-each-ref", SYMREF_FORMAT, "refs/remotes/"]  # B132
     # git 2.56+ updates the tracking ref during the push, through a symref (B109)
-    assert handler.argvs()[2] == [*head, "update-ref", "--no-deref", "-d", TRACKING]
-    assert handler.argvs()[5] == pushed
+    assert handler.argvs()[3] == [*head, "update-ref", "--no-deref", "-d", TRACKING]
+    assert handler.argvs()[6] == pushed
     assert handler.argvs()[-1] == [*head, *UPDATE_REF]
     assert handler.seen[-1].env == {**NO_PROMPT, **NULL_CONFIG, **PINNED_EXEC}
 
@@ -193,11 +195,22 @@ async def test_pull_deletes_the_tracking_ref_then_fetches_into_it(
     await post_git(client, key, sandbox_id, "pull", bound())
 
     head = [*ISOLATE, "git", "-C", REPO, *HARDENING]
-    pulled = [*head, *TARGET_PINS, "pull"]
-    assert handler.argvs()[2] == [*head, "update-ref", "--no-deref", "-d", TRACKING]  # B120
-    assert handler.argvs()[5] == [*pulled, "--no-recurse-submodules", URL, PULL_REFSPEC]
+    assert handler.argvs()[3] == [*head, "update-ref", "--no-deref", "-d", TRACKING]  # B120
+    # since round 115 (B97b) the credentialed exec is ``git fetch`` with the old pull's pins and
+    # refspec, and the merge or rebase after it runs with no helper (round 116, B97b-2)
     gits = [subcommand(request.argv) for request in handler.git_requests()]
-    assert gits == ["remote", "config", "update-ref", "pull"]
+    assert gits[:4] == ["remote", "config", "for-each-ref", "update-ref"]  # B132 listing
+    assert gits[4] == "fetch"
+    assert "pull" not in gits
+    # nothing may rewrite the tracking ref after the sync, and no later git exec has the helper
+    assert "update-ref" not in gits[5:]
+    assert all("GIT_ASKPASS" not in request.env for request in handler.git_requests()[5:])
+    pulled = [*head, *TARGET_PINS, "fetch"]
+    assert handler.argvs()[6] == [*pulled, "--no-recurse-submodules", URL, PULL_REFSPEC]
+
+
+# A credentialed pull runs as ``git fetch`` under the helper since round 115 (B97b).
+SYNC_NAMES = {"push": {"push"}, "pull": {"fetch"}}
 
 
 @pytest.mark.parametrize(
@@ -212,8 +225,13 @@ async def test_a_url_given_as_remote_has_no_tracking_ref(
     await post_git(client, key, sandbox_id, action, bound(remote=URL))
 
     gits = [subcommand(request.argv) for request in handler.git_requests()]
-    assert gits == ["config", action]
-    assert handler.git_requests()[-1].argv[-2:] == [URL, refspec]
+    assert gits[:2] == ["config", "for-each-ref"]  # the B132 sweep finds nothing to delete
+    assert gits[2] in SYNC_NAMES[action]  # no ``update-ref`` between the listing and the sync
+    assert "update-ref" not in gits  # and none after it, so no tracking ref is made for a url
+    if action == "push":
+        assert gits == ["config", "for-each-ref", "push"]
+    sync = handler.git_requests()[2]
+    assert sync.argv[-2:] == [URL, refspec]
 
 
 async def test_failed_tracking_update_answers_409_after_the_push(
