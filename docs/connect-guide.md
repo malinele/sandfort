@@ -518,9 +518,11 @@ so `pip list` tells builds apart and installing the newer wheel upgrades the ven
 
 ### TypeScript SDK
 
-The TypeScript SDK `@sandfort/sdk` is on npm (0.3.0 from release `0.1.0b97`). It ships compiled
-JavaScript with type declarations, so it works in Node (20.3 or newer) with no TypeScript
-toolchain.
+The TypeScript SDK `@sandfort/sdk` is on npm. The published version is 0.2.6. Version 0.3.0, from
+the source tree of release `0.1.0b97`, is not on npm yet, so `npm install @sandfort/sdk` installs
+0.2.6, and the 0.3.0 additions (for example `sandbox.issues` and `apiKeys.rotate`) come only with
+a 0.3.0 tarball you were sent. It ships compiled JavaScript with type declarations, so it works in
+Node (20.3 or newer) with no TypeScript toolchain.
 
 ```bash
 npm install @sandfort/sdk              # or: npm install ./sandfort-sdk-0.3.0.tgz, for a tarball you were sent

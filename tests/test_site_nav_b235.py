@@ -20,9 +20,6 @@ SITE = Path(__file__).resolve().parent.parent / "site"
 MAX_TOP_NAV_LINKS = 6
 # Pages that are not articles. Everything else in site/ is an article.
 NOT_ARTICLES = {"index.html", "compare.html", "privacy.html", "404.html", "og-image.html"}
-# The comparison page has its own footer that never listed the articles. Fixing that is a content
-# change of its own and is not part of the nav fix, so it is the one named exception.
-FOOTER_WITHOUT_ARTICLES = {"compare.html"}
 NAV_LINK_RULE = ".nav ul a,.nav .docs"
 
 
@@ -100,11 +97,7 @@ def test_nav_link_rule_forbids_wrapping(page: Path) -> None:
     assert "white-space:nowrap" in rule.group(1).replace(" ", "")
 
 
-@pytest.mark.parametrize(
-    "page",
-    [p for p in _pages_with_footer() if p.name not in FOOTER_WITHOUT_ARTICLES],
-    ids=lambda p: p.name,
-)
+@pytest.mark.parametrize("page", _pages_with_footer(), ids=lambda p: p.name)
 def test_footer_links_every_article(page: Path) -> None:
     footer = _footer(_read(page))
     hrefs = re.findall(r'href="([^"]+)"', footer)

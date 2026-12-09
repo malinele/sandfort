@@ -423,9 +423,11 @@ so <code>pip list</code> tells builds apart and installing the newer wheel upgra
 <code>--force-reinstall</code>. Wheels from earlier betas all carry <code>0.1.0</code>; for those, use a fresh venv.
 <code>build_info()</code> still reports the commit and the tag.</p>
 <h3 id="typescript-sdk">TypeScript SDK<a class="anchor" href="#typescript-sdk" aria-label="Link to section: TypeScript SDK">#</a></h3>
-<p>The TypeScript SDK <code>@sandfort/sdk</code> is on npm (0.3.0 from release <code>0.1.0b97</code>). It ships compiled
-JavaScript with type declarations, so it works in Node (20.3 or newer) with no TypeScript
-toolchain.</p>
+<p>The TypeScript SDK <code>@sandfort/sdk</code> is on npm. The published version is 0.2.6. Version 0.3.0, from
+the source tree of release <code>0.1.0b97</code>, is not on npm yet, so <code>npm install @sandfort/sdk</code> installs
+0.2.6, and the 0.3.0 additions (for example <code>sandbox.issues</code> and <code>apiKeys.rotate</code>) come only with
+a 0.3.0 tarball you were sent. It ships compiled JavaScript with type declarations, so it works in
+Node (20.3 or newer) with no TypeScript toolchain.</p>
 <div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 14" data-copy>Copy</button></div><pre class="code"><code>npm install @sandfort/sdk              # or: npm install ./sandfort-sdk-0.3.0.tgz, for a tarball you were sent</code></pre></div>
 <h3 id="mcp-server">MCP server<a class="anchor" href="#mcp-server" aria-label="Link to section: MCP server">#</a></h3>
 <p>The MCP server is the PyPI package <code>sandfort-mcp</code> (Python 3.12 or newer), not a file in the

@@ -156,6 +156,7 @@ footer .legal{grid-column:1/-1;border-top:1px solid var(--line);padding-top:20px
   .art p,.art li,.art h2,.art h3{overflow-wrap:anywhere}
 }
 @media (max-width:400px){.nav .btn{padding:0 10px;font-size:13px}}
+@media (max-width:360px){.nav .in{gap:10px}.nav .brand{gap:8px;font-size:15px}.nav .mark{width:22px;height:22px;font-size:13px}.nav .btn{padding:0 8px;font-size:12px}}
 </style>
 <script defer src="https://umami.sandfort.dev/script.js" data-website-id="31bd681a-5195-4cec-a448-0a635c2c6736" data-domains="sandfort.dev"></script>
 </head>
@@ -249,7 +250,8 @@ console.log(result.ok, result.reason)</pre></div>
   <div class="head"><h2 id="h-not">What is not logged</h2></div>
   <div class="art">
     <ul class="prose">
-      <li><b>Command text, stdin and code.</b> A row keeps <code>redacted-sha256:</code> and the byte length. <code>env</code> keeps only variable names. The digests are unsalted, so a guessable value can be confirmed by hashing a guess.</li>
+      <li><b>Command text, code and args.</b> A row keeps <code>redacted-sha256:</code> and the byte length. <code>env</code> keeps only variable names. These digests are unsalted, so a guessable value can be confirmed by hashing a guess. The args of a code run are keyed instead only for an organization the operator lists in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>. For that organization the row also keeps the redacted command text or code in <code>command_text</code>, cut to 512 characters, and the command or code digest is taken over that stored text. The setting is off by default.</li>
+      <li><b>Stdin of an exec.</b> In 0.1.0b97 a row keeps a per-organization HMAC-SHA256 digest and the byte length when <code>SANDFORT_AUDIT_CHAIN_KEY</code> is set, and only the byte length without it. Rows written before 0.1.0b97 keep an unsalted digest in that field.</li>
       <li><b>Command output, and terminal keystrokes and output.</b> A terminal session records create, resize and close.</li>
       <li><b>Outbound traffic from a sandbox.</b> The egress proxy and the preview proxy write no rows.</li>
       <li><b>Failed authentication.</b> A missing, malformed, unknown or wrong-secret key leaves no row. A revoked or expired key with a correct secret leaves one <code>request.denied</code> row per key per 60 seconds per server process.</li>

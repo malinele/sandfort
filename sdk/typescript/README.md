@@ -256,7 +256,7 @@ trailers and its fingerprint; both `null` while the server signs no heads).
 ## Changes in 0.3.0
 
 Changes since 0.2.6, the previous version on npm. Every item comes from `CHANGELOG.md` (rounds 115
-to 118) and from the code in `src/`. 0.3.0 is the version on npm from release 0.1.0b97.
+to 118) and from the code in `src/`. 0.3.0 is the version from release 0.1.0b97.
 
 ### Added
 

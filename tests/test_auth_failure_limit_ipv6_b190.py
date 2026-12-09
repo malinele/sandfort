@@ -7,6 +7,9 @@ address (IPv4-mapped, 6to4, Teredo, NAT64) as that IPv4 address, IPv4 and a text
 address as themselves, and a request without a peer keeps the shared ``unknown`` key.
 """
 
+import re
+from pathlib import Path
+
 import httpx
 import pytest
 from starlette.applications import Starlette
@@ -201,3 +204,35 @@ async def test_the_local_use_nat64_prefix_keeps_one_budget_per_exact_address() -
 
     assert await _requests(app, "64:ff9b:1::c633:640a", 1) == [401]
     assert await _requests(app, "64:ff9b:1::c633:6409", 1) == [429]
+
+
+OPERATIONS = Path(__file__).resolve().parents[1] / "docs" / "operations.md"
+ENV_ROW_START = "| `SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE` |"
+
+
+def _env_table_row() -> str:
+    rows = [ln for ln in OPERATIONS.read_text().splitlines() if ln.startswith(ENV_ROW_START)]
+    assert len(rows) == 1, "the env table must hold exactly one row for the limit"
+    return re.sub(r"\s+", " ", rows[0])
+
+
+def test_the_env_table_row_says_an_ipv6_client_counts_as_its_slash_64() -> None:
+    row = _env_table_row()
+
+    assert "/64" in row
+    assert "IPv4 address" in row
+    assert "Behind a TLS-terminating proxy" in row
+
+
+def test_the_env_table_row_warns_that_a_shared_slash_64_is_refused_together() -> None:
+    row = _env_table_row()
+
+    assert "refuses valid keys too" in row
+    assert "clients share a /64" in row
+
+
+def test_the_env_table_row_names_the_local_use_prefix_that_keeps_its_exact_address() -> None:
+    row = _env_table_row()
+
+    assert "64:ff9b:1::/48" in row
+    assert "exact address" in row
