@@ -21,8 +21,11 @@ jobs:
     runs-on: ubuntu-latest
     # The non-Docker suite passed 16k tests and was still at 73% when the old
     # 20-minute limit cancelled the job (run 43400929663); local wall time is
-    # ~12 min, shared runners need roughly double.
-    timeout-minutes: 40
+    # ~12 min, shared runners need roughly double. At 25k tests the 40-minute
+    # limit cancelled run 48516530170 twice at 97-98% with no failed test: the
+    # pytest step took 34.5 min on 2026-12-07 and about 43 min on 2026-12-10,
+    # slower evenly across the suite (B264).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
