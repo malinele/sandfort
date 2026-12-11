@@ -10,6 +10,11 @@ import pytest
 
 DRIVER_OPTION = "--driver"
 DEFAULT_DRIVER = "fake"
+AUDIT_KEY_VARIABLES = (
+    "SANDFORT_AUDIT_CHAIN_KEY",
+    "SANDFORT_AUDIT_SIGNING_KEY",
+    "SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED",
+)
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -37,6 +42,18 @@ def plain_typer_help() -> Iterator[None]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(typer.rich_utils, "FORCE_TERMINAL", False)
         yield
+
+
+@pytest.fixture(autouse=True)
+def unset_audit_key_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hide a chain or signing key exported in the developer shell (B201).
+
+    ``Settings`` reads these variables, so an exported key turns every chained row into an HMAC
+    row and breaks tests that recompute the plain sha256 link. A test that wants a key sets it
+    itself with ``monkeypatch.setenv``, which runs after this fixture.
+    """
+    for name in AUDIT_KEY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from redeploy_sandbox_support import sandboxed_env
+
 ROOT = Path(__file__).resolve().parent.parent
 DEPLOY = ROOT / "deploy"
 DOCKERFILE = DEPLOY / "Dockerfile"
@@ -85,12 +87,13 @@ def test_redeploy_script_passes_the_version_next_to_the_build_sha() -> None:
     assert f"--build-arg {VERSION_ARG}=" in text
 
 
-def _version_from_describe(describe: str) -> str:
+def _version_from_describe(describe: str, root: Path) -> str:
     result = subprocess.run(
         ["bash", "-c", 'source "$1"; version_from_describe "$2"', "_", str(REDEPLOY), describe],
         capture_output=True,
         text=True,
         check=False,
+        env=sandboxed_env(root),
     )
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
@@ -109,18 +112,21 @@ def _version_from_describe(describe: str) -> str:
         ("", ""),
     ],
 )
-def test_redeploy_version_follows_the_setuptools_scm_scheme(describe: str, expected: str) -> None:
-    assert _version_from_describe(describe) == expected
+def test_redeploy_version_follows_the_setuptools_scm_scheme(
+    describe: str, expected: str, tmp_path: Path
+) -> None:
+    assert _version_from_describe(describe, tmp_path) == expected
 
 
 @needs_private_ops
 @needs_bash
-def test_redeploy_script_can_be_sourced_without_running_main() -> None:
+def test_redeploy_script_can_be_sourced_without_running_main(tmp_path: Path) -> None:
     result = subprocess.run(
         ["bash", "-c", 'source "$1"; echo sourced', "_", str(REDEPLOY)],
         capture_output=True,
         text=True,
         check=False,
+        env=sandboxed_env(tmp_path),
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "sourced"
@@ -269,6 +275,7 @@ def _reminder_value(tmp_path: Path, env_line: str) -> str:
     (tmp_path / "sandfort.env").write_bytes((env_line + "\n").encode())
     printed = subprocess.run(
         ["bash", str(REDEPLOY), "--print-host-setup-command"],
+        env=sandboxed_env(tmp_path),
         capture_output=True,
         text=True,
         timeout=30,

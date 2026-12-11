@@ -50,9 +50,10 @@ def _sha(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
 
-def _header(key: bytes, message: str, stamp: int) -> str:
+def _header(key: bytes, message: str, stamp: int, digest: str = "") -> str:
     mac = hmac.new(key, message.encode("ascii"), hashlib.sha256).digest()
-    return f"t={stamp},s={base64.urlsafe_b64encode(mac).rstrip(b'=').decode('ascii')}"
+    d = f"d={digest}," if digest else ""
+    return f"t={stamp},{d}s={base64.urlsafe_b64encode(mac).rstrip(b'=').decode('ascii')}"
 
 
 def _entry(sandbox_id: str = "sbx_1", allowed: int = 1, dropped: int = 0, **kw: Any) -> ReportEntry:
@@ -67,20 +68,20 @@ def _report(sandboxes: tuple[ReportEntry, ...] = (), **kw: Any) -> Report:
         "final": False,
         "span_s": 60,
         "age_s": 3,
-        "dropped": 0,
+        "unattributed_lost": 0, "lost_age_s": 0,
     }
     return Report(**{**fields, **kw}, sandboxes=sandboxes)
 
 
 def _raw(**overrides: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
-        "nonce": "nonce_1",
+        "v": 1, "nonce": "nonce_1",
         "instance": "inst_1",
         "seq": 42,
         "final": False,
         "span_s": 60,
         "age_s": 3,
-        "dropped": 0,
+        "unattributed_lost": 0, "lost_age_s": 0,
         "sandboxes": [],
     }
     return {**body, **overrides}
@@ -88,7 +89,7 @@ def _raw(**overrides: Any) -> dict[str, Any]:
 
 def _raw_entry(**overrides: Any) -> dict[str, Any]:
     entry: dict[str, Any] = {"sandbox_id": "sbx_1", "allowed": 1, "dropped": 0, "denied": {}}
-    return {**entry, **overrides}
+    return {**entry, "lost": 0, **overrides}
 
 
 def _bytes(raw: object) -> bytes:
@@ -121,7 +122,7 @@ def test_request_signature_matches_the_documented_message_and_verifies() -> None
     message = f"POST\n/internal/egress/v1/reports\n{NOW}\n{_sha(BODY)}"
     header = sign_report_request(key, BODY, NOW)
     assert REPORT_PATH == "/internal/egress/v1/reports"
-    assert header == _header(_derive(REQUEST_LABEL), message, NOW)
+    assert header == _header(_derive(REQUEST_LABEL), message, NOW, _sha(BODY))
     assert verify_report_request(key, header, BODY, NOW)
     assert not verify_report_request(key, header, OTHER_BODY, NOW)
     assert not verify_report_request(report_request_key(SECRET + "x"), header, BODY, NOW)
@@ -140,7 +141,7 @@ def test_report_mac_fails_as_policy_mac_and_is_bound_to_the_report_path() -> Non
         policy_key = policy_wire.request_key(SECRET)
         assert not policy_wire.verify_request(policy_key, header, BODY, NOW, path)
     message = f"POST\n{policy_wire.POLICY_PATH_V2}\n{NOW}\n{_sha(BODY)}"
-    other = _header(_derive(REQUEST_LABEL), message, NOW)
+    other = _header(_derive(REQUEST_LABEL), message, NOW, _sha(BODY))
     assert not verify_report_request(report_request_key(SECRET), other, BODY, NOW)
 
 
@@ -212,16 +213,16 @@ def test_encoder_writes_compact_json_in_the_documented_key_order() -> None:
     denied = {"allowlist": 30, "cap_sandbox": 4}
     report = _report((_entry("sbx_1", allowed=120, dropped=1, denied=denied),))
     assert encode_report(report) == (
-        b'{"nonce":"nonce_1","instance":"inst_1","seq":42,"final":false,"span_s":60,"age_s":3,'
-        b'"dropped":0,"sandboxes":[{"sandbox_id":"sbx_1","allowed":120,"dropped":1,'
-        b'"denied":{"allowlist":30,"cap_sandbox":4}}]}'
+        b'{"v":1,"nonce":"nonce_1","instance":"inst_1","seq":42,"final":false,"span_s":60,'
+        b'"age_s":3,"unattributed_lost":0,"lost_age_s":0,"sandboxes":[{"sandbox_id":"sbx_1",'
+        b'"allowed":120,"dropped":1,"denied":{"allowlist":30,"cap_sandbox":4},"lost":0}]}'
     )
 
 
 def test_encode_parse_round_trip_and_heartbeat() -> None:
     denied = {"allowlist": 30, "cap_sandbox": 4}
     entries = (_entry("sbx_1", 120, 1, denied=denied), _entry("sbx_2", allowed=0))
-    report = _report(entries, final=True, dropped=7)
+    report = _report(entries, final=True, unattributed_lost=7)
     assert parse_report(encode_report(report)) == report
     assert parse_report(encode_report(_report(()))) == _report(())
 
@@ -264,7 +265,7 @@ def test_hostile_json_is_a_wire_error_not_a_crash(body: bytes) -> None:
 @pytest.mark.parametrize("count", [-1, MAX_COUNT + 1, 2**63, True, 1.0, 1.5, "1", None])
 def test_bad_counts_are_refused_in_every_count_field(count: object) -> None:
     for raw in (
-        _raw(dropped=count),
+        _raw(unattributed_lost=count),
         _raw(span_s=count),
         _raw(age_s=count),
         _raw(sandboxes=[_raw_entry(allowed=count)]),
@@ -278,15 +279,15 @@ def test_bad_counts_are_refused_in_every_count_field(count: object) -> None:
 @pytest.mark.parametrize("count", [0, 1, MAX_COUNT])
 def test_counts_at_the_boundaries_are_accepted(count: int) -> None:
     entry = _raw_entry(allowed=count, dropped=count, denied={"allowlist": count})
-    raw = _raw(dropped=count, span_s=count, age_s=count, sandboxes=[entry])
-    assert parse_report(_bytes(raw)).dropped == count
+    raw = _raw(unattributed_lost=count, span_s=count, age_s=count, sandboxes=[entry])
+    assert parse_report(_bytes(raw)).unattributed_lost == count
 
 
 def test_encoder_refuses_a_negative_count_and_one_over_the_limit() -> None:
     for report in (
         _report((_entry(allowed=-1),)),
         _report((_entry(denied={"allowlist": MAX_COUNT + 1}),)),
-        _report(dropped=MAX_COUNT + 1),
+        _report(unattributed_lost=MAX_COUNT + 1),
     ):
         with pytest.raises(ReportWireError):
             encode_report(report)
@@ -310,7 +311,7 @@ _BAD_BODIES: list[object] = [[], "text", None, _raw(extra=1), _raw(sandboxes={})
 _BAD_BODIES += [_raw(sandboxes=None), _raw(sandboxes=["sbx_1"])]
 _BAD_BODIES += [_raw(nonce=v) for v in ("", "n" * 65, "bad nonce", 1)]
 _BAD_BODIES += [_raw(instance=v) for v in ("", "i" * 65, "bad/id")]
-_BAD_BODIES += [_raw(seq=v) for v in (-1, True, 1.0, "1", 2**62 + 1)]
+_BAD_BODIES += [_raw(seq=v) for v in (0, -1, True, 1.0, "1", 2**62 + 1)]
 _BAD_BODIES += [_raw(final=v) for v in (1, "false", None)]
 _BAD_BODIES += [_raw(sandboxes=[_raw_entry(sandbox_id=v)]) for v in ("", 5, "a b", "s" * 65)]
 _BAD_BODIES += [_raw(sandboxes=[_raw_entry(denied=v)]) for v in ([], None)]
@@ -350,8 +351,8 @@ def test_non_json_nan_and_duplicate_keys_are_refused(body: bytes) -> None:
 
 def test_duplicate_keys_are_refused_even_when_the_rest_is_valid() -> None:
     top = _bytes(_raw())[:-1] + b',"seq":43}'
-    entry = b'{"sandbox_id":"sbx_1","allowed":1,"allowed":2,"dropped":0,"denied":{}}'
-    nested = _bytes(_raw())[:-3] + entry + b"]}"
+    entry = b'{"sandbox_id":"sbx_1","allowed":1,"allowed":2,"dropped":0,"denied":{},"lost":0}'
+    nested = _bytes(_raw())[:-2] + entry + b"]}"
     for body in (top, nested):
         with pytest.raises(ReportWireError):
             parse_report(body)

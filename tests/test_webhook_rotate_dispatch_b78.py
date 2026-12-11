@@ -335,7 +335,9 @@ def test_migration_0031_follows_the_current_head() -> None:
     revision = script.get_revision("0031")
 
     assert revision is not None and revision.down_revision == "0029"
-    assert script.get_heads() == ["0031"]
+    assert len(script.get_heads()) == 1
+    successor = script.get_revision("0032")
+    assert successor is not None and successor.down_revision == "0031"
 
 
 def test_the_route_is_in_the_openapi_document_with_its_answer_schema(app: FastAPI) -> None:

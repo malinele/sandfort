@@ -35,7 +35,7 @@
 <div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations" aria-current="page">Runbook</a><a href="/security">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a><a href="/sandbox-review-checklist">Sandbox review checklist</a></nav></div>
 <main id="main">
 <div class="frame"><div class="doc has-toc">
-<details class="toc"><summary>On this page</summary><ul><li><a href="#supported-topology">Supported topology</a></li><li><a href="#prerequisites">Prerequisites</a></li><li><a href="#node-preparation">Node preparation</a><ul><li><a href="#daemon-settings-beyond-node-setupsh">Daemon settings beyond node-setup.sh</a></li></ul></li><li><a href="#first-deploy">First deploy</a></li><li><a href="#recovering-a-lost-api-key-create-key">Recovering a lost API key: <code>create-key</code></a><ul><li><a href="#revoking-from-the-host-revoke-key">Revoking from the host: <code>revoke-key</code></a></li></ul></li><li><a href="#backup">Backup</a></li><li><a href="#restore">Restore</a></li><li><a href="#backup-and-restore-of-node-data">Backup and restore of node data</a></li><li><a href="#upgrade-and-rollback">Upgrade and rollback</a></li><li><a href="#monitoring-and-alerting">Monitoring and alerting</a><ul><li><a href="#metrics-the-server-exports">Metrics the server exports</a></li><li><a href="#example-alert-rules">Example alert rules</a></li><li><a href="#what-to-watch-outside-metrics">What to watch outside metrics</a></li><li><a href="#keyed-audit-chain-and-the-export-head">Keyed audit chain and the export head</a></li><li><a href="#keeping-the-head-off-the-database-host-audit-heads">Keeping the head off the database host: <code>audit-heads</code></a></li><li><a href="#signing-the-audit-export">Signing the audit export</a></li><li><a href="#acknowledging-historical-audit-findings-audit-reanchor">Acknowledging historical audit findings: <code>audit-reanchor</code></a></li><li><a href="#audit-growth-and-archiving">Audit growth and archiving</a></li></ul></li><li><a href="#capacity-and-sizing">Capacity and sizing</a><ul><li><a href="#controls-that-cap-a-node">Controls that cap a node</a></li><li><a href="#measured-facts-that-exist">Measured facts that exist</a></li><li><a href="#a-method-to-size-a-node">A method to size a node</a></li></ul></li><li><a href="#scaling">Scaling</a><ul><li><a href="#docker-driver-threads-and-shutdown">Docker driver threads and shutdown</a></li></ul></li><li><a href="#multi-node">Multi-node</a><ul><li><a href="#cross-node-toolbox-routing">Cross-node toolbox routing</a></li></ul></li><li><a href="#egress-proxy">Egress proxy</a><ul><li><a href="#egress-in-jobs-mode-and-multi-node">Egress in jobs mode and multi-node</a></li><li><a href="#egress-proxy-limits">Egress proxy limits</a></li><li><a href="#egress-decision-counters">Egress decision counters</a></li><li><a href="#controlled-dns-the-sink">Controlled DNS: the sink</a></li><li><a href="#egress-rules-on-the-host-host-setupsh">Egress rules on the host: <code>host-setup.sh</code></a></li></ul></li><li><a href="#doctor-python--m-sandfortadmin_cli-doctor">Doctor: <code>python -m sandfort.admin_cli doctor</code></a></li><li><a href="#production-start-gate">Production start gate</a><ul><li><a href="#two-instances-or-a-dev-box-next-to-a-rig-on-one-docker-daemon">Two instances, or a dev box next to a rig, on one Docker daemon</a></li></ul></li><li><a href="#operator-policy-settings">Operator policy settings</a><ul><li><a href="#fault-injection-test-hook">Fault injection test hook</a></li></ul></li><li><a href="#release-page">Release page</a></li><li><a href="#scim-provisioning">SCIM provisioning</a><ul><li><a href="#mint-and-revoke-the-scim-token">Mint and revoke the SCIM token</a></li><li><a href="#identity-provider-configuration">Identity provider configuration</a></li><li><a href="#what-is-supported">What is supported</a></li><li><a href="#deactivation">Deactivation</a></li></ul></li><li><a href="#behind-a-tls-terminating-proxy">Behind a TLS-terminating proxy</a><ul><li><a href="#edge-transport-policy">Edge transport policy</a></li></ul></li><li><a href="#client-facing-errors">Client-facing errors</a><ul><li><a href="#codes-and-statuses">Codes and statuses</a></li><li><a href="#exec-stop-reasons">Exec stop reasons</a></li><li><a href="#sandbox-error_code-values">Sandbox <code>error_code</code> values</a></li><li><a href="#sandbox-stop_cause-values">Sandbox <code>stop_cause</code> values</a></li><li><a href="#the-sandboxfailed-audit-row">The <code>sandbox.failed</code> audit row</a></li><li><a href="#find-a-request-in-the-server-logs">Find a request in the server logs</a></li></ul></li><li><a href="#snapshot-export">Snapshot export</a></li><li><a href="#volume-export-and-restore">Volume export and restore</a><ul><li><a href="#examples">Examples</a></li><li><a href="#semantics">Semantics</a></li><li><a href="#archive-policy-on-restore">Archive policy on restore</a></li><li><a href="#export-notes-and-failures">Export notes and failures</a></li></ul></li><li><a href="#status-notice">Status notice</a><ul><li><a href="#deploy-notice-practice">Deploy notice practice</a></li></ul></li><li><a href="#web-console">Web console</a></li><li><a href="#where-to-look">Where to look</a></li><li><a href="#mcp-server">MCP server</a></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#supported-topology">Supported topology</a></li><li><a href="#prerequisites">Prerequisites</a></li><li><a href="#node-preparation">Node preparation</a><ul><li><a href="#daemon-settings-beyond-node-setupsh">Daemon settings beyond node-setup.sh</a></li></ul></li><li><a href="#first-deploy">First deploy</a></li><li><a href="#recovering-a-lost-api-key-create-key">Recovering a lost API key: <code>create-key</code></a><ul><li><a href="#revoking-from-the-host-revoke-key">Revoking from the host: <code>revoke-key</code></a></li></ul></li><li><a href="#backup">Backup</a></li><li><a href="#restore">Restore</a></li><li><a href="#backup-and-restore-of-node-data">Backup and restore of node data</a></li><li><a href="#upgrade-and-rollback">Upgrade and rollback</a></li><li><a href="#monitoring-and-alerting">Monitoring and alerting</a><ul><li><a href="#metrics-the-server-exports">Metrics the server exports</a></li><li><a href="#example-alert-rules">Example alert rules</a></li><li><a href="#what-to-watch-outside-metrics">What to watch outside metrics</a></li><li><a href="#keyed-audit-chain-and-the-export-head">Keyed audit chain and the export head</a></li><li><a href="#keeping-the-head-off-the-database-host-audit-heads">Keeping the head off the database host: <code>audit-heads</code></a></li><li><a href="#signing-the-audit-export">Signing the audit export</a></li><li><a href="#acknowledging-historical-audit-findings-audit-reanchor">Acknowledging historical audit findings: <code>audit-reanchor</code></a></li><li><a href="#audit-growth-and-archiving">Audit growth and archiving</a></li></ul></li><li><a href="#capacity-and-sizing">Capacity and sizing</a><ul><li><a href="#controls-that-cap-a-node">Controls that cap a node</a></li><li><a href="#measured-facts-that-exist">Measured facts that exist</a></li><li><a href="#a-method-to-size-a-node">A method to size a node</a></li></ul></li><li><a href="#scaling">Scaling</a><ul><li><a href="#docker-driver-threads-and-shutdown">Docker driver threads and shutdown</a></li></ul></li><li><a href="#multi-node">Multi-node</a><ul><li><a href="#cross-node-toolbox-routing">Cross-node toolbox routing</a></li></ul></li><li><a href="#egress-proxy">Egress proxy</a><ul><li><a href="#egress-in-jobs-mode-and-multi-node">Egress in jobs mode and multi-node</a></li><li><a href="#egress-proxy-limits">Egress proxy limits</a></li><li><a href="#egress-decision-counters">Egress decision counters</a></li><li><a href="#egress-traffic-summaries">Egress traffic summaries</a></li><li><a href="#controlled-dns-the-sink">Controlled DNS: the sink</a></li><li><a href="#egress-rules-on-the-host-host-setupsh">Egress rules on the host: <code>host-setup.sh</code></a></li></ul></li><li><a href="#doctor-python--m-sandfortadmin_cli-doctor">Doctor: <code>python -m sandfort.admin_cli doctor</code></a></li><li><a href="#production-start-gate">Production start gate</a><ul><li><a href="#two-instances-or-a-dev-box-next-to-a-rig-on-one-docker-daemon">Two instances, or a dev box next to a rig, on one Docker daemon</a></li></ul></li><li><a href="#operator-policy-settings">Operator policy settings</a><ul><li><a href="#fault-injection-test-hook">Fault injection test hook</a></li></ul></li><li><a href="#release-page">Release page</a></li><li><a href="#scim-provisioning">SCIM provisioning</a><ul><li><a href="#mint-and-revoke-the-scim-token">Mint and revoke the SCIM token</a></li><li><a href="#identity-provider-configuration">Identity provider configuration</a></li><li><a href="#what-is-supported">What is supported</a></li><li><a href="#deactivation">Deactivation</a></li></ul></li><li><a href="#behind-a-tls-terminating-proxy">Behind a TLS-terminating proxy</a><ul><li><a href="#edge-transport-policy">Edge transport policy</a></li></ul></li><li><a href="#client-facing-errors">Client-facing errors</a><ul><li><a href="#codes-and-statuses">Codes and statuses</a></li><li><a href="#exec-stop-reasons">Exec stop reasons</a></li><li><a href="#sandbox-error_code-values">Sandbox <code>error_code</code> values</a></li><li><a href="#sandbox-stop_cause-values">Sandbox <code>stop_cause</code> values</a></li><li><a href="#the-sandboxfailed-audit-row">The <code>sandbox.failed</code> audit row</a></li><li><a href="#find-a-request-in-the-server-logs">Find a request in the server logs</a></li></ul></li><li><a href="#snapshot-export">Snapshot export</a></li><li><a href="#volume-export-and-restore">Volume export and restore</a><ul><li><a href="#examples">Examples</a></li><li><a href="#semantics">Semantics</a></li><li><a href="#archive-policy-on-restore">Archive policy on restore</a></li><li><a href="#export-notes-and-failures">Export notes and failures</a></li></ul></li><li><a href="#status-notice">Status notice</a><ul><li><a href="#deploy-notice-practice">Deploy notice practice</a></li></ul></li><li><a href="#web-console">Web console</a></li><li><a href="#where-to-look">Where to look</a></li><li><a href="#mcp-server">MCP server</a></li></ul></details>
 <article class="prose">
 <h1 id="operations-runbook">Operations runbook<a class="anchor" href="#operations-runbook" aria-label="Link to section: Operations runbook">#</a></h1>
 <p>This runbook covers two deployments: Kubernetes (the kit in <code>deploy/k8s/</code>) and docker compose
@@ -154,7 +154,9 @@ kubectl -n sandfort create secret generic sandfort-secrets \
 to start without it. <code>SANDFORT_AUDIT_CHAIN_KEY</code> is the HMAC key of the audit chain. Without
 <code>SANDFORT_AUDIT_CHAIN_KEY</code> the pod refuses to start in <code>prod</code>, unless
 <code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code> accepts an unkeyed chain (&quot;Audit chain key&quot;).
-Keep it stable: <code>audit-verify</code> recomputes keyed rows with the configured key. The prod settings (<code>SANDFORT_ENVIRONMENT=prod</code>, isolation tiers, seccomp
+An audit row written without the key keeps only the byte length of <code>command</code>, <code>code</code> and <code>args</code>,
+so it does not show which command ran.
+Keep the key stable: <code>audit-verify</code> recomputes keyed rows with the configured key. The prod settings (<code>SANDFORT_ENVIRONMENT=prod</code>, isolation tiers, seccomp
 path, disk quota, node capacity) are in <code>deploy/k8s/configmap.yaml</code>; its comments say which
 &quot;Production start gate&quot; findings the kit leaves for you to decide (root on runc, build runtime).</p>
 <p>Keep the pepper stable: changing it invalidates every issued API key.</p>
@@ -513,6 +515,26 @@ Migrations are a deliberate step before the rollout.</li>
 synchronous driver (the image carries <code>psycopg</code> for this), prints <code>database upgraded to head</code>
 on stderr and exits non-zero on failure. <code>sandfort-admin</code> is not installed as a console script
 (<code>pyproject.toml</code> defines only <code>sandfort-server</code>).</p>
+<p>Start check: <code>sandfort-server</code> compares the database revision with the head of the migration
+scripts in the package once, before it builds the application (<code>src/sandfort/schema_check.py</code>).
+The factory behind <code>uvicorn --factory</code> does not run it. With <code>SANDFORT_ENVIRONMENT</code> set to <code>prod</code>
+a database that is behind the head, at a revision the server does not know, or without an
+<code>alembic_version</code> table stops the start with one <code>error:</code> line and exit code 2. The line names
+the stored and the expected revision, or only the expected one when there is no
+<code>alembic_version</code> table. For a database that is behind or never migrated the line names the fix, run
+<code>alembic upgrade head</code> (or <code>python -m sandfort.admin_cli migrate</code>) and start again. An unknown
+revision means the image is older than the database, so start the matching image or restore the
+pre-upgrade dump. In any other environment the same text is logged as one warning and the start
+goes on. A database that cannot be reached is not decided here: the start logs one warning and
+<code>/readyz</code> reports the database as before. The check connects with a 3 second timeout. An
+in-memory SQLite database is not checked.</p>
+<p>Where the egress summary closer runs (role <code>all</code> or <code>worker</code>) or the report route is on
+(<code>SANDFORT_EGRESS_REPORT_ROUTE_ENABLED</code> with <code>SANDFORT_EGRESS_SECRET</code>), the check also looks for
+the <code>loss_intervals</code> column of <code>egress_reporters</code>. Migration <code>0032</code> was edited in place in round
+122, so a development database migrated by the earlier <code>0032</code> is at the head without that column.
+In <code>prod</code> the start stops with a line that says so. The fix is <code>alembic downgrade 0031</code>, then
+<code>alembic upgrade head</code>. The downgrade drops the three egress summary tables and the counts in
+them.</p>
 <p>Upgrade, Kubernetes kit:</p>
 <ol>
 <li><p>Write the deploy notice and wait at least two minutes before the restart, so partners who
@@ -555,20 +577,23 @@ start; read its log for <code>alembic</code> errors before you trust it.</p>
 <ul>
 <li>Migrations are forward-only. Each revision file defines a <code>downgrade()</code>, but downgrades are
 not part of the supported procedure. The supported rollback is a restore. The one exception
-is a run of <code>alembic downgrade</code> with the new image before you go back (see <code>0031</code> below).</li>
+is a run of <code>alembic downgrade</code> with the new image before you go back (see <code>0031</code> and <code>0032</code>
+below).</li>
 <li>Procedure: scale the Deployment to zero; restore the pre-upgrade dump into an empty database
 (steps 1 and 2 of &quot;Restore&quot;); re-apply the previous image tag; scale back to one replica.
 This is downtime, and every change made after the dump is lost, including the sandbox
 records. Read the warning under &quot;Restore&quot;: sandboxes created after the dump are deleted
 from the node after the grace period.</li>
-<li>Running an old server against a newer schema is not supported. The server does not check
-the schema revision itself. With the compose file, or <code>docker run</code> of the image without a
-command, the image runs <code>alembic upgrade head &amp;&amp; exec sandfort-server</code> (<code>deploy/Dockerfile</code>),
+<li>Running an old server against a newer schema is not supported. In <code>prod</code>, <code>sandfort-server</code>
+refuses to start on a revision it does not know (see &quot;Start check&quot; above). That holds
+for an image from release <code>0.1.0b98</code>, which added the check, or later. With the compose file,
+or <code>docker run</code> of the image without a command, the image runs <code>alembic upgrade head &amp;&amp; exec sandfort-server</code> (<code>deploy/Dockerfile</code>),
 so an old image on a database at a revision it does not have stops in alembic with
 <code>Can&#x27;t locate revision identified by</code>, never starts the server, and <code>restart: unless-stopped</code>
 (<code>deploy/compose.prod.yml</code>) loops. The Kubernetes kit overrides the command
-(<code>deploy/k8s/api.yaml</code>), so there an old image starts and its behavior against columns or
-tables it does not know is undefined. Never roll back by only re-applying the old tag after
+(<code>deploy/k8s/api.yaml</code>), so there an image from before the start check starts and its behavior
+against columns or tables it does not know is undefined. A newer image in <code>prod</code> stops at the
+start check instead. Never roll back by only re-applying the old tag after
 the migration has run: restore the dump, or downgrade first.</li>
 <li>If the migration itself fails, do not start the new image. Read the error, check the
 revision in the <code>alembic_version</code> table, and restore the dump if the schema is in doubt.</li>
@@ -599,6 +624,29 @@ re-applying the old tag (<code>redeploy-beta.sh rollback</code>) does not bring 
 pre-upgrade dump, or run <code>alembic downgrade 0029</code> with the new image while it is still running,
 then re-apply the old tag. The downgrade drops both columns, so any open rotation window is lost
 (<code>src/sandfort/migrations/versions/r0031_webhook_secret_rotation.py</code>).</p>
+<p>Revision <code>0032</code> (release <code>0.1.0b98</code>) creates three tables for the egress traffic summaries:
+<code>egress_reporters</code>, <code>egress_summary_buckets</code> and <code>egress_summary_state</code>, with their indexes, and
+seeds one row in <code>egress_summary_state</code> (both watermarks at the epoch). It adds no column to an
+existing table and moves no data
+(<code>src/sandfort/migrations/versions/r0032_egress_summary.py</code>). An image of <code>0.1.0b97</code> or older
+cannot start on a database at <code>0032</code> under the image command: <code>alembic upgrade head</code> stops with
+<code>Can&#x27;t locate revision identified by &#x27;0032&#x27;</code>, the server never starts, and
+<code>restart: unless-stopped</code> loops. So only re-applying the old tag (<code>redeploy-beta.sh rollback</code>)
+does not bring it back, because that script retags the previous images and recreates the
+containers and runs no migration. The ways back are:</p>
+<ul>
+<li>Run <code>docker exec sandfort-api-1 alembic downgrade 0031</code> in the still running new api container
+(the container name is the one of the beta compose project, use your own name elsewhere), then
+run <code>redeploy-beta.sh rollback</code> straight away. If the container restarts in between, its
+command upgrades to <code>0032</code> again.</li>
+<li>Or restore the pre-upgrade dump, with the loss described under &quot;Restore&quot;.</li>
+</ul>
+<p>The downgrade drops the three tables. Counts that were not yet written into an audit row are
+gone, and so are the stored loss intervals. With the report route and the proxy interval off,
+which is the default, the tables hold only the state row. After the downgrade and before the old
+image runs, the new closer logs <code>egress-summary-closer pass failed</code> once a minute. A
+<code>sandbox.egress_summary</code> audit row that was already written stays in <code>audit_events</code>, and the
+audit chain stays valid, because the downgrade touches no audit row.</p>
 <h2 id="monitoring-and-alerting">Monitoring and alerting<a class="anchor" href="#monitoring-and-alerting" aria-label="Link to section: Monitoring and alerting">#</a></h2>
 <h3 id="metrics-the-server-exports">Metrics the server exports<a class="anchor" href="#metrics-the-server-exports" aria-label="Link to section: Metrics the server exports">#</a></h3>
 <p><code>GET /metrics</code> on the api (Prometheus text format; with <code>SANDFORT_METRICS_TOKEN</code> set, the
@@ -612,8 +660,8 @@ several processes scrape each one.</p>
 <div class="tbl-wrap" role="region" aria-label="Table: Metrics the server exports" tabindex="0"><table><thead><tr><th scope="col">Metric</th><th scope="col">Type</th><th scope="col">Labels</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>sandfort_http_requests_total</code></td><td>counter</td><td><code>method</code>, <code>route</code>, <code>status</code></td><td>HTTP requests served. <code>route</code> is the route template, so <code>/readyz</code> appears as <code>route=&quot;/readyz&quot;</code>.</td></tr><tr><td><code>sandfort_http_request_seconds</code></td><td>histogram</td><td><code>method</code>, <code>route</code></td><td>HTTP request duration.</td></tr><tr><td><code>sandfort_sandbox_creates_total</code></td><td>counter</td><td><code>outcome</code> (<code>ok</code>, <code>error</code>, <code>cancelled</code>)</td><td>Driver create calls (sandbox provisioning attempts).</td></tr><tr><td><code>sandfort_jobs_processed_total</code></td><td>counter</td><td><code>kind</code>, <code>outcome</code></td><td>Job handler executions.</td></tr><tr><td><code>sandfort_jobs_queue_depth</code></td><td>gauge</td><td>none</td><td>Jobs in the <code>queued</code> state, sampled at scrape time. Stays 0 while lifecycle commands run inline (the kit&#x27;s default).</td></tr><tr><td><code>sandfort_driver_calls_total</code></td><td>counter</td><td><code>operation</code>, <code>outcome</code></td><td>Driver calls by operation.</td></tr><tr><td><code>sandfort_driver_call_seconds</code></td><td>histogram</td><td><code>operation</code></td><td>Driver call duration.</td></tr><tr><td><code>sandfort_webhook_deliveries_total</code></td><td>counter</td><td><code>outcome</code> (<code>delivered</code>, <code>retrying</code>, <code>failed</code>, <code>disabled</code>)</td><td>Delivery states the dispatcher records.</td></tr></tbody></table></div>
 <p>Not exported: sandbox counts by state, node capacity, Docker thread-lane saturation (see
 &quot;Docker driver threads and shutdown&quot;), node heartbeats, audit-chain health and disk usage.</p>
-<p>The egress proxy is a separate process with its own two counters and an optional loopback
-listener; see &quot;Egress decision counters&quot;.</p>
+<p>The egress proxy is a separate process with its own counters and an optional loopback
+listener; see &quot;Egress decision counters&quot; and, for the report series, &quot;Egress traffic summaries&quot;.</p>
 <h3 id="example-alert-rules">Example alert rules<a class="anchor" href="#example-alert-rules" aria-label="Link to section: Example alert rules">#</a></h3>
 <p><code>deploy/k8s/prometheusrule.yaml</code> ships six example alerts for the Prometheus Operator; it
 is in <code>kustomization.yaml</code>, so remove it there if the CRD is not installed. Thresholds are
@@ -1381,7 +1429,175 @@ or the admission time cap, all before any answer was sent. A client that closes 
 gets the deny log line it always got. An error after a tunnel opened is not counted again,
 because the tunnel was already counted as <code>allow</code>.</p>
 <p>No label carries a sandbox id, org id, host name or address. The deny log line names the sandbox;
-the counters do not. Proxy decisions are not audit rows.</p>
+the counters do not. The counters are node-wide and are not audit rows. The per-sandbox part of
+the same decisions can reach the audit log as <code>sandbox.egress_summary</code> rows, see &quot;Egress traffic
+summaries&quot; below.</p>
+<h3 id="egress-traffic-summaries">Egress traffic summaries<a class="anchor" href="#egress-traffic-summaries" aria-label="Link to section: Egress traffic summaries">#</a></h3>
+<p>This is in release <code>0.1.0b98</code> (tag <code>v0.1.0-beta.98</code>, backlog B5, round 120). It is off until an
+operator sets it up: the report route is not mounted unless <code>SANDFORT_EGRESS_REPORT_ROUTE_ENABLED</code>
+and <code>SANDFORT_EGRESS_SECRET</code> are both set, and the proxy sends nothing while
+<code>SANDFORT_EGRESS_REPORT_S</code> is <code>0</code>. No file under <code>deploy/</code> sets these variables, so a deployment
+from those files runs with it off. It has not been turned on and checked on a live deployment
+(phase 6 in <code>docs/egress-v2-design.md</code>). What a row means is in
+<code>docs/governance.md</code>, Egress traffic summaries. This section is about running it.</p>
+<p>The proxy counts its decisions per sandbox and sends them every <code>SANDFORT_EGRESS_REPORT_S</code>
+seconds to <code>POST /internal/egress/v1/reports</code> on its policy URL. The api adds them to buckets in
+three tables (<code>egress_summary_buckets</code>, <code>egress_reporters</code>, <code>egress_summary_state</code>, migration
+<code>0032</code>). A closer writes one <code>sandbox.egress_summary</code> audit row per bucket after its window ends.
+Everything is off by default.</p>
+<div class="tbl-wrap" role="region" aria-label="Table: Egress traffic summaries" tabindex="0"><table><thead><tr><th scope="col">Variable</th><th scope="col">Where</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>SANDFORT_EGRESS_REPORT_ROUTE_ENABLED</code></td><td>api</td><td>off</td><td>Mounts the report route. The route is mounted only when <code>SANDFORT_EGRESS_SECRET</code> is set too. Set it on exactly the api instances the proxy&#x27;s policy URL points at, as for the policy route.</td></tr><tr><td><code>SANDFORT_EGRESS_SUMMARY_WINDOW_S</code></td><td>api and worker</td><td><code>3600</code></td><td>Window size, 900, 1800 or 3600. Any other value stops the process at startup. Use the same value on every process.</td></tr><tr><td><code>SANDFORT_EGRESS_REPORT_S</code></td><td>proxy</td><td><code>0</code></td><td>Report interval. <code>0</code> sends nothing. Otherwise 10 to 300. A value above <code>0</code> without <code>SANDFORT_EGRESS_POLICY_URL</code> stops the proxy at startup with exit code 2.</td></tr><tr><td><code>SANDFORT_EGRESS_REPORT_TIMEOUT_S</code></td><td>proxy</td><td><code>10</code></td><td>1 to 30. The report timeout bounds the whole send and the capped read of the answer together, not each socket operation, so an answer dripped a byte at a time ends at the timeout and the body is sent again. It also bounds the whole report part of the proxy stop.</td></tr></tbody></table></div>
+<p>The report route is not in the OpenAPI spec. Reports are signed with the same
+<code>SANDFORT_EGRESS_SECRET</code> as the egress tokens. Whoever holds that secret can send reports for any
+sandbox (<code>docs/security.md</code>, Egress traffic summary reports).</p>
+<p>Upgrade order:</p>
+<ol>
+<li>Migrate to <code>0032</code> before a worker of this version starts. Under the image command the
+container does this itself, because <code>alembic upgrade head</code> runs before <code>sandfort-server</code>
+(<code>deploy/Dockerfile</code>). Where the command is overridden, as in the Kubernetes kit, run the
+migration step of &quot;Upgrade and rollback&quot; first. In <code>prod</code>, <code>sandfort-server</code> refuses to start
+on a database that is behind the head (see &quot;Start check&quot;), so a missed migration stops the
+start there. The closer log line below is what shows it elsewhere.</li>
+<li>Upgrade the api and worker processes. The closer starts in every process of role <code>all</code> or
+<code>worker</code> (never the <code>api</code> role), with no flag. With no report ever received, a pass writes
+no audit row and no log line, but it still updates the watermark row, clears loss intervals
+and prunes reporter records, so it takes short write transactions every minute (on SQLite
+the write lock a few times).</li>
+<li>Set <code>SANDFORT_EGRESS_REPORT_ROUTE_ENABLED</code>.</li>
+<li>Upgrade the proxies and set <code>SANDFORT_EGRESS_REPORT_S</code>.</li>
+</ol>
+<p>A missed migration shows in the closer&#x27;s log. On a database without the three tables every
+closer pass fails and logs <code>egress-summary-closer pass failed</code> with a traceback once a minute
+per worker process. That line is the sign. The other workers go on.</p>
+<p>A proxy that is ahead of the api keeps its counts and resends until the route answers, with no
+limit on the number of resends. Its queue is bounded, so a long wait ends in <code>lost</code> counts
+(below). Buckets wait until a process that runs workers closes them, so a late worker upgrade
+delays rows and loses nothing.</p>
+<p>Downgrade: the downgrade of migration <code>0032</code> drops the three tables. Buckets that were not yet
+written are gone, and so are the stored loss intervals. Wait at least 12 minutes after the last
+report and check that the closer has written its rows first, or accept the gap. An api from
+before this release does not answer the route with a signed answer. The proxy treats that as a
+failed send, keeps its counts and resends. When its queue is full it reports the overflow as
+<code>lost</code> once contact exists again. An old image on a database that is still at <code>0032</code> stops in
+alembic under the image command, see &quot;Upgrade and rollback&quot;.</p>
+<p>What the api does with a report:</p>
+<ul>
+<li>It accepts a request only with a valid <code>X-Sandfort-Egress-Auth</code> header, whose time is within
+30 seconds of the api clock, and it checks the MAC before it reads the body. The window is 30
+seconds, the same as for the policy route. A header is accepted once per api process, and a
+replay to the same process inside the next 65 seconds gets an unsigned 401. The remembered
+headers are an LRU of 65536 per api process, so a restart forgets them. A copy that reaches
+another api replica inside the freshness window is accepted there once and is classified as
+a resend or a lower sequence number, so it counts nothing and marks nothing.</li>
+<li>At most 16 bodies are read at once and at most 4 are applied at once per api process. A body
+over 256 KiB gets 413, and a read that stalls for 10 seconds gets 408. A database lock wait on
+Postgres ends after 2 seconds.</li>
+<li>Only the ack (200) and the reject (422) are signed. The answers with no signature are 404
+(the route is not mounted), 401 (header, replay, body hash or freshness), 408, 413, 500 and
+503 (no free place, a lock timeout or a database error). The proxy treats an unsigned answer
+as a failed send and resends the same body, without a limit. A signed ack means applied, or
+already applied, or a conflict when it carries <code>conflict</code> true. A signed
+<code>{&quot;rejected&quot;: true}</code> with status 422 means the api will not take that body.</li>
+<li>After a conflict the proxy reports the body&#x27;s decisions as <code>lost</code> under each sandbox. After a
+reject it reports them as unattributed: they are in no row&#x27;s <code>lost</code>, and the rows of that
+window are marked incomplete through the proxy&#x27;s loss interval.</li>
+<li>The report path is exempt from the text guard&#x27;s body read (<code>UNREAD_PATH</code> in
+<code>src/sandfort/api/middleware/body_limit.py</code>), because the route checks the MAC first. The body
+size limit still counts its bytes.</li>
+<li>A report is placed by the end of its tally on the api&#x27;s clock, and the closer reads the
+database clock. Keep NTP running on every api, worker and database host. An honest resend that
+lands on an api process whose clock is tens of seconds off becomes a conflict, and that marks
+rows as incomplete. Replicas whose clocks differ by more than a few seconds can also turn a
+late replay into a conflict that marks rows incomplete.</li>
+</ul>
+<p>The api writes at most one line a minute for each of these, with a total and up to 20 names:
+<code>egress report requests refused</code>, <code>egress report sandbox ids ignored</code>, <code>egress report bodies refused after the MAC check</code> and <code>egress report losses stored</code>. The first counts every
+unsigned answer, 503, 408 and 413 included. A steady stream of it can mean a secret mismatch, a
+clock more than 30 seconds off, an unwanted sender on the private network, or busy places. The ignored ids are sandboxes that are unknown, have no allowlist or were deleted more
+than 24 hours ago.</p>
+<p>The closer (<code>src/sandfort/workers/egress_summary.py</code>) runs every 60 seconds in every process
+that runs workers. It closes a window 605 seconds after its end on the database clock, so rows
+appear 10 to 12 minutes after a window ends, and only where a worker runs. Several workers are
+safe: the watermarks move under a window lock (an advisory lock on Postgres, a <code>BEGIN IMMEDIATE</code>
+transaction on SQLite). It writes batches of at most 50 buckets per organization and window, in
+one transaction with the delete of the same buckets. It clears loss intervals that are behind the
+last written window, and deletes reporter records unseen for 7 days. It makes no driver call.</p>
+<p>Closer log lines to watch:</p>
+<ul>
+<li><code>egress summary watermarks not moved (window lock busy)</code> with the lag: another process holds
+the lock. One line is normal. A line every minute means the lock is stuck.</li>
+<li><code>egress summary watermarks ... and not read (database busy)</code>: SQLite was busy. The pass ends
+and the next pass reads again.</li>
+<li><code>egress summary written_through ... lags closed_through ...</code>: a batch keeps failing for the
+named organization and window, and every loss interval waits for it. Look for the line
+<code>egress summary batch failed for org ...</code> with its traceback. The buckets stay and the next
+pass writes each row once.</li>
+<li><code>egress summary: ... reporter rows exist (more than 4096)</code>: every proxy process start makes one
+reporter record, and records go 7 days after the last report. Many records mean proxy
+processes that restart often.</li>
+<li><code>egress summary window ... instance ... rows=N</code>: information, once per pass, window and proxy
+instance.</li>
+<li><code>egress-summary-closer pass failed</code> with a traceback: a pass failed entirely. On a database
+without the three tables it comes once a minute per worker process and means a missed
+migration.</li>
+</ul>
+<p>A change of <code>SANDFORT_EGRESS_SUMMARY_WINDOW_S</code> takes effect on restart. Buckets stored under the
+old size close with their own bounds, so for one old window rows of both sizes can exist for a
+sandbox. A per-sandbox loss mark reaches every bucket of the sandbox, of either size, that
+exists when the loss is stored and ends after its origin. A bucket of the new size made later
+for the same period is not marked by it, so for one old window a row of one size can be
+incomplete while the overlapping row of the other size is complete (unless the proxy&#x27;s loss
+interval marks it). A sandbox with no bucket at that time gets no mark.</p>
+<p>Proxy side:</p>
+<ul>
+<li>The proxy keeps at most 65536 sandboxes in its tally. A sandbox pushed out is counted once as
+an unattributed loss. The waiting queue and the lost ledger hold at most 65536 entries each.
+An overflow discards the oldest waiting body into the ledger, and the ledger goes out as
+<code>lost</code> once contact exists.</li>
+<li>Three signed rejects in a row start a reject state. Each sealed tally then goes to the ledger,
+and one probe goes out every 300 seconds until one is acknowledged. A signed conflict starts a
+new proxy instance id at sequence number 1. The lost metric counts a decision once: a body
+that already carries lost counts adds nothing more when it is rejected, conflicted or
+discarded.</li>
+<li>The proxy stops on SIGTERM or SIGINT, with or without reports. It closes the listener, waits
+up to 2 seconds for the connections that are not relaying yet, and cuts those that were not
+answered by then. Then it sends the lost ledger, the waiting bodies and a final report within
+<code>SANDFORT_EGRESS_REPORT_TIMEOUT_S</code>. Then it cancels tunnels and handlers still open and
+waits at most 0.4 seconds for them. It aborts the sockets of every handler that has still
+not ended (a peer that stopped reading can otherwise hold a socket open, and data that peer
+has not taken is dropped), closes the proxy and waits at most 0.1 seconds for the listener.
+The process then exits with code 0. A second signal during the stop does nothing.</li>
+<li>The final report says <code>final</code> only when every earlier body was acknowledged, no handler had
+to be cut in the first wait, and no decision was counted after the tally was sealed for the
+stop. A signed reject or a conflict during the stop ends the report stop with no <code>final</code>. A
+fault in the report stop is logged with its traceback and means no <code>final</code>, and the cutting
+and closing still run.</li>
+<li>The stop needs a grace period of at least 2 seconds plus the report timeout plus 1 second:
+13 seconds with the default timeout, 33 seconds at the largest. Docker&#x27;s default stop timeout
+of 10 seconds is too short, so set <code>stop_grace_period</code> to at least 2 +
+<code>SANDFORT_EGRESS_REPORT_TIMEOUT_S</code> + 1 seconds in Compose (<code>15s</code> or more with the default
+timeout). The Kubernetes default <code>terminationGracePeriodSeconds</code> of 30 covers the default
+timeout. 33 seconds is above it, so raise it when you set the timeout above 27. The kits in
+<code>deploy/</code> have no proxy manifest, so set the grace period where you run the proxy.</li>
+<li>A proxy that is killed before its stop finishes loses what it had not delivered. A stop that
+sends no <code>final</code> looks unclean to the api, whatever the cause (a kill, a cut connection, a
+reject), and the first window of every proxy process first seen in the next 24 hours, on
+any node, is then marked incomplete by the successor rule. A connection left with an unfinished request when
+the stop begins is cut in the first wait, so any peer that can reach the proxy port can make a
+stop unclean this way (<code>docs/security.md</code>). It marks rows and never hides or changes a count.</li>
+<li>Open: a proxy host that is suspended for more than a day reports tally ages that are too small,
+so a tally can be placed in a later window than the one it was counted in.</li>
+</ul>
+<p>Proxy series on the proxy&#x27;s own <code>/metrics</code> (the listener is described in &quot;Egress decision
+counters&quot;):</p>
+<div class="tbl-wrap" role="region" aria-label="Table: Egress traffic summaries (2)" tabindex="0"><table><thead><tr><th scope="col">Metric</th><th scope="col">Type</th><th scope="col">Labels</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>sandfort_egress_report_sends_total</code></td><td>counter</td><td><code>result</code> (<code>acked</code>, <code>conflict</code>, <code>rejected</code>, <code>failed</code>)</td><td>Answers to report sends. <code>failed</code> is any answer that was not a verified ack, conflict or reject.</td></tr><tr><td><code>sandfort_egress_report_lost_decisions_total</code></td><td>counter</td><td>none</td><td>Decisions moved to the lost ledger.</td></tr><tr><td><code>sandfort_egress_report_queue_entries</code></td><td>gauge</td><td>none</td><td>Sandbox entries waiting to be reported.</td></tr><tr><td><code>sandfort_egress_report_reject_state</code></td><td>gauge</td><td>none</td><td>1 while the client only probes after rejected reports.</td></tr></tbody></table></div>
+<p>Useful alerts: <code>failed</code> or <code>rejected</code> growing, <code>report_queue_entries</code> close to 65536, and
+<code>report_reject_state</code> at 1.</p>
+<p>After a database restore the api&#x27;s reporter state goes back. A body from a proxy process the api
+no longer knows, with a sequence number above 1, is recorded as lost and not counted. A body
+that is behind the restored state is a conflict, and the proxy records it as <code>lost</code> and starts a
+new instance. The part of a loss older than 7 days marks nothing: a loss origin is moved to at
+most 7 days before the report. A body whose tally ended more than 6 days before it arrived is
+stored as lost and not counted.</p>
 <h3 id="controlled-dns-the-sink">Controlled DNS: the sink<a class="anchor" href="#controlled-dns-the-sink" aria-label="Link to section: Controlled DNS: the sink">#</a></h3>
 <p>A sandbox on <code>sf-egress-net</code> that shares the host&#x27;s network stack gets its names from Docker&#x27;s
 embedded resolver, which forwards to the host&#x27;s upstream servers, so a name can carry data out
@@ -1676,10 +1892,15 @@ works; remove the name and restart to recover them normally
 <p>For what a release is and how it is tagged, see <code>docs/release.md</code>.</p>
 <p>The maintainer&#x27;s docs site (deployed with the maintainer&#x27;s beta deploy script, which is not part of
 the public tree) is served from two Kubernetes
-ConfigMaps, because one ConfigMap is limited to 1 MiB: <code>sandfort-docs</code> holds the pages and
-assets, <code>sandfort-docs-spec</code> holds <code>openapi.json</code>. The <code>sandfort-docs</code> Deployment mounts both as
-one projected volume. The script creates or replaces both ConfigMaps and patches the Deployment
-volume once; later runs find it patched and change nothing.</p>
+ConfigMaps, because one ConfigMap is limited to 1 MiB: <code>sandfort-docs</code> holds the other pages and
+the assets, <code>sandfort-docs-spec</code> holds <code>openapi.json</code>, <code>guide.html</code> and <code>security.html</code> (the
+security page moved there in round 120 to leave room in the pages ConfigMap). The
+<code>sandfort-docs</code> Deployment mounts both as one projected volume, <code>sandfort-docs</code> first. When
+both hold the same key, the later source overwrites the earlier one (that is what the
+Kubernetes source does, <code>pkg/volume/projected/projected.go</code>, not something measured on the
+beta). So the script writes <code>sandfort-docs-spec</code> first, and a page that moves there is served
+from it while the old copy is still in <code>sandfort-docs</code>. Then it replaces <code>sandfort-docs</code> and
+patches the Deployment volume once; later runs find it patched and change nothing.</p>
 <h2 id="scim-provisioning">SCIM provisioning<a class="anchor" href="#scim-provisioning" aria-label="Link to section: SCIM provisioning">#</a></h2>
 <p>An identity provider (Okta, Microsoft Entra ID) can create, re-role and remove the members of
 one org through SCIM 2.0. Design and failure modes: <code>docs/scim-design.md</code>. SCIM is off by

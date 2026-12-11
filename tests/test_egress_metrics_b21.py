@@ -14,6 +14,7 @@ import pytest
 from sandfort.egress.admission import POLICY_UNAVAILABLE
 from sandfort.egress.metrics import (
     _BY_DETAIL,
+    B21_METRIC_NAMES,
     CAP_HITS_TOTAL,
     CAP_SCOPES,
     CLIENT_CLOSED_DETAIL,
@@ -22,6 +23,7 @@ from sandfort.egress.metrics import (
     EGRESS_METRIC_NAMES,
     POLICY_UNAVAILABLE_DETAIL,
     REASON_CLASSES,
+    REPORT_METRIC_NAMES,
     EgressMetrics,
     classify,
 )
@@ -35,6 +37,7 @@ MALFORMED_LABELS = {"decision": "deny", "status": "400", "reason_class": "malfor
 DENY_SITE = re.compile(r'Deny\((\d{3}), "[^"]*", f?"([^"]*)"')
 AUTH_SITE = re.compile(r'auth_required\("([^"]+)"\)')
 PLACEHOLDER = re.compile(r"\{[^}]*\}")
+META = re.compile(r"^# (HELP|TYPE) ")
 MIN_DENY_SITES = 31
 METHOD_DENY = Deny(405, "Method Not Allowed", "method is not CONNECT")
 DENY_LABELS = {"decision": "deny", "status": "405", "reason_class": "method"}
@@ -48,24 +51,62 @@ class _Raising:
         raise RuntimeError("boom")
 
 
-def test_the_catalog_is_exactly_the_three_egress_counters() -> None:
-    m = EgressMetrics()
+B21_SAMPLES = [
+    'sandfort_egress_decisions_total{decision="allow",reason_class="allowed",status="200"} 1.0',
+    'sandfort_egress_decisions_total{decision="deny",reason_class="method",status="405"} 1.0',
+    'sandfort_egress_http_denied_total{reason="http_path"} 1.0',
+]
+
+
+def _b21_lines(text: str) -> list[str]:
+    names = tuple(B21_METRIC_NAMES)
+    return [line for line in text.splitlines() if META.sub("", line).startswith(names)]
+
+
+def _traffic(m: EgressMetrics) -> None:
     m.allowed()
     m.denied(METHOD_DENY)
     m.http_denied("http_path")  # B13 round 116: refusals inside a terminated tunnel
 
+
+def test_the_catalog_is_the_three_egress_counters_and_the_b5_report_series() -> None:
+    """B5 phase 4 (round 120) adds the report series to the same registry; the three stay."""
+    m = EgressMetrics()
+    _traffic(m)
+
     text = m.render().decode()
 
-    assert EGRESS_METRIC_NAMES == {
+    assert B21_METRIC_NAMES == {
         "sandfort_egress_decisions_total",
         "sandfort_egress_connection_cap_hits_total",
         "sandfort_egress_http_denied_total",
     }
+    assert REPORT_METRIC_NAMES == {
+        "sandfort_egress_report_sends_total",
+        "sandfort_egress_report_lost_decisions_total",
+        "sandfort_egress_report_queue_entries",
+        "sandfort_egress_report_reject_state",
+    }
+    assert EGRESS_METRIC_NAMES == B21_METRIC_NAMES | REPORT_METRIC_NAMES
     assert set(re.findall(r"^# TYPE (\S+)", text, re.MULTILINE)) == EGRESS_METRIC_NAMES
     assert "_created" not in text
 
 
-def test_the_api_catalog_does_not_gain_the_egress_counters() -> None:
+def test_the_b21_series_are_unchanged_for_the_same_traffic() -> None:
+    m = EgressMetrics()
+    _traffic(m)
+    before = _b21_lines(m.render().decode())
+
+    m.report_sent("acked")
+    m.report_lost(5)
+    m.report_queue(7)
+    m.report_reject_state(True)
+
+    assert _b21_lines(m.render().decode()) == before
+    assert [line for line in before if not line.startswith("#")] == B21_SAMPLES
+
+
+def test_the_api_catalog_does_not_gain_the_egress_series() -> None:
     assert METRIC_NAMES.isdisjoint(EGRESS_METRIC_NAMES)
 
 

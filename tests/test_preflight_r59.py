@@ -219,6 +219,9 @@ def unprepared_host(monkeypatch: pytest.MonkeyPatch, environment: str = "prod") 
     started: list[Any] = []
     monkeypatch.setattr(server_main.uvicorn, "run", lambda app, **kwargs: started.append(app))
     monkeypatch.setattr(server_main, "build_app", lambda settings: started.append(settings))
+    # B225: the start-up schema check has its own tests (test_schema_check_b225_b252.py) and the
+    # default SQLite file does not exist here, so it is not what these tests check.
+    monkeypatch.setattr(server_main, "check_schema", lambda settings: None)
     return started
 
 

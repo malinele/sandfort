@@ -38,12 +38,14 @@ def test_the_credential_step_lives_in_auth_so_the_proxy_has_room_for_phase_1f() 
 
     The 380 pin above stays as it is; this one leaves phase 1f nine lines under it. Round 116
     (W3-N6) raised it by two, to 373, for the shared ``EgressMetrics`` that the bridge counts
-    into (an import, a parameter and a keyword), so seven lines are left under 380.
+    into (an import, a parameter and a keyword), so seven lines are left under 380. Round 120
+    (B5 phase 4) raised it by five, to 378, for the stop sequence (an import, the handler set, its
+    release and two docstring lines on reporting), the rest of it lives in ``stop_signal``.
     """
     assert callable(getattr(auth, "authenticate_connect", None))
     assert "authenticate_connect(" in _source(proxy)
     assert "note_legacy(" not in _source(proxy)
-    assert len(_source(proxy).splitlines()) <= 373
+    assert len(_source(proxy).splitlines()) <= 378
 
 
 def test_the_three_decision_calls_live_only_in_the_after_admission_module() -> None:

@@ -31,11 +31,11 @@ from sandfort.api.middleware.auth_failure_limit import install_auth_failure_limi
 from sandfort.api.middleware.body_limit import BodyLimitMiddleware
 from sandfort.api.middleware.rate_limit import install_exchange_rate_limit
 from sandfort.api.middleware.request_id import RequestIdMiddleware
+from sandfort.api.optional_routes import include_optional_routes
 from sandfort.api.routes import (
     api_keys,
     audit,
     console,
-    egress_policy,
     health,
     image_builds,
     jobs,
@@ -46,8 +46,6 @@ from sandfort.api.routes import (
     sandbox_preview,
     sandbox_resize,
     sandboxes,
-    scim,
-    scim_tokens,
     snapshots,
     sso,
     toolbox,
@@ -63,6 +61,7 @@ from sandfort.api.text_guard import TextGuardMiddleware
 from sandfort.api.wiring import (
     AUDIT_RETENTION_ATTR,
     AUTOSTOP_SCANNER_ATTR,
+    EGRESS_SUMMARY_CLOSER_ATTR,
     ENGINE_ATTR,
     GC_ATTR,
     JOB_RUNNER_ATTR,
@@ -253,6 +252,7 @@ def _start_workers(app: FastAPI, settings: Settings) -> list[_Worker]:
         (settings.metering_enabled, METERING_ATTR),
         (settings.audit_retention_days > 0, AUDIT_RETENTION_ATTR),
         (settings.node_heartbeat_enabled, NODE_REGISTRY_ATTR),
+        (True, EGRESS_SUMMARY_CLOSER_ATTR),  # no flag (decision 22): every process with workers
     )
     started: list[_Worker] = []
     for enabled, attr in candidates:
@@ -453,9 +453,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_keys.router)
     app.include_router(users.router)
     app.include_router(sso.router)  # the login: no authentication dependency
-    if resolved.egress_policy_route_enabled and resolved.egress_secret:
-        app.include_router(egress_policy.router)  # internal, MAC-authenticated, out of the spec
-    if resolved.scim_enabled:  # off by default: no SCIM or SCIM token route is mounted at all
-        app.include_router(scim_tokens.router)
-        app.include_router(scim.router)  # /scim/v2, SCIM bearer token only, out of the spec
+    include_optional_routes(app, resolved)  # egress policy and report, SCIM: off = not mounted
     return app

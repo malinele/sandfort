@@ -8,7 +8,11 @@ from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from sandfort.audit_signing import AUDIT_SIGNING_KEY_ENV, HeadSigner, signer_from_text
-from sandfort.config_parse import ENV_PREFIX, MAX_PORT
+from sandfort.config_parse import ENV_PREFIX, MAX_PORT, parse_boolean
+
+# The word lists moved to config_parse (B214); these are the same objects, kept importable here.
+from sandfort.config_parse import FALSE_WORDS as FALSE_WORDS
+from sandfort.config_parse import TRUE_WORDS as TRUE_WORDS
 
 MIN_SESSION_SECRET_CHARS = 32
 MIN_SESSION_TTL_S = 60
@@ -18,13 +22,18 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 NODE_INTERNAL_URL_PATTERN = re.compile(
     r"http://(?:[A-Za-z0-9][A-Za-z0-9_.-]*|\[[0-9A-Fa-f:.]+\]):(?P<port>[0-9]{1,5})"
 )
-TRUE_WORDS = ("1", "true", "yes", "on")
-FALSE_WORDS = ("0", "false", "no", "off")
 AUDIT_CHAIN_KEY_ENV = ENV_PREFIX + "AUDIT_CHAIN_KEY"
 AUDIT_CHAIN_ACCEPT_UNKEYED_ENV = ENV_PREFIX + "AUDIT_CHAIN_ACCEPT_UNKEYED"
 MIN_AUDIT_CHAIN_KEY_BYTES = 32
 METRICS_TOKEN_ENV = ENV_PREFIX + "METRICS_TOKEN"
 METRICS_TOKEN_PATTERN = re.compile(r"[\x21-\x7e]+")  # printable ASCII, no whitespace
+# Logged by Settings.from_env in prod without a chain key, acknowledged or not (preflight refuses
+# the unacknowledged start with its own message).
+UNKEYED_AUDIT_CHAIN_WARNING = (
+    f"{AUDIT_CHAIN_KEY_ENV} is unset: the audit chain is an unkeyed hash, so anyone who can write"
+    " the database can rewrite history consistently, and an audit row written without the key"
+    " keeps only the byte length of command, code and args"
+)
 SIGNING_WITHOUT_CHAIN_KEY = (
     f"{AUDIT_SIGNING_KEY_ENV} is set without {AUDIT_CHAIN_KEY_ENV}: signing needs the chain"
     f" key, so audit heads would not be signed; set {AUDIT_CHAIN_KEY_ENV} as well"
@@ -74,15 +83,7 @@ def audit_signer_of(text: str) -> HeadSigner | None:
 
 def audit_chain_accept_unkeyed_from(source: Mapping[str, str]) -> bool:
     """Whether verify accepts unkeyed rows next to keyed ones (default true)."""
-    raw = source.get(AUDIT_CHAIN_ACCEPT_UNKEYED_ENV)
-    if raw is None:
-        return True
-    lowered = raw.strip().lower()
-    if lowered in TRUE_WORDS:
-        return True
-    if lowered in FALSE_WORDS:
-        return False
-    raise ValueError(f"{AUDIT_CHAIN_ACCEPT_UNKEYED_ENV} must be a boolean, got {raw!r}")
+    return parse_boolean(source, "AUDIT_CHAIN_ACCEPT_UNKEYED", True)
 
 
 def _check_session_settings(

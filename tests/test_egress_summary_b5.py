@@ -2,8 +2,8 @@
 
 ``EgressTally`` counts decisions per sandbox, but only for a sandbox whose credential verified
 (``Seen.sandbox_id`` is ``"-"`` until then). The node-level classes stay out of it, the table is
-bounded by an LRU whose evicted counts move to ``dropped``, and the B21 counters keep their values
-because the tally forwards every decision to ``EgressMetrics`` unchanged. Nothing is sent anywhere.
+bounded by an LRU whose evicted counts move to ``unattributed_lost``, and the B21 counters keep
+their values because the tally forwards every decision to ``EgressMetrics`` unchanged.
 """
 
 import asyncio
@@ -65,6 +65,10 @@ def _counts(tally: EgressTally, sandbox_id: str) -> SandboxCounts:
     return tally.snapshot().sandboxes[sandbox_id]
 
 
+def _empty(snapshot: TallySnapshot) -> bool:
+    return snapshot.sandboxes == {} and snapshot.unattributed_lost == 0
+
+
 def test_an_allow_counts_for_the_verified_sandbox() -> None:
     tally = _tally()
 
@@ -95,7 +99,7 @@ def test_node_level_classes_are_never_per_sandbox(deny: Deny) -> None:
 
     tally.denied(deny, _seen("sbx_one"))  # even if a sandbox id were somehow set
 
-    assert tally.snapshot() == TallySnapshot(sandboxes={}, dropped=0)
+    assert _empty(tally.snapshot())
 
 
 def test_the_node_level_classes_match_the_design_table() -> None:
@@ -117,7 +121,7 @@ def test_nothing_counts_per_sandbox_before_the_credential_verified(deny: Deny) -
     tally.denied(deny, Seen())  # sandbox_id is "-"
     tally.dropped(Seen())
 
-    assert tally.snapshot() == TallySnapshot(sandboxes={}, dropped=0)
+    assert _empty(tally.snapshot())
 
 
 def test_a_drop_after_the_credential_counts_unless_a_tunnel_was_open() -> None:
@@ -149,7 +153,7 @@ def test_the_least_recently_counted_sandbox_is_evicted_into_dropped() -> None:
 
     snapshot = tally.snapshot()
     assert set(snapshot.sandboxes) == {"sbx_a", "sbx_c"}
-    assert snapshot.dropped == 1  # b's one decision
+    assert snapshot.unattributed_lost == 1  # b's one decision
 
 
 def test_an_eviction_moves_every_kind_of_decision_of_the_sandbox() -> None:
@@ -161,7 +165,7 @@ def test_an_eviction_moves_every_kind_of_decision_of_the_sandbox() -> None:
 
     tally.allowed(_seen("sbx_b"))
 
-    assert tally.snapshot().dropped == 4
+    assert tally.snapshot().unattributed_lost == 4
     assert set(tally.snapshot().sandboxes) == {"sbx_b"}
 
 
@@ -238,7 +242,8 @@ def test_a_failing_tally_does_not_change_the_b21_counters(
     tally.dropped(_seen("sbx_one"))
 
     assert tally.failures == 3
-    assert tally.snapshot() == TallySnapshot(sandboxes={}, dropped=0)
+    assert tally.snapshot().sandboxes == {}
+    assert tally.snapshot().unattributed_lost == 3  # each fault is one decision lost
     assert tally.metrics.value(DECISIONS_TOTAL, _label("allow", "200", "allowed")) == 1.0
     assert tally.metrics.value(DECISIONS_TOTAL, _label("deny", "403", "allowlist")) == 1.0
     assert tally.metrics.value(DECISIONS_TOTAL, _label("drop", "none", "connection_error")) == 1.0
@@ -379,7 +384,7 @@ async def test_through_the_proxy_a_refusal_before_any_credential_is_node_level_o
         await server.wait_closed()
 
     assert int(head.split()[1]) == 405
-    assert proxy.tally.snapshot() == TallySnapshot(sandboxes={}, dropped=0)
+    assert _empty(proxy.tally.snapshot())
     assert proxy.metrics.value(DECISIONS_TOTAL, _label("deny", "405", "method")) == 1.0
 
 

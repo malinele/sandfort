@@ -558,8 +558,10 @@ From version 0.1.1 the server has 16 tools: create, start, stop, list and delete
 download, `list_directory`, `stat_path`, `make_directory`, `delete_path`). Version 0.1.2 adds a
 17th, `get_sandbox_briefing`, which needs a `sandfort-sdk` that includes `sandfort_sdk.briefing`.
 Version 0.1.3 adds `report_sandbox_issue` and `list_sandbox_issues` (19 tools) and the
-`snapshot_only` option of `create_sandbox`. It needs `sandfort-sdk` 0.1.0b97 or newer, and the two
-issue tools need a server of `0.1.0b97` or newer.
+`snapshot_only` option of `create_sandbox`. It is in the source tree but not published on PyPI:
+the newest published version is 0.1.2 with 17 tools (registry read 2026-12-09), so
+`pip install sandfort-mcp` and `uvx sandfort-mcp` give 17 tools. Version 0.1.3 needs
+`sandfort-sdk` 0.1.0b97 or newer, and its two issue tools need a server of `0.1.0b97` or newer.
 What an agent needs to know:
 
 - `create_sandbox` takes the optional `auto_stop_minutes`, `auto_delete_minutes`, `labels`,
@@ -4164,10 +4166,11 @@ good. Previews of a public sandbox need no token, so for them only the sandbox s
   flood the chain; the repeats within that minute leave no row. Unknown, malformed, missing and
   wrong-secret keys are not audited, because no organization is known for them. In the details, `env`
   keeps only the variable names, and
-  `code`, `command`, `args`, `cmd` and `token` keep only a SHA-256 digest and the byte length
-  (the digests are unsalted, so a short guessable value can be confirmed by hashing a guess).
-  `stdin` keeps a digest keyed with a key derived from `SANDFORT_AUDIT_CHAIN_KEY` and the
-  organization, or only its byte length when that key is not set (round 119, B192). A snapshot export is recorded as `snapshot.exported`. For the historical `link_broken`
+  `stdin`, `code`, `command`, `args`, `cmd` and `token` keep a digest keyed with a key derived
+  from `SANDFORT_AUDIT_CHAIN_KEY` and the organization, plus the byte length, or only the byte
+  length when that key is not set (`stdin` since round 119, B192, the other keys since round
+  122, B199). Rows written before keep their unsalted SHA-256 digest and are not rewritten, so a
+  short guessable value in such a row can still be confirmed by hashing a guess. A snapshot export is recorded as `snapshot.exported`. For the historical `link_broken`
   findings on some evaluation orgs, see the first item of this section.
 
   **Re-anchor.** A re-anchor is an operator action: the maintainer runs the server-side admin

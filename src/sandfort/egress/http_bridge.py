@@ -31,11 +31,13 @@ both TLS sessions are up. Requests are handled one at a time:
 
 The two watch tasks are cancelled and awaited when the exchange ends or is cancelled, so
 cancelling the handler task stops everything. A refusal is logged with the sandbox id, host,
-method and reason, never the target, a header or a body. When ``counting(metrics)`` built the
-layer, a refusal by one of the eight ``http_rules`` reasons is also counted once in
-``sandfort_egress_http_denied_total{reason}``. The count changes nothing the layer forwards or
-refuses, and a malformed head or an upstream fault (``REASON_MALFORMED``, ``REASON_UPSTREAM``)
-is not counted.
+method and reason, never the target, a header or a body. A connection error on either side
+(``OSError``, which includes the idle ``TimeoutError``) ends the tunnel quietly, so a reset after
+a refusal was counted adds no second count and raises nothing into the proxy handler. When
+``counting(metrics)`` built the layer, a refusal by one of the eight ``http_rules`` reasons is
+also counted once in ``sandfort_egress_http_denied_total{reason}``. The count changes nothing the
+layer forwards or refuses, and a malformed head or an upstream fault (``REASON_MALFORMED``,
+``REASON_UPSTREAM``) is not counted.
 """
 
 import asyncio
@@ -327,7 +329,7 @@ async def serve_http(
             await send_error(client[1], Deny(int(status), status.phrase, refused.reason))
     except h11.LocalProtocolError:  # an answer h11 will not send to this client
         return
-    except TimeoutError:  # idle, or a head slower than its budget: end like the byte relay
+    except OSError:  # idle or a slow head (TimeoutError), or a peer that reset: end like the relay
         return
 
 

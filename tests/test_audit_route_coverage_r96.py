@@ -4,7 +4,7 @@
 the routes, so ``POST .../preview-tokens`` and ``PATCH /v1/webhooks/{id}`` shipped without one.
 
 ``COVERAGE`` has one entry per non-GET, non-HEAD, non-OPTIONS route that ``create_app`` registers
-(SCIM and the internal egress route switched on) and per WebSocket route:
+(SCIM and the internal egress routes switched on) and per WebSocket route:
 
 * ``exercised``: the scenario below calls the route over HTTP and requires a new success row with
   that action in the caller's org, and no secret from the response in any new row;
@@ -75,6 +75,7 @@ async def app(tmp_path: Path) -> AsyncIterator[FastAPI]:
         scim_enabled=True,  # mounts the SCIM routes the inventory has to see
         egress_secret="e" * 40,
         egress_policy_route_enabled=True,
+        egress_report_route_enabled=True,  # mounts the report route the inventory has to see
     )
     application = create_app(settings)
     try:
@@ -182,6 +183,7 @@ def test_the_exemption_list_stays_small() -> None:
     assert exemptions == [
         ("POST", "/internal/egress/v1/policies"),
         ("POST", "/internal/egress/v2/policies"),
+        ("POST", "/internal/egress/v1/reports"),
     ]
 
 

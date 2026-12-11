@@ -179,6 +179,10 @@ COVERAGE: dict[tuple[str, str], Entry] = {
         "the v2 twin of the policy read, which also returns the egress_tls rules; it changes "
         "no state"
     ),
+    ("POST", "/internal/egress/v1/reports"): exempt(
+        "a MAC-authenticated egress report from the proxy; it writes counts into open buckets "
+        "only, and the summary closer writes the audit row (sandbox.egress_summary)"
+    ),
 }
 WEBSOCKET_EXEMPT = {
     TB + "/pty/{pty_id}/connect": "attaches to a PTY that POST /pty created and audited "

@@ -1374,7 +1374,7 @@ async def test_every_mutating_call_is_audited_and_reads_are_not(
     [run_event] = [e for e in events if e.action.endswith(".run")]
     assert run_event.details["context_id"] == context_id
     assert "code-secret-value-c0de" not in str(run_event.details)  # the code is digested
-    assert set(run_event.details["code"]) == {"sha256", "length"}
+    assert set(run_event.details["code"]) in ({"length"}, {"hmac_sha256", "length"})  # B199
 
 
 # --- guards -----------------------------------------------------------------------------

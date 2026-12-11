@@ -13,12 +13,19 @@ from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from sandfort.api.errors import REQUEST_ID_ATTR, error_response
+from sandfort.egress.policy_wire import POLICY_PATH, POLICY_PATH_V2
+from sandfort.egress.report_wire import REPORT_PATH
 from sandfort.errors import PayloadTooLarge
 
 # Streamed raw bodies under their own cap: the fs upload and the volume restore.
 UPLOAD_PATH = re.compile(
     r"/v1/sandboxes/[^/]+/toolbox/fs/upload/?|/v1/volumes/[^/]+/restore/?"
 )
+# Bodies the text guard never reads: the uploads, the egress report and the two egress policy
+# routes. Those routes check the header (form, freshness and for the report also the MAC) before
+# they read a byte and read it under a cap of their own (the body limit still counts the bytes).
+_INTERNAL_PATHS = (REPORT_PATH, POLICY_PATH, POLICY_PATH_V2)
+UNREAD_PATH = re.compile("|".join([UPLOAD_PATH.pattern, *map(re.escape, _INTERNAL_PATHS)]))
 BODY_TOO_LARGE_MESSAGE = "request body is too large"
 
 

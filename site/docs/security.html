@@ -35,7 +35,7 @@
 <div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations">Runbook</a><a href="/security" aria-current="page">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a><a href="/sandbox-review-checklist">Sandbox review checklist</a></nav></div>
 <main id="main">
 <div class="frame"><div class="doc has-toc">
-<details class="toc"><summary>On this page</summary><ul><li><a href="#1-threat-model-summary">1. Threat model summary</a></li><li><a href="#2-sandbox-isolation-as-configured-by-the-docker-driver">2. Sandbox isolation as configured by the Docker driver</a><ul><li><a href="#network">Network</a></li><li><a href="#image-build-runtime">Image build runtime</a></li></ul></li><li><a href="#3-what-is-outside-the-sandbox-boundary">3. What is outside the sandbox boundary</a><ul><li><a href="#preview-content">Preview content</a></li></ul></li><li><a href="#4-control-plane">4. Control plane</a></li><li><a href="#5-audit-and-tamper-evidence">5. Audit and tamper evidence</a></li><li><a href="#6-operational-hardening-checklist">6. Operational hardening checklist</a></li><li><a href="#7-reporting-a-vulnerability">7. Reporting a vulnerability</a></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#1-threat-model-summary">1. Threat model summary</a></li><li><a href="#2-sandbox-isolation-as-configured-by-the-docker-driver">2. Sandbox isolation as configured by the Docker driver</a><ul><li><a href="#network">Network</a></li><li><a href="#image-build-runtime">Image build runtime</a></li></ul></li><li><a href="#3-what-is-outside-the-sandbox-boundary">3. What is outside the sandbox boundary</a><ul><li><a href="#preview-content">Preview content</a></li></ul></li><li><a href="#4-control-plane">4. Control plane</a><ul><li><a href="#egress-traffic-summary-reports">Egress traffic summary reports</a></li></ul></li><li><a href="#5-audit-and-tamper-evidence">5. Audit and tamper evidence</a></li><li><a href="#6-operational-hardening-checklist">6. Operational hardening checklist</a></li><li><a href="#7-reporting-a-vulnerability">7. Reporting a vulnerability</a></li></ul></details>
 <article class="prose">
 <h1 id="security">Security<a class="anchor" href="#security" aria-label="Link to section: Security">#</a></h1>
 <p>This page answers the questions a security team asks before a pilot. Each statement is
@@ -684,6 +684,116 @@ are per api process. Requests already in flight when an address reaches the limi
 Keys carry 256 random bits, so the limit is about load on the key lookup path, not about
 guessing a key.</li>
 </ul>
+<h3 id="egress-traffic-summary-reports">Egress traffic summary reports<a class="anchor" href="#egress-traffic-summary-reports" aria-label="Link to section: Egress traffic summary reports">#</a></h3>
+<p>This is in release <code>0.1.0b98</code> (tag <code>v0.1.0-beta.98</code>, backlog B5, round 120). It is off until an
+operator sets it up, and no file under <code>deploy/</code> sets the variables that turn it on. The egress
+proxy reports per-sandbox decision counts to
+<code>POST /internal/egress/v1/reports</code>, and a closer turns them into <code>sandbox.egress_summary</code> audit
+rows (<code>docs/governance.md</code>, Egress traffic summaries, and <code>docs/operations.md</code>). The route is off
+until <code>SANDFORT_EGRESS_REPORT_ROUTE_ENABLED</code> is set and needs <code>SANDFORT_EGRESS_SECRET</code>. The
+rows are counts. They are a lower bound of what the proxy decided, not a record of every request.</p>
+<p>Who can do what to the report path:</p>
+<ul>
+<li><p><strong>Code in a sandbox</strong> (A) picks target names and rates. A decision is counted for a sandbox
+only after its egress credential verified. A can try to hide denied attempts by making the
+proxy lose counts, and what the proxy discards shows as <code>lost</code> or, when it cannot be
+attributed to a sandbox, as incomplete rows. A cannot stop the report loop, because counting
+never waits on the network. Tally eviction needs more than 65536 active sandboxes on one node.
+A sandbox whose allowlist names the public api host reaches the route as an unauthenticated
+caller (E below). A can also leave a connection with an unfinished request open when the
+proxy stops. That connection is cancelled in the first wait of the stop and the proxy then
+sends no <code>final</code> report. The stop looks unclean, so the stop window is marked incomplete for
+every sandbox of that proxy, in every organization, and so is the first window of every proxy
+process first seen in the next 24 hours, on any node (there is no node binding). It marks rows
+and never hides or changes a count.</p></li>
+<li><p><strong>The network between proxy and api, without the secret</strong> (B) can drop, delay, replay inside
+the MAC window and inject unsigned answers. Only a MAC-verified answer body changes the
+proxy&#x27;s state, whatever the status code says, so B can delay reports. A delay that ends in a
+closed window ends as <code>carried</code> counts in an incomplete row. A shorter delay (up to about 61
+seconds) can move a body&#x27;s counts across a window edge with no mark. B cannot move a reported
+loss out of its window. A request header is accepted once per api process, and a replay to
+the same process gets an unsigned 401. A copy that reaches another api replica inside the
+freshness window is accepted there once and is classified as a resend or a lower sequence
+number, so it counts nothing. Replicas whose clocks differ by more than a few seconds can turn
+a late replay into a conflict that marks rows incomplete. B can hold a
+body read place for 10 seconds per header it observes, and with the headers of 16 proxies in 10
+seconds fill the read places of one api process, so honest reports get an unsigned 503 and
+resend. B can drop every report of a freshly started proxy. Nothing of that process is then
+acknowledged, the api has no record of it, and nothing is marked.</p></li>
+<li><p><strong>A holder of <code>SANDFORT_EGRESS_SECRET</code></strong> (C) can already mint egress tokens for any sandbox. On
+this path C can also:</p>
+<ul>
+<li>add counts and <code>lost</code> to the row of any sandbox with an allowlist, in any organization, if
+the sandbox exists or was deleted in the last 24 hours, and set <code>carried_from</code> up to 7 days
+back;</li>
+<li>mark the rows of any proxy process incomplete;</li>
+<li>turn another proxy&#x27;s counts into <code>lost</code> by using its instance id, which makes a conflict. That
+proxy then reports the decisions as <code>lost</code> under a new instance. Rows of other sandboxes it
+reported can stay complete;</li>
+<li>move one body of another proxy by at most 65 seconds across a window edge, by sending the
+same content first;</li>
+<li>keep the 16 body read places and the 4 apply places of an api process full, so honest
+reports get an unsigned 503 and their rows end up carried or incomplete;</li>
+<li>set <code>final</code> on another proxy&#x27;s instance, so the silence and successor rules no longer see
+it;</li>
+<li>forge signed answers on the path. A forged ack makes a proxy drop bodies with no mark
+anywhere, so only missing rows remain. A forged ack plus a filler body under the victim&#x27;s
+sequence number leaves rows that are complete with lower counts;</li>
+<li>create reporter records without limit until they age out after 7 days, and cause up to 1024
+sandbox lookups and bucket writes per body with no rate limit, which slows the closer and
+the database and fills log lines.</li>
+</ul>
+<p>C cannot erase a stored loss before its rows are written and cannot put text into a row.
+Every stored count saturates at 2^53 - 1.</p></li>
+<li><p><strong>Another organization on the same deployment</strong> (D) cannot read your rows or counts. D can see
+incompleteness that another tenant caused: one proxy process serves every organization on its
+node, so its losses mark the rows of every sandbox it reported. From <code>complete</code> and
+<code>carried_from</code> D can also learn when a proxy process somewhere in the deployment restarted or
+lost data.</p></li>
+<li><p><strong>A caller without the secret</strong> (E) gets one header parse and one HMAC, then an unsigned 401.
+The request header carries the SHA-256 of the body and the MAC covers it, so no body byte is
+read, no place is taken and no database is touched before the MAC verified. The report path is
+exempt from the text guard&#x27;s body read for that reason. The api&#x27;s access log lets one line a
+minute through for a refusal of the report route (an unsigned 401, 408, 413 or 503, or a 405
+for a method other than POST) and puts the number of held back lines on the next line that
+passes as <code>suppressed</code>, and the HTTP metrics still count every request. A second sampler
+does the same for a refusal (401, 405, 408, 413 or 503) on <code>/internal/egress/v1/policies</code>
+and <code>/internal/egress/v2/policies</code> and for the 307 that a path under <code>/internal/egress/</code>
+with a trailing slash draws. Those refusals and those 307s share one line a minute, so the
+line that passes can carry a <code>suppressed</code> count of the other kind, and the HTTP metrics are
+the per-route source. A policy refusal writes no log line of its own. Every other route and
+every other 307 still write one line per request. A held back count is written only with the
+next such line. The ingress controller&#x27;s
+own access log, where it is on, is not bounded by that, so refused requests can still grow it.</p></li>
+<li><p><strong>Any peer that can reach the proxy port</strong> needs no credential for one thing: a connection
+left with an unfinished request when the proxy stops is cancelled in the first wait of the
+stop, and the proxy then sends no <code>final</code> report. That stop looks unclean, so the stop window
+is marked incomplete for every sandbox of that proxy, in every organization, and so is the
+first window of every proxy process first seen in the next 24 hours, on any node. It marks
+rows and never hides or changes a count.</p></li>
+</ul>
+<p>There is no node binding. One shared secret protects the path, and no node identity is on the
+wire. The hop has no confidentiality: the report names sandbox ids and counts and goes over the
+policy URL, so use a private network or TLS between proxy and api, as for the policy route. The
+route must not be reachable from outside:</p>
+<ul>
+<li>The shipped <code>sandfort-api</code> Ingress answers 404 for <code>/internal/</code> with the same <code>server-snippet</code>
+that hides <code>/metrics</code> (<code>deploy/k8s/ingress.yaml</code>). The snippet needs snippet annotations to be
+allowed on the ingress-nginx controller, and recent releases turn them off by default. It was
+not verified whether a controller that forbids them rejects the Ingress or drops the
+annotation, so where they are off, block <code>/internal/</code> another way. The rule is on the api
+Ingress only, because on the preview Ingress it would hide a sandbox app&#x27;s own <code>/internal/</code>
+paths.</li>
+<li>In the Kubernetes kit the api pod runs with <code>hostNetwork</code> (<code>deploy/k8s/api.yaml</code>), so node port
+8000 bypasses the Ingress and serves <code>/internal/</code> to the node network, and to a sandbox on a
+host without the <code>host-setup.sh</code> input guard. Firewall node port 8000. Behind it only the
+routes&#x27; own MACs protect the path.</li>
+<li>A sandbox allowlist that names the public api host reaches the route as E. With the shipped
+Ingress rule that gets 404.</li>
+</ul>
+<p>What the summary does not do: it has no data about node-level refusals, never holds host names,
+addresses, ports or credentials, and does not prove that nothing was lost. A report for a sandbox
+that was deleted is taken for 24 hours after the deletion and then ignored.</p>
 <h2 id="5-audit-and-tamper-evidence">5. Audit and tamper evidence<a class="anchor" href="#5-audit-and-tamper-evidence" aria-label="Link to section: 5. Audit and tamper evidence">#</a></h2>
 <p>The audit log is chained per organization. Each row stores <code>prev_hash</code> and
 <code>hash = HMAC-SHA256(key, prev_hash + canonical(row))</code>, where <code>key</code> is
@@ -704,12 +814,16 @@ page). A call that fails after it was accepted adds a failure row (<code>sandbox
 <code>sandbox.reset_failed</code>). Read (<code>GET</code>) calls write no rows, except the few that read sandbox
 content and the reads of the audit log (<code>audit.exported</code> for each export, <code>audit.read</code> at most
 once per key and route per hour for a list, a verify or a listing of the issue reports of a
-sandbox, see the governance page). Details are redacted: no request bodies, and <code>command</code>, <code>args</code>, <code>cmd</code>, <code>code</code>
-and <code>token</code> keep only an unsalted <code>redacted-sha256:</code> digest and the byte length, so a guessable
-value can be confirmed by hashing a guess. Since round 119 (B192) <code>stdin</code>, and the <code>args</code> of a
-code run for an organization in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>, keep a digest keyed with a key
-derived from <code>SANDFORT_AUDIT_CHAIN_KEY</code> and the organization, plus the byte length, or the byte
-length alone without that key (limits on the governance page). Credentials are dropped. A row also stores the
+sandbox, see the governance page). Details are redacted: no request bodies, and <code>stdin</code>,
+<code>command</code>, <code>args</code>, <code>cmd</code>, <code>code</code> and <code>token</code> keep a digest keyed with a key derived from
+<code>SANDFORT_AUDIT_CHAIN_KEY</code> and the organization, plus the byte length, or the byte length alone
+without that key (limits on the governance page). <code>stdin</code>, and the <code>args</code> of a code run for an
+organization in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>, are keyed since round 119 (B192), the other
+keys since round 122 (B199), under a separate key bound to the field&#x27;s place in the details, so
+a label named like one of these keys never gives the digest of an exec input. Rows written
+before keep their unsalted <code>redacted-sha256:</code> digest
+and are not rewritten, so a guessable value in such a row can still be confirmed by hashing a
+guess. Credentials are dropped. A row also stores the
 client <code>ip</code> and <code>user_agent</code>; both are
 stored unhashed and are not part of the hash, so they are readable by anyone with <code>audit:read</code>.
 The full list of actions and the exceptions are on

@@ -35,7 +35,7 @@
 <div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations">Runbook</a><a href="/security">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance" aria-current="page">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a><a href="/sandbox-review-checklist">Sandbox review checklist</a></nav></div>
 <main id="main">
 <div class="frame"><div class="doc has-toc">
-<details class="toc"><summary>On this page</summary><ul><li><a href="#api-key-scopes">API key scopes</a><ul><li><a href="#label-scoped-keys">Label-scoped keys</a></li><li><a href="#volumes-and-labels">Volumes and labels</a></li></ul></li><li><a href="#image-reference-policy">Image reference policy</a></li><li><a href="#rate-limits">Rate limits</a></li><li><a href="#audit">Audit</a><ul><li><a href="#exec-command-text-opt-in-per-organization">Exec command text (opt-in per organization)</a></li></ul></li><li><a href="#usage-metering">Usage metering</a></li><li><a href="#webhooks">Webhooks</a><ul><li><a href="#receiving-deliveries">Receiving deliveries</a></li><li><a href="#replacing-a-webhook-secret">Replacing a webhook secret</a></li></ul></li><li><a href="#issue-reports">Issue reports</a></li><li><a href="#data-retention-and-deletion">Data retention and deletion</a></li><li><a href="#telemetry">Telemetry</a></li><li><a href="#isolation">Isolation</a></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#api-key-scopes">API key scopes</a><ul><li><a href="#label-scoped-keys">Label-scoped keys</a></li><li><a href="#volumes-and-labels">Volumes and labels</a></li></ul></li><li><a href="#image-reference-policy">Image reference policy</a></li><li><a href="#rate-limits">Rate limits</a></li><li><a href="#audit">Audit</a><ul><li><a href="#exec-command-text-opt-in-per-organization">Exec command text (opt-in per organization)</a></li><li><a href="#egress-traffic-summaries">Egress traffic summaries</a></li></ul></li><li><a href="#usage-metering">Usage metering</a></li><li><a href="#webhooks">Webhooks</a><ul><li><a href="#receiving-deliveries">Receiving deliveries</a></li><li><a href="#replacing-a-webhook-secret">Replacing a webhook secret</a></li></ul></li><li><a href="#issue-reports">Issue reports</a></li><li><a href="#data-retention-and-deletion">Data retention and deletion</a></li><li><a href="#telemetry">Telemetry</a></li><li><a href="#isolation">Isolation</a></li></ul></details>
 <article class="prose">
 <h1 id="governance-reference">Governance reference<a class="anchor" href="#governance-reference" aria-label="Link to section: Governance reference">#</a></h1>
 <p>For platform and compliance reviewers. Every statement here was checked against the server
@@ -213,7 +213,9 @@ exceptions rather than a promise of exactly one row. A test
 (<code>tests/test_audit_route_coverage_r96.py</code>) walks every mutating route the app registers and
 fails when one has neither an audited case nor a reasoned entry on its exemption list. The
 exceptions are the internal egress policy read (<code>POST /internal/egress/v1/policies</code>, which
-changes no state), the PTY WebSocket attach, and a member update (<code>PATCH /v1/org/members/{id}</code>
+changes no state), the internal egress report (<code>POST /internal/egress/v1/reports</code>, which
+writes counts into open buckets only, and the closer writes the audit row, see Egress
+traffic summaries below), the PTY WebSocket attach, and a member update (<code>PATCH /v1/org/members/{id}</code>
 or a SCIM user update) that changes nothing, and a repeat revoke of an API key or a SCIM
 token (it answers 200), both of which write no row. A webhook update
 (<code>PATCH /v1/webhooks/{id}</code>) writes <code>webhook.endpoint_updated</code> even when no field changed.
@@ -303,7 +305,7 @@ call refused by a service that already wrote its own refusal row, for example
 view of all of this see the page linked at the top of this section.</p></li>
 <li><p>The actions written today (the <code>action</code> filter of <code>GET /v1/audit-events</code> takes any of them;
 details are redacted as below):</p>
-<div class="tbl-wrap" role="region" aria-label="Table: Audit" tabindex="0"><table><thead><tr><th scope="col">Action</th><th scope="col">Written when</th></tr></thead><tbody><tr><td><code>sandbox.create</code>, <code>sandbox.start</code>, <code>sandbox.stop</code>, <code>sandbox.update</code></td><td>the call</td></tr><tr><td><code>sandbox.delete</code>, <code>sandbox.reset</code>, <code>sandbox.claim</code></td><td>the call (<code>claim</code>: a warm standby)</td></tr><tr><td><code>sandbox.create_refused</code></td><td>a create refused for host capacity (503) or by the key&#x27;s <code>max_sandboxes</code> cap (429), outcome <code>denied</code></td></tr><tr><td><code>sandbox.start_refused</code></td><td>a start refused for host capacity (503), outcome <code>denied</code></td></tr><tr><td><code>sandbox.failed</code>, <code>sandbox.reset_failed</code></td><td>a driver failure after the call was accepted</td></tr><tr><td><code>sandbox.auto_stopped</code>, <code>sandbox.auto_deleted</code></td><td>the idle timers</td></tr><tr><td><code>sandbox.resized</code>, <code>sandbox.egress_updated</code></td><td>a resize, and a runtime egress allowlist replacement. When the <code>egress_tls</code> rules change, the <code>egress_updated</code> row also carries <code>old_egress_tls</code> and <code>new_egress_tls</code> (hosts, methods and path prefixes). The <code>sandbox.create</code> row carries <code>egress_tls</code> the same way</td></tr><tr><td><code>sandbox.preview_token_created</code></td><td>a preview token minted. The row holds the port, <code>ttl_seconds</code> and <code>expires_at</code>, never the token or the URL</td></tr><tr><td><code>sandbox.drift_detected</code>, <code>sandbox.orphan_removed</code></td><td>the reconciler: a sandbox that stopped unexpectedly, and a container with no sandbox that was removed. For a container that exited, the row carries <code>exit_code</code> (the daemon&#x27;s recorded code, or <code>null</code>) and <code>oom_killed</code> (<code>true</code>, or <code>null</code> when the runtime did not report it)</td></tr><tr><td><code>sandbox.logs.read</code>, <code>sandbox.exec.replay</code></td><td>a read of logs; a replayed idempotent exec</td></tr><tr><td><code>toolbox.process.execute</code>, <code>toolbox.process.code_run</code></td><td>a synchronous exec or code-run</td></tr><tr><td><code>toolbox.process.execute.completed</code>, <code>toolbox.process.code_run.completed</code></td><td>the end of a synchronous exec or code-run, only for an organization listed in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code> (see Exec command text below)</td></tr><tr><td><code>toolbox.code_contexts.create</code>, <code>.delete</code>, <code>.interrupt</code>, <code>.run</code></td><td>a code context call</td></tr><tr><td><code>toolbox.code_contexts.run_stream</code></td><td>a streamed run, rows as for <code>run</code></td></tr><tr><td><code>toolbox.session.*</code>, <code>toolbox.pty.*</code></td><td>session create, exec, kill; PTY create, resize, close</td></tr><tr><td><code>toolbox.fs.*</code>, <code>toolbox.git.*</code></td><td>file and git calls (the audited GETs included)</td></tr><tr><td><code>snapshot.create</code>, <code>snapshot.register</code>, <code>snapshot.delete</code>, <code>snapshot.exported</code></td><td>snapshots</td></tr><tr><td><code>volume.create</code>, <code>volume.delete</code>, <code>volume.restore</code>, <code>volume.export</code></td><td>volumes, including a restore and an export</td></tr><tr><td><code>image.build.request</code>, <code>image.build.complete</code></td><td>an image build request and its end</td></tr><tr><td><code>org.created</code></td><td><code>bootstrap</code> or <code>create-org</code> on the host: the first row of the new org&#x27;s chain (name, slug, the command, the default quota), actor <code>platform_admin</code> / <code>sandfort-admin</code>. Orgs created before 2026-11-26 have no such row</td></tr><tr><td><code>api_key.created</code>, <code>api_key.revoked</code>, <code>quota.updated</code></td><td>key and quota admin. The first key, written by <code>bootstrap</code> or <code>create-org</code>, has the same row shape with actor <code>platform_admin</code> / <code>sandfort-admin</code> and no request id, IP or user agent. <code>quota.updated</code> also comes from <code>set-quota</code> on the host, with the same actor and no request id, IP or user agent</td></tr><tr><td><code>user.created</code>, <code>membership.added</code>, <code>membership.role_changed</code>, <code>membership.removed</code>, <code>membership.external_id_changed</code></td><td>member admin, including SCIM Users calls</td></tr><tr><td><code>session.created</code></td><td>an OIDC sign-in exchange</td></tr><tr><td><code>scim_token.created</code>, <code>scim_token.revoked</code></td><td>SCIM token admin</td></tr><tr><td><code>webhook.endpoint_created</code>, <code>webhook.endpoint_updated</code>, <code>webhook.endpoint_deleted</code>, <code>webhook.secret_rotated</code>, <code>webhook.redelivered</code>, <code>webhook.endpoint_disabled</code></td><td>webhook admin. An update row lists the names of the changed fields (<code>changed</code>) and whether the failure count was reset, never the URL or the secret. A rotation row holds <code>expires_in_s</code>, <code>previous_secret_expires_at</code> and <code>replaced_window</code>, never a secret. <code>webhook.endpoint_disabled</code> is written when delivery failures disable an endpoint</td></tr><tr><td><code>audit.chain_reanchored</code></td><td>an operator acknowledges historical chain findings</td></tr><tr><td><code>audit.exported</code></td><td>an export of the audit log, written before its first byte. The row holds the filters given, never content</td></tr><tr><td><code>audit.read</code></td><td>a list or verify of the audit log, or a listing of the issue reports of a sandbox, at most one per key and route per hour. <code>route</code> (<code>list</code>, <code>verify</code> or <code>issues</code>) names which, <code>reads_coalesced</code> counts the calls suppressed since the last row. The <code>issues</code> row does not name the sandbox</td></tr><tr><td><code>request.denied</code>, <code>request.failed</code></td><td>a refusal after a valid key</td></tr></tbody></table></div></li>
+<div class="tbl-wrap" role="region" aria-label="Table: Audit" tabindex="0"><table><thead><tr><th scope="col">Action</th><th scope="col">Written when</th></tr></thead><tbody><tr><td><code>sandbox.create</code>, <code>sandbox.start</code>, <code>sandbox.stop</code>, <code>sandbox.update</code></td><td>the call</td></tr><tr><td><code>sandbox.delete</code>, <code>sandbox.reset</code>, <code>sandbox.claim</code></td><td>the call (<code>claim</code>: a warm standby)</td></tr><tr><td><code>sandbox.create_refused</code></td><td>a create refused for host capacity (503) or by the key&#x27;s <code>max_sandboxes</code> cap (429), outcome <code>denied</code></td></tr><tr><td><code>sandbox.start_refused</code></td><td>a start refused for host capacity (503), outcome <code>denied</code></td></tr><tr><td><code>sandbox.failed</code>, <code>sandbox.reset_failed</code></td><td>a driver failure after the call was accepted</td></tr><tr><td><code>sandbox.auto_stopped</code>, <code>sandbox.auto_deleted</code></td><td>the idle timers</td></tr><tr><td><code>sandbox.resized</code>, <code>sandbox.egress_updated</code></td><td>a resize, and a runtime egress allowlist replacement. When the <code>egress_tls</code> rules change, the <code>egress_updated</code> row also carries <code>old_egress_tls</code> and <code>new_egress_tls</code> (hosts, methods and path prefixes). The <code>sandbox.create</code> row carries <code>egress_tls</code> the same way</td></tr><tr><td><code>sandbox.preview_token_created</code></td><td>a preview token minted. The row holds the port, <code>ttl_seconds</code> and <code>expires_at</code>, never the token or the URL</td></tr><tr><td><code>sandbox.egress_summary</code></td><td>the egress summary closer: one row per sandbox and time window, with the counts of the egress proxy decisions for that sandbox. Actor type <code>system</code>, target the sandbox, outcome <code>success</code>. Written only where the proxy reports are switched on. See Egress traffic summaries below</td></tr><tr><td><code>sandbox.drift_detected</code>, <code>sandbox.orphan_removed</code></td><td>the reconciler: a sandbox that stopped unexpectedly, and a container with no sandbox that was removed. For a container that exited, the row carries <code>exit_code</code> (the daemon&#x27;s recorded code, or <code>null</code>) and <code>oom_killed</code> (<code>true</code>, or <code>null</code> when the runtime did not report it)</td></tr><tr><td><code>sandbox.logs.read</code>, <code>sandbox.exec.replay</code></td><td>a read of logs; a replayed idempotent exec</td></tr><tr><td><code>toolbox.process.execute</code>, <code>toolbox.process.code_run</code></td><td>a synchronous exec or code-run</td></tr><tr><td><code>toolbox.process.execute.completed</code>, <code>toolbox.process.code_run.completed</code></td><td>the end of a synchronous exec or code-run, only for an organization listed in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code> (see Exec command text below)</td></tr><tr><td><code>toolbox.code_contexts.create</code>, <code>.delete</code>, <code>.interrupt</code>, <code>.run</code></td><td>a code context call</td></tr><tr><td><code>toolbox.code_contexts.run_stream</code></td><td>a streamed run, rows as for <code>run</code></td></tr><tr><td><code>toolbox.session.*</code>, <code>toolbox.pty.*</code></td><td>session create, exec, kill; PTY create, resize, close</td></tr><tr><td><code>toolbox.fs.*</code>, <code>toolbox.git.*</code></td><td>file and git calls (the audited GETs included)</td></tr><tr><td><code>snapshot.create</code>, <code>snapshot.register</code>, <code>snapshot.delete</code>, <code>snapshot.exported</code></td><td>snapshots</td></tr><tr><td><code>volume.create</code>, <code>volume.delete</code>, <code>volume.restore</code>, <code>volume.export</code></td><td>volumes, including a restore and an export</td></tr><tr><td><code>image.build.request</code>, <code>image.build.complete</code></td><td>an image build request and its end</td></tr><tr><td><code>org.created</code></td><td><code>bootstrap</code> or <code>create-org</code> on the host: the first row of the new org&#x27;s chain (name, slug, the command, the default quota), actor <code>platform_admin</code> / <code>sandfort-admin</code>. Orgs created before 2026-11-26 have no such row</td></tr><tr><td><code>api_key.created</code>, <code>api_key.revoked</code>, <code>quota.updated</code></td><td>key and quota admin. The first key, written by <code>bootstrap</code> or <code>create-org</code>, has the same row shape with actor <code>platform_admin</code> / <code>sandfort-admin</code> and no request id, IP or user agent. <code>quota.updated</code> also comes from <code>set-quota</code> on the host, with the same actor and no request id, IP or user agent</td></tr><tr><td><code>user.created</code>, <code>membership.added</code>, <code>membership.role_changed</code>, <code>membership.removed</code>, <code>membership.external_id_changed</code></td><td>member admin, including SCIM Users calls</td></tr><tr><td><code>session.created</code></td><td>an OIDC sign-in exchange</td></tr><tr><td><code>scim_token.created</code>, <code>scim_token.revoked</code></td><td>SCIM token admin</td></tr><tr><td><code>webhook.endpoint_created</code>, <code>webhook.endpoint_updated</code>, <code>webhook.endpoint_deleted</code>, <code>webhook.secret_rotated</code>, <code>webhook.redelivered</code>, <code>webhook.endpoint_disabled</code></td><td>webhook admin. An update row lists the names of the changed fields (<code>changed</code>) and whether the failure count was reset, never the URL or the secret. A rotation row holds <code>expires_in_s</code>, <code>previous_secret_expires_at</code> and <code>replaced_window</code>, never a secret. <code>webhook.endpoint_disabled</code> is written when delivery failures disable an endpoint</td></tr><tr><td><code>audit.chain_reanchored</code></td><td>an operator acknowledges historical chain findings</td></tr><tr><td><code>audit.exported</code></td><td>an export of the audit log, written before its first byte. The row holds the filters given, never content</td></tr><tr><td><code>audit.read</code></td><td>a list or verify of the audit log, or a listing of the issue reports of a sandbox, at most one per key and route per hour. <code>route</code> (<code>list</code>, <code>verify</code> or <code>issues</code>) names which, <code>reads_coalesced</code> counts the calls suppressed since the last row. The <code>issues</code> row does not name the sandbox</td></tr><tr><td><code>request.denied</code>, <code>request.failed</code></td><td>a refusal after a valid key</td></tr></tbody></table></div></li>
 <li><p>A revoked or expired key is refused with 401 and that refusal is recorded as
 <code>request.denied</code> on the key&#x27;s organization: the actor is the key, the details carry the
 method, path, status, <code>error_code</code> and a <code>reason</code> of <code>revoked</code> or <code>expired</code>
@@ -317,14 +319,24 @@ several processes can each write one row per window. Missing, malformed, unknown
 wrong-secret keys name no organization and are not recorded. The write is best effort like
 the others.</p></li>
 <li><p>Redaction (<code>src/sandfort/services/audit.py</code>): <code>env</code> keeps only the sorted names and a
-count; <code>code</code>, <code>command</code>, <code>args</code>, <code>cmd</code> and <code>token</code> keep only <code>redacted-sha256:&lt;hex&gt;</code> and the
-byte length. These digests are unsalted, so a short or guessable value can be confirmed by
-hashing a guess. <code>stdin</code> of an exec, and the <code>args</code> of a code run for an organization listed
-in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>, are keyed instead (since round 119, B192): with
+count; <code>stdin</code>, <code>code</code>, <code>command</code>, <code>args</code>, <code>cmd</code> and <code>token</code> are keyed: with
 <code>SANDFORT_AUDIT_CHAIN_KEY</code> set they keep <code>{&quot;hmac_sha256&quot;: &quot;redacted-hmac-sha256:&lt;hex&gt;&quot;, &quot;length&quot;: &lt;bytes&gt;}</code>, an HMAC-SHA256 under a key derived from the chain key and the row&#x27;s
 organization (<code>src/sandfort/services/audit_digest.py</code>), and without the chain key only
-<code>{&quot;length&quot;: &lt;bytes&gt;}</code>.
-Rows written before keep their unsalted digest. Other scalars pass through. For an
+<code>{&quot;length&quot;: &lt;bytes&gt;}</code>. <code>stdin</code> of an exec, and the <code>args</code> of a code run for an organization
+listed in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>, are keyed since round 119 (B192), and <code>code</code>,
+<code>command</code>, the other <code>args</code>, <code>cmd</code> and <code>token</code> since round 122 (B199). The B199 digest is
+bound to the value&#x27;s place in the details and its type (see Exec command text below), so a
+value under one of these names inside a mapping the caller chooses, such as a sandbox label
+called <code>stdin</code> or <code>token</code>, can only be compared with values at the same place and never gives
+the digest of an exec input. Rows written before keep their unsalted <code>redacted-sha256:&lt;hex&gt;</code>
+digest under <code>sha256</code> and are not rewritten, so a short or guessable value in such a row can
+still be confirmed by hashing a guess. Limits: the holder of the chain key can compute any
+candidate, a principal with <code>toolbox</code> and <code>audit:read</code> in the same organization can confirm a
+guess of an exec input with one call per guess, a principal who can set labels and read the
+audit log can do the same for a label value at the same place, and the byte length is exact.
+Without the chain key a row keeps only the length, so it no longer shows which command, code
+or argument list ran, and an investigator cannot match a known command to its row.
+Other scalars pass through. For an
 organization the operator lists, exec rows also carry the redacted command text, and the
 digest of the command or code is taken over that text (see Exec command text below).</p></li>
 <li><p>The IP is the client address the ASGI server reports (the socket peer). The app never reads
@@ -696,13 +708,15 @@ redacted text is longer than 512 characters. When the window ends inside a URL a
 userinfo longer than 8,192 characters), everything after <code>://</code> is replaced too.</li>
 <li>The digest is of the stored text for a listed organization. The value under <code>command</code>, <code>args</code>
 (the <code>argv</code> of an execute) or <code>code</code> is replaced by <code>command_text</code> before the row is written,
-so its <code>redacted-sha256:</code> digest and length describe the stored text, not what ran. A digest
-of the original next to the text with only the secret replaced would let any reader of the row
-test guesses for that secret offline (the digests are unsalted), and its length would give the
-secret&#x27;s length. <code>stdin</code> and the <code>args</code> of a code run keep a keyed digest of what was sent, or
-only its length without <code>SANDFORT_AUDIT_CHAIN_KEY</code> (B192). For an organization that is not
-listed every other digest is of what ran, unsalted, as before. <code>stdin</code>, <code>env</code>
-values and the output are never stored as text.</li>
+so its keyed digest and length describe the stored text, not what ran. A digest of the
+original next to the text with only the secret replaced would let a principal who can confirm
+a guess (the holder of the chain key, and before round 122 any reader of the row, when the
+digests were unsalted) test guesses for that secret, and its length would give the secret&#x27;s
+length. <code>stdin</code> and the <code>args</code> of a code run keep a keyed digest of what was sent, or only its
+length without <code>SANDFORT_AUDIT_CHAIN_KEY</code> (B192). For an organization that is not listed every
+other digest is of what ran, keyed per organization since round 122 (B199), or only the length
+without the chain key. Rows written before round 122 keep their unsalted digest and are not
+rewritten. <code>stdin</code>, <code>env</code> values and the output are never stored as text.</li>
 <li>The row of an organization that is not listed is the same as before this setting existed.</li>
 <li>Control, format and separator characters are stored as visible escapes, after the redaction
 and before the cut. A control character (U+0000 to U+001F except tab and newline, U+007F, and
@@ -786,13 +800,142 @@ guess: send the candidate as stdin and compare its row with the target row. The 
 under the same key gives the same value in every api process for one organization, so two
 rows of that organization show when the same input was sent. The exact byte length is still
 stored, which narrows a guess and reveals a password&#x27;s length.
-Rows written before round 119 keep their unsalted digest and are not rewritten. Pass a secret
-through <code>env</code> when that matters.</li>
+Rows written before round 119 keep their unsalted digest and are not rewritten. Since round
+122 (B199, BREAKING for a client that read <code>details.command.sha256</code> and the like) every other
+value under <code>stdin</code>, <code>command</code>, <code>code</code>, <code>args</code>, <code>cmd</code> and <code>token</code>, at any depth and for every
+organization, keeps the same <code>hmac_sha256</code> and <code>length</code> entry under a separate key:
+<code>HMAC-SHA256(org_field_key, path + 0x00 + tag + value)</code>, where
+<code>org_field_key = HMAC-SHA256(HMAC-SHA256(chain_key, &quot;sandfort/audit/field-digest/v1&quot;), &quot;org:&quot; + org_id)</code>, <code>path</code> is the compact JSON list of the keys from the top of the details
+to the value (<code>null</code> for a list item, so <code>[&quot;command&quot;]</code> for an execute), and <code>tag</code> is <code>s</code> for
+text, <code>b</code> for bytes and <code>j</code> for a JSON value such as an argument list. A label or another
+caller-named value therefore never gives the digest of a stdin or a command, and a list never
+gives the digest of its JSON text. The limits above apply to these keys too. Rows written
+before round 122 keep their unsalted digest of those keys. Pass a secret through <code>env</code> when
+that matters.</li>
 <li>The text is part of the hash chain like the rest of the details, so it cannot be removed from
 a row later without breaking verification. It goes with every export and every read of the
 audit log, and it goes only when the row is pruned by retention or deleted with the
 organization&#x27;s data.</li>
 </ul>
+<h3 id="egress-traffic-summaries">Egress traffic summaries<a class="anchor" href="#egress-traffic-summaries" aria-label="Link to section: Egress traffic summaries">#</a></h3>
+<p>This is in release <code>0.1.0b98</code> (tag <code>v0.1.0-beta.98</code>, backlog B5, round 120). It is off until an
+operator sets it up (see <code>docs/operations.md</code>, Egress traffic summaries): the report route is
+not mounted unless <code>SANDFORT_EGRESS_REPORT_ROUTE_ENABLED</code> and <code>SANDFORT_EGRESS_SECRET</code> are set,
+and the proxy report interval <code>SANDFORT_EGRESS_REPORT_S</code> defaults to <code>0</code>, which sends no report.
+No file under <code>deploy/</code> sets these variables. It has not been turned on and checked on a live
+deployment (phase 6 in <code>docs/egress-v2-design.md</code>).</p>
+<p>The egress proxy counts its decisions per sandbox and sends the counts to the api. The api adds
+them to buckets. A closer in every process that runs workers writes one <code>sandbox.egress_summary</code>
+row per bucket once its time window is over. The row is an ordinary chained audit row (actor
+type <code>system</code>, no actor id, target type <code>sandbox</code>, target the sandbox id, outcome <code>success</code>).</p>
+<ul>
+<li><p>Only sandboxes with an <code>egress_allowlist</code> get rows. The report path is the egress proxy, and a
+sandbox without an allowlist does not use it.</p></li>
+<li><p>A window is a UTC multiple of <code>SANDFORT_EGRESS_SUMMARY_WINDOW_S</code> (900, 1800 or 3600, default
+3600). A row is written 10 to 12 minutes after its window ends: the closer closes a window
+605 seconds after its end on the database clock and runs once a minute. Only a process that
+runs workers writes rows.</p></li>
+<li><p>The details hold counts and times only, never host names, addresses, ports or credentials:</p>
+<div class="tbl-wrap" role="region" aria-label="Table: Egress traffic summaries" tabindex="0"><table><thead><tr><th scope="col">Key</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>window_start</code>, <code>window_end</code></td><td>the window, ISO 8601 UTC, end exclusive</td></tr><tr><td><code>allowed</code></td><td>tunnels the proxy admitted</td></tr><tr><td><code>denied</code></td><td>refusals by class, an object with the class names that occurred (<code>allowlist</code>, <code>port</code>, <code>blocked_address</code>, <code>cap_sandbox</code>, <code>resolve</code>, <code>upstream</code>, <code>tls_bridge</code>, <code>other</code> and the other per-sandbox classes)</td></tr><tr><td><code>unknown</code></td><td>refusals whose class this api version does not know</td></tr><tr><td><code>dropped</code></td><td>connections that broke or timed out, or clients that hung up, before the proxy answered. A connection already counted as <code>allowed</code> is not counted again as <code>dropped</code> (a tunnel that ends is not a decision)</td></tr><tr><td><code>cap_hits</code></td><td>the count of <code>denied.cap_sandbox</code> (the per-sandbox connection limit), repeated for convenience</td></tr><tr><td><code>carried</code></td><td>decisions that arrived after the row&#x27;s own window had closed (see below)</td></tr><tr><td><code>carried_from</code></td><td>start of the earliest window that the carried counts, or any loss that marks the row, reach back to. <code>null</code> when nothing reaches before the row&#x27;s own window</td></tr><tr><td><code>lost</code></td><td>an upper bound of the decisions the proxy reported under this sandbox as undeliverable</td></tr><tr><td><code>complete</code></td><td><code>true</code> only when none of the conditions below held</td></tr></tbody></table></div>
+<p><code>dropped</code> is a decision count: the proxy saw a connection and could not answer it. <code>lost</code> is
+not a decision count. It is what the proxy reported under this sandbox as undeliverable, for
+example because its queue overflowed or because the api answered a body with a conflict
+(another sender used the proxy&#x27;s instance id, or the api&#x27;s state went back after a restore).
+Do not add <code>lost</code> to the other counts.</p>
+<ul>
+<li>Decisions the proxy cannot attribute to a sandbox never reach any row&#x27;s <code>lost</code>. That is
+the case for a body the api refuses with a signed reject, a sandbox pushed out of the
+proxy&#x27;s tally and a body that cannot be encoded. They show only as incomplete rows, through
+the proxy&#x27;s loss interval.</li>
+<li>After a conflict caused by another sender the proxy&#x27;s body is in <code>lost</code> only and in no
+count. <code>lost</code> can include decisions that are also in a count in one case: the api counted a
+body, the acknowledgement did not reach the proxy, and the resend was answered with a
+conflict (for example on an api process whose clock is tens of seconds off).</li>
+</ul></li>
+<li><p>Stored counts saturate at 2^53 - 1.</p></li>
+</ul>
+<p>What a row promises, and what it does not:</p>
+<ul>
+<li><p>The decision counts (<code>allowed</code>, <code>denied</code>, <code>unknown</code>, <code>dropped</code>) are a lower bound of what
+the proxy decided for that sandbox in the tallies whose end falls in that window on the api&#x27;s
+clock. A decision in the last report interval of a window can count in the next row. No
+decision is added to a count twice (<code>lost</code> is the one figure that can overlap a count, see
+above). A report whose window had already closed when it arrived is counted in the open
+window of the database clock as <code>carried</code>, with <code>carried_from</code> set, and that row is never
+complete.</p></li>
+<li><p><code>complete: true</code> means that none of these held when the row was written:</p>
+<ul>
+<li>a loss: the api had stored a loss interval that touches this window for a proxy process
+that reported this sandbox in this window, or a per-sandbox <code>lost</code> for this sandbox whose
+origin reaches into this window, or the row has <code>carried</code> or <code>lost</code> above 0;</li>
+<li>a missing record: the api has no record of one of those proxy processes any more (records
+are deleted 7 days after the process was last heard from);</li>
+<li>silence: one of those proxy processes had not sent its final report and its last
+acknowledged tally ended before 65 seconds after the window end;</li>
+<li>a successor: one of them was first seen at or after the window start while another proxy
+process had stopped without a final report up to 24 hours before it and acknowledged
+nothing after that. A process that stopped earlier than that is not caught.</li>
+</ul>
+<p><code>complete: true</code> does not mean nothing was lost. A loss the api learns later never changes a
+written row. A row can be incomplete with <code>carried_from</code> null, for example when silence marks
+it and the last acknowledged tally of that proxy process ended inside the window.</p></li>
+<li><p>A missing row means no report arrived for that sandbox and window, or that the sandbox had no
+decision and no <code>lost</code> in it. It never means there was no traffic.</p></li>
+<li><p>The rules for <code>complete</code> over-mark in two ways. A proxy process keeps at most 8 separate loss
+intervals and merges the two closest when a ninth arrives, so a window between two losses is
+marked only when more than 8 separate losses of that process are pending and the merge closes
+the gap over it. An unclean stop of
+any proxy process in the deployment marks the first window of every proxy process first seen
+within the next 24 hours, on any node, even when the stopped process lost nothing, because
+the api cannot tell.</p></li>
+<li><p>A stored loss interval list of a proxy process that does not parse, including text that is
+not JSON on SQLite, is read as a loss over every window, so every row that lists that process is <code>complete: false</code> and its <code>carried_from</code>
+is not moved, the pass logs one error per pass naming the process and never the stored value,
+and the row is left as it is until the process record is fixed by hand or removed 7 days after
+its last report.</p></li>
+<li><p>A report for a sandbox is taken for 24 hours after the sandbox is deleted. After that it is
+ignored.</p></li>
+<li><p>Node-level refusals are never in a row: a missing or wrong credential (<code>credential</code>), a
+method other than CONNECT (<code>method</code>), the cap on unauthenticated connections per source
+(<code>cap_source</code>) and the global connection ceiling (<code>cap_global</code>). The proxy&#x27;s node counters
+in <code>/metrics</code> keep them (<code>docs/operations.md</code>, Egress decision counters).</p></li>
+</ul>
+<p>Losses with no mark in any row:</p>
+<ol>
+<li>A proxy the api never accepts (secret mismatch, a clock more than 30 seconds off, the route
+off, no network, or every report dropped on the path). It keeps its counts and resends. What
+its queue cannot hold is reported as <code>lost</code> once contact exists. A crash before contact
+loses the rest.</li>
+<li>A proxy process that dies before any of its reports was ever acknowledged. The api has no
+record of it, so the successor rule cannot see it. At most its queue is lost.</li>
+<li>A sandbox whose decisions in a window were all in a lost tally. It has no row for that
+window. A neighbouring row of the same sandbox shows <code>lost</code> or <code>carried_from</code> when the proxy
+could still attribute the loss.</li>
+</ol>
+<p>More limits:</p>
+<ul>
+<li>The part of a loss older than 7 days marks nothing: a loss origin is moved to at most 7 days
+before the report. A report whose tally ended more than 6 days before it arrived is stored
+as lost, not counted.</li>
+<li>Reporter records unseen for 7 days are deleted.</li>
+<li>After a change of <code>SANDFORT_EGRESS_SUMMARY_WINDOW_S</code>, buckets stored under the old size close
+with their own bounds, so rows of both sizes can cover one old window for a sandbox. Each
+decision is counted once. A per-sandbox loss mark reaches every bucket of the sandbox, of
+either size, that exists when the loss is stored and ends after its origin. A bucket of the
+new size made later for the same period is not marked by it, so for one old window a row of
+one size can be incomplete while the overlapping row of the other size is complete (unless
+the proxy&#x27;s loss interval marks it, as for any row whose window it touches). A sandbox with
+no bucket at that time gets no mark.</li>
+<li>After a database restore the api&#x27;s state goes back. A report from a proxy process the api no
+longer knows, with a sequence number above 1, is recorded as lost and not counted. A report
+that is behind the restored state is a conflict, and the proxy records it as <code>lost</code>.</li>
+<li>Api processes need synchronized clocks. A row is placed by the end of the proxy&#x27;s tally on
+the api&#x27;s clock.</li>
+</ul>
+<p>Read the rows with the audit routes. For one sandbox in one day, filter by action and target:
+<code>GET /v1/audit-events?action=sandbox.egress_summary&amp;target_id=&lt;sandbox id&gt;&amp;from=&lt;time&gt;&amp;to=&lt;time&gt;</code>.
+The summary rows carry no secret. The same row goes with every export and every read, and it
+stays until retention prunes it or the organization&#x27;s data is deleted.</p>
 <h2 id="usage-metering">Usage metering<a class="anchor" href="#usage-metering" aria-label="Link to section: Usage metering">#</a></h2>
 <ul>
 <li><code>vcpu</code> and <code>memory_mib</code> are allocated time: an interval opens when a sandbox enters

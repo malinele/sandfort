@@ -142,9 +142,9 @@ def process_path(sandbox_id: str, action: str) -> str:
     return f"{BASE}/{sandbox_id}/toolbox/process/{action}"
 
 
-def digest_of(text: str) -> dict[str, Any]:
-    raw = text.encode()
-    return {"sha256": DIGEST_PREFIX + hashlib.sha256(raw).hexdigest(), "length": len(raw)}
+def length_of(text: str) -> dict[str, Any]:
+    """A digested key without the chain key or the row's org: only the byte length (B199)."""
+    return {"length": len(text.encode())}
 
 
 # --- redaction unit tests -----------------------------------------------------------
@@ -157,20 +157,20 @@ def test_redact_env_keeps_sorted_key_names_and_count_only() -> None:
 
 
 @pytest.mark.parametrize("name", ["stdin", "code", "command", "cmd", "token"])
-def test_redact_digested_fields_keep_digest_and_byte_length(name: str) -> None:
+def test_redact_digested_fields_without_org_keep_only_byte_length(name: str) -> None:
     result = redact_details({name: "héllo secret"})
 
-    assert result == {name: digest_of("héllo secret")}
-    assert result[name]["length"] == len("héllo secret".encode())
-    assert "secret" not in json.dumps(result)
+    assert result == {name: {"length": len("héllo secret".encode())}}
+    assert hashlib.sha256("héllo secret".encode()).hexdigest() not in json.dumps(result)
+    assert "secret" not in json.dumps(result) and DIGEST_PREFIX not in json.dumps(result)
 
 
-def test_redact_args_list_is_digested_not_stored() -> None:
+def test_redact_args_list_is_neither_stored_nor_digested_unsalted() -> None:
     result = redact_details({"args": ["--password", "hunter2"]})
 
     assert "hunter2" not in json.dumps(result)
-    assert result["args"]["sha256"].startswith(DIGEST_PREFIX)
-    assert result["args"]["length"] > 0
+    assert result["args"] == {"length": len('["--password","hunter2"]')}
+    assert "sha256" not in result["args"]
 
 
 def test_redact_passes_scalars_and_recurses_into_nested_dicts() -> None:
@@ -187,10 +187,10 @@ def test_redact_passes_scalars_and_recurses_into_nested_dicts() -> None:
     assert result["name"] == "box" and result["public"] is False and result["count"] == 3
     assert result["nested"] == {
         "env": {"keys": ["A"], "value_count": 1},
-        "token": digest_of("tok"),
+        "token": length_of("tok"),
         "note": "kept",
     }
-    assert result["items"] == [{"cmd": digest_of("rm -rf /")}]
+    assert result["items"] == [{"cmd": length_of("rm -rf /")}]
     assert original["nested"]["token"] == "tok"  # input untouched
 
 
@@ -363,9 +363,9 @@ async def test_secrets_never_reach_audit_details(
     execute = events["toolbox.process.execute"].details
     assert execute["env"] == {"keys": ["DB_PASS"], "value_count": 1}
     assert execute["stdin"] == {"length": len(SECRET_STDIN.encode())}  # no chain key (B192)
-    assert execute["command"] == digest_of(SECRET_CMD)
+    assert execute["command"] == length_of(SECRET_CMD)
     code_run = events["toolbox.process.code_run"].details
-    assert code_run["code"] == digest_of(SECRET_CODE)
+    assert code_run["code"] == length_of(SECRET_CODE)
     assert code_run["language"] == "python"
 
     listing = await client.get(AUDIT_URL, headers={"Authorization": f"Bearer {key}"})

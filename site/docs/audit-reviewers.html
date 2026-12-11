@@ -155,15 +155,18 @@ was refused. For <code>request.denied</code> and <code>request.failed</code> row
 the session token, not a user id.</li>
 <li><code>ip</code> and <code>user_agent</code> are stored as received and are not part of the row hash. Anyone with
 <code>audit:read</code> can read them.</li>
-<li>In <code>details</code>, <code>env</code> keeps only the sorted key names and a value count. The keys <code>code</code>,
-<code>command</code>, <code>args</code>, <code>cmd</code> and <code>token</code> keep only <code>redacted-sha256:</code> and the byte length. These
-digests are unsalted, so a guessable value can be confirmed by hashing a guess
-(<code>src/sandfort/services/audit.py</code>). The <code>stdin</code> of an exec, and the <code>args</code> of a code run for an
-organization listed in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>, keep <code>redacted-hmac-sha256:</code> (under
+<li>In <code>details</code>, <code>env</code> keeps only the sorted key names and a value count. The keys <code>stdin</code>,
+<code>code</code>, <code>command</code>, <code>args</code>, <code>cmd</code> and <code>token</code> keep <code>redacted-hmac-sha256:</code> (under
 <code>hmac_sha256</code>) keyed with a key derived from <code>SANDFORT_AUDIT_CHAIN_KEY</code> and the organization,
-plus the byte length,
-or the byte length alone when that key is not set (round 119, B192). Rows written before keep
-their unsalted digest.</li>
+plus the byte length, or the byte length alone when that key is not set
+(<code>src/sandfort/services/audit.py</code>, <code>src/sandfort/services/audit_digest.py</code>). <code>stdin</code>, and the
+<code>args</code> of a code run for an organization listed in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>, are keyed
+since round 119 (B192), the other keys since round 122 (B199). The B199 digest is under a
+separate key and also covers the value&#x27;s place in the details and its type, so a label named
+<code>stdin</code> or <code>token</code> never gives the digest of an exec input (formula in <code>governance.md</code>, Exec
+command text). Rows written before keep their
+unsalted <code>redacted-sha256:</code> digest under <code>sha256</code> and are not rewritten, so a guessable value
+in such a row can still be confirmed by hashing a guess.</li>
 <li>The server also writes rows for itself: auto-stop, auto-delete, the reconciler and garbage
 collection use <code>actor_type</code> <code>system</code>. Operator commands such as <code>create-key</code> use <code>platform_admin</code>.</li>
 </ul>
@@ -378,8 +381,13 @@ row cannot confirm a guessed stdin secret by hashing it. Whoever holds
 <code>SANDFORT_AUDIT_CHAIN_KEY</code> still can, a principal with <code>toolbox</code> and <code>audit:read</code> in the same
 organization can confirm a guess with one exec per guess, equal inputs give equal values
 within one organization, and the exact byte length is still stored.
-Rows written before round 119 keep the unsalted digest. The details are in <code>governance.md</code>
-(Exec command text).</li>
+Rows written before round 119 keep the unsalted digest. Since round 122 (B199) the command,
+the code and every other argument list are keyed too, under a separate key bound to the
+field&#x27;s place in the details, with the same limits, and a principal who can set labels and
+read the audit log can confirm a guess only against a label at the same place. Rows written
+before round 122 keep their unsalted digest of those. Without the chain key a row keeps only
+the length, so it does not show which command ran. The details are in <code>governance.md</code> (Exec
+command text).</li>
 <li><strong>Sandbox traffic.</strong> Outbound network attempts of a sandbox are not in the audit log. The egress
 proxy and the preview proxy write no audit rows.</li>
 <li><strong>Some mutating routes.</strong> A test walks every mutating route the app registers and requires an

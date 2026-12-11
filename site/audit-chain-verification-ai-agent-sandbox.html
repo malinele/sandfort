@@ -54,6 +54,7 @@ svg{display:block}
 .sec{border-top:1px solid var(--line);position:relative;padding:clamp(64px,9vw,120px) var(--gut)}
 .sec::before,.sec::after{content:"";position:absolute;top:-5px;width:9px;height:9px;background:linear-gradient(var(--faint),var(--faint)) center/1px 9px no-repeat,linear-gradient(var(--faint),var(--faint)) center/9px 1px no-repeat}
 .sec::before{left:-5px}.sec::after{right:-5px}
+main{overflow-x:clip}
 .sec.first{border-top:0;padding-top:clamp(48px,6vw,80px);padding-bottom:clamp(40px,5vw,64px)}
 .sec.first::before,.sec.first::after{display:none}
 
@@ -250,8 +251,8 @@ console.log(result.ok, result.reason)</pre></div>
   <div class="head"><h2 id="h-not">What is not logged</h2></div>
   <div class="art">
     <ul class="prose">
-      <li><b>Command text, code and args.</b> A row keeps <code>redacted-sha256:</code> and the byte length. <code>env</code> keeps only variable names. These digests are unsalted, so a guessable value can be confirmed by hashing a guess. The args of a code run are keyed instead only for an organization the operator lists in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code>. For that organization the row also keeps the redacted command text or code in <code>command_text</code>, cut to 512 characters, and the command or code digest is taken over that stored text. The setting is off by default.</li>
-      <li><b>Stdin of an exec.</b> In 0.1.0b97 a row keeps a per-organization HMAC-SHA256 digest and the byte length when <code>SANDFORT_AUDIT_CHAIN_KEY</code> is set, and only the byte length without it. Rows written before 0.1.0b97 keep an unsalted digest in that field.</li>
+      <li><b>Command text, code and args.</b> A row keeps a digest and the byte length of each, never the value, and the same holds for the <code>cmd</code> and <code>token</code> fields. <code>env</code> keeps only variable names. From 0.1.0b98 the digest is stored as <code>hmac_sha256</code> with the prefix <code>redacted-hmac-sha256:</code>, an HMAC-SHA256 under a key derived from <code>SANDFORT_AUDIT_CHAIN_KEY</code> and the organization, and a row written without that key keeps only <code>length</code>. The byte length is exact, and whoever holds the chain key can still compute the digest of a guess. Rows written before 0.1.0b98 keep <code>redacted-sha256:</code> and the byte length, an unsalted digest, so a guessable value in one of them can be confirmed by hashing a guess. For an organization the operator lists in <code>SANDFORT_EXEC_TRANSCRIPT_ORG_IDS</code> the args of a code run have been keyed since 0.1.0b97, and the row also keeps the redacted command text or code in <code>command_text</code>, cut to 512 characters, and the command or code digest is taken over that stored text. The setting is off by default.</li>
+      <li><b>Stdin of an exec.</b> Since 0.1.0b97 a row keeps a per-organization HMAC-SHA256 digest and the byte length when <code>SANDFORT_AUDIT_CHAIN_KEY</code> is set, and only the byte length without it. Rows written before 0.1.0b97 keep an unsalted digest in that field.</li>
       <li><b>Command output, and terminal keystrokes and output.</b> A terminal session records create, resize and close.</li>
       <li><b>Outbound traffic from a sandbox.</b> The egress proxy and the preview proxy write no rows.</li>
       <li><b>Failed authentication.</b> A missing, malformed, unknown or wrong-secret key leaves no row. A revoked or expired key with a correct secret leaves one <code>request.denied</code> row per key per 60 seconds per server process.</li>

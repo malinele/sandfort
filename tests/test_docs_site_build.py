@@ -399,9 +399,9 @@ def test_pages_configmap_has_room_for_more_documentation(built: Path) -> None:
 @needs_private_ops
 def test_configmaps_share_no_key_and_cover_every_page(built: Path) -> None:
     pages, spec = _deploy_pages_keys(), _deploy_spec_keys()
-    assert not set(pages) & set(spec)  # a projected volume rejects a key from two sources
-    # The spec and the largest page (the guide) live in the second ConfigMap (round 63).
-    assert set(spec) == {"openapi.json", "guide.html"}
+    assert not set(pages) & set(spec)  # a shared key is dead weight, the later source shadows it
+    # The spec, the guide (round 63) and security.html (round 120, B203) are in the second one.
+    assert set(spec) == {"openapi.json", "guide.html", "security.html"}
     assert set(PAGES) <= {*pages, *spec}
     assert {*pages, *spec} == {p.name for p in built.iterdir() if p.is_file()} - {SPEC_SIDECAR}
 

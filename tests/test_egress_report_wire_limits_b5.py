@@ -22,13 +22,15 @@ from sandfort.egress.report_wire import (
 
 def _raw(**overrides: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
+        "v": 1,
         "nonce": "nonce_1",
         "instance": "inst_1",
         "seq": 42,
         "final": False,
         "span_s": 60,
         "age_s": 3,
-        "dropped": 0,
+        "unattributed_lost": 0,
+        "lost_age_s": 0,
         "sandboxes": [],
     }
     return {**body, **overrides}
@@ -36,7 +38,7 @@ def _raw(**overrides: Any) -> dict[str, Any]:
 
 def _raw_entry(**overrides: Any) -> dict[str, Any]:
     entry: dict[str, Any] = {"sandbox_id": "sbx_1", "allowed": 1, "dropped": 0, "denied": {}}
-    return {**entry, **overrides}
+    return {**entry, "lost": 0, **overrides}
 
 
 def _bytes(raw: object) -> bytes:
@@ -51,7 +53,8 @@ def _report(entries: tuple[ReportEntry, ...] = (), **kw: Any) -> Report:
         "final": False,
         "span_s": 60,
         "age_s": 3,
-        "dropped": 0,
+        "unattributed_lost": 0,
+        "lost_age_s": 0,
     }
     return Report(**{**fields, **kw}, sandboxes=entries)
 
@@ -60,13 +63,13 @@ def test_limits_added_by_the_review() -> None:
     assert (MAX_SEQ, MAX_CLASSES) == (2**62, 64)
 
 
-@pytest.mark.parametrize("seq", [0, MAX_COUNT + 1, 2**62])
+@pytest.mark.parametrize("seq", [1, MAX_COUNT + 1, 2**62])
 def test_seq_has_its_own_wider_limit(seq: int) -> None:
     assert parse_report(_bytes(_raw(seq=seq))).seq == seq
     assert parse_report(encode_report(_report(seq=seq))).seq == seq
 
 
-@pytest.mark.parametrize("seq", [2**62 + 1, -1])
+@pytest.mark.parametrize("seq", [2**62 + 1, -1, 0])
 def test_seq_outside_its_limit_is_refused(seq: int) -> None:
     with pytest.raises(ReportWireError):
         parse_report(_bytes(_raw(seq=seq)))

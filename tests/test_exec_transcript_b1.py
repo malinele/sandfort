@@ -5,11 +5,15 @@ For an org the operator lists in ``SANDFORT_EXEC_TRANSCRIPT_ORG_IDS``, the audit
 ``command_text`` (the command or code, redacted, at most 512 characters) and
 ``command_truncated``. For a listed org the digest under ``command``, ``args`` or ``code`` is
 taken over the stored text, so a reader cannot test guesses for a redacted secret against it. The
-row of an org that is not listed is the same as before B1. FakeDriver, temp SQLite, httpx.
+row of an org that is not listed is the same as before B1. Most rows here are written without
+``SANDFORT_AUDIT_CHAIN_KEY``, so each digested key keeps only its byte length (B192, B199). The
+guess tests set the key and check the field digest is of the stored text, not of what ran.
+FakeDriver, temp SQLite, httpx.
 """
 
 import base64
 import hashlib
+import hmac
 import json
 import shlex
 from collections.abc import AsyncIterator, Mapping
@@ -56,11 +60,13 @@ TODAY_CODE_RUN_KEYS = {"language", "code", "args", "cwd", "env", "timeout_s"}
 
 LISTED = new_org_id()
 OTHER = new_org_id()
+CHAIN_KEY = "chain-key-" + "t" * 32  # built from parts so no line reads like a real key
+FIELD_LABEL = b"sandfort/audit/field-digest/v1"  # the published B199 label
 
 
-def digest_of(text: str) -> dict[str, Any]:
-    raw = text.encode()
-    return {"sha256": "redacted-sha256:" + hashlib.sha256(raw).hexdigest(), "length": len(raw)}
+def length_of(text: str) -> dict[str, Any]:
+    """A digested key with no chain key keeps only the byte length, never a sha256 (B199)."""
+    return {"length": len(text.encode())}
 
 
 @pytest.fixture
@@ -224,7 +230,7 @@ async def test_execute_for_a_listed_org_stores_the_redacted_command(
     assert details[COMMAND_TEXT_KEY] == "curl -H 'Authorization: [redacted]' https://x"
     assert details[COMMAND_TRUNCATED_KEY] is False
     assert details[COMMAND_REDACTED_KEY] is True
-    assert details["command"] == digest_of(details[COMMAND_TEXT_KEY])
+    assert details["command"] == length_of(details[COMMAND_TEXT_KEY])
     assert details["stdin"] == {"length": len(b"in-secret")}  # no chain key: length only (B192)
     assert "in-secret" not in str(details)
 
@@ -240,7 +246,7 @@ async def test_execute_cuts_a_long_command_to_512_characters(
     assert details[COMMAND_TEXT_KEY] == long_command[:LIMIT]
     assert details[COMMAND_TRUNCATED_KEY] is True
     assert details[COMMAND_REDACTED_KEY] is False
-    assert details["command"] == digest_of(long_command[:LIMIT])
+    assert details["command"] == length_of(long_command[:LIMIT])
 
 
 async def test_execute_with_argv_stores_the_joined_line(
@@ -263,7 +269,7 @@ async def test_execute_for_an_org_not_listed_writes_todays_row(
 
     assert set(details) == TODAY_EXECUTE_KEYS
     assert details == {
-        "command": digest_of(BEARER_COMMAND),
+        "command": length_of(BEARER_COMMAND),
         "args": None,
         "cwd": None,
         "env": {"keys": [], "value_count": 0},  # the schema's default env is {}
@@ -285,8 +291,8 @@ async def test_code_run_for_a_listed_org_stores_the_redacted_code(
     assert details[COMMAND_TEXT_KEY] == f"token = '{MARKER}'\nprint(token)"
     assert details[COMMAND_TRUNCATED_KEY] is False
     assert "ABCDEFGHIJKLMNOP" not in str(details)
-    assert details["code"] == digest_of(details[COMMAND_TEXT_KEY])
-    assert details["code"] != digest_of(code)
+    assert details["code"] == length_of(details[COMMAND_TEXT_KEY])
+    assert details["code"] != length_of(code)
 
 
 async def test_code_run_cuts_long_code_to_512_characters(
@@ -309,9 +315,9 @@ async def test_code_run_for_an_org_not_listed_writes_todays_row(
     details = await run(app, client, OTHER, CODE_RUN_ACTION, {"language": "python", "code": code})
 
     assert set(details) == TODAY_CODE_RUN_KEYS
-    assert details["code"] == digest_of(code)
+    assert details["code"] == length_of(code)
     assert details["language"] == "python"
-    assert details["args"] == digest_of("[]")  # args is digested too, an empty list as "[]"
+    assert details["args"] == length_of("[]")  # args too, an empty list as "[]"
 
 
 async def test_a_driver_exec_request_is_unchanged_by_the_transcript(
@@ -338,40 +344,52 @@ BASIC_COMMAND = f"curl -sf -H 'Authorization: Basic {BASIC_SECRET}' https://regi
 USERINFO_ARGV = ["git", "clone", "https://deploy:hunter2@git.internal/team/app.git"]
 
 
+def field_mac(value: Any, key: str) -> str:
+    """The B199 field digest of top-level ``key`` in ``LISTED``, from the published spec."""
+    root = hmac.new(CHAIN_KEY.encode(), FIELD_LABEL, hashlib.sha256).digest()
+    org = hmac.new(root, b"org:" + LISTED.encode(), hashlib.sha256).digest()
+    text = isinstance(value, str)
+    raw = value.encode() if text else json.dumps(value, separators=(",", ":")).encode()
+    message = json.dumps([key]).encode() + b"\x00" + (b"s" if text else b"j") + raw
+    return "redacted-hmac-sha256:" + hmac.new(org, message, hashlib.sha256).hexdigest()
+
+
 def guess_matches(details: Mapping[str, Any], key: str, secret: str, original: Any) -> bool:
-    """Put ``secret`` back for the marker and test the guess the way an audit reader could."""
+    """Put ``secret`` back for the marker and test the guess as the chain key's holder could."""
     guess = details[COMMAND_TEXT_KEY].replace(MARKER, secret)
-    candidates = {guess, json.dumps(original, separators=(",", ":"))}
-    return any(details[key] == digest_of(candidate) for candidate in candidates)
+    assert details[key]["hmac_sha256"] == field_mac(details[COMMAND_TEXT_KEY], key)
+    return details[key]["hmac_sha256"] in {field_mac(guess, key), field_mac(original, key)}
 
 
 async def test_a_basic_credential_cannot_be_recovered_from_the_command_digest(
-    app: FastAPI, client: httpx.AsyncClient
+    app: FastAPI, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("SANDFORT_AUDIT_CHAIN_KEY", CHAIN_KEY)
     details = await run(app, client, LISTED, EXECUTE_ACTION, {"command": BASIC_COMMAND})
 
     assert BASIC_SECRET not in str(details)
     assert details[COMMAND_REDACTED_KEY] is True
-    assert details["command"] != digest_of(BASIC_COMMAND)
     assert not guess_matches(details, "command", f"Basic {BASIC_SECRET}", BASIC_COMMAND)
+    assert details["command"]["length"] != len(BASIC_COMMAND.encode())
     assert details["command"]["length"] == len(details[COMMAND_TEXT_KEY].encode())
 
 
 async def test_a_userinfo_password_cannot_be_recovered_from_the_args_digest(
-    app: FastAPI, client: httpx.AsyncClient
+    app: FastAPI, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("SANDFORT_AUDIT_CHAIN_KEY", CHAIN_KEY)
     details = await run(app, client, LISTED, EXECUTE_ACTION, {"argv": USERINFO_ARGV})
 
     assert "hunter2" not in str(details)
-    assert details["args"] == digest_of(details[COMMAND_TEXT_KEY])
     assert not guess_matches(details, "args", "deploy:hunter2", USERINFO_ARGV)
+    assert details["args"]["length"] == len(details[COMMAND_TEXT_KEY].encode())
     assert details["command"] is None
 
 
-async def test_an_unlisted_row_keeps_the_digest_of_what_ran(
+async def test_an_unlisted_row_keeps_the_length_of_what_ran(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
     details = await run(app, client, OTHER, EXECUTE_ACTION, {"argv": USERINFO_ARGV})
 
-    assert details["args"] == digest_of(json.dumps(USERINFO_ARGV, separators=(",", ":")))
+    assert details["args"] == length_of(json.dumps(USERINFO_ARGV, separators=(",", ":")))
     assert COMMAND_REDACTED_KEY not in details

@@ -41,6 +41,9 @@ python3.12 -m venv .venv
 - `.venv/bin/python -m pytest -q` (unit, the `load` profile is deselected by default. Add `-m "docker and not load"` for driver tests and `-m load tests/load/test_load_profile.py` for the load profile, alone.)
 - Single test: `.venv/bin/python -m pytest tests/path/test_file.py::test_name -q`
 - `.venv/bin/python -m mypy --strict src/sandfort`
+- `MYPYPATH=sdk/python/src .venv/bin/python -m mypy --strict cli/src/sandfort_cli` and
+  `.venv/bin/python -m mypy --strict sdk/python/src/sandfort_sdk` (the CLI imports `sandfort_sdk`,
+  which is not installed next to the server, so its source path goes on `MYPYPATH`)
 - `.venv/bin/ruff check .`
 - `PYTHONPATH=src .venv/bin/lint-imports` (layer contracts in `pyproject.toml [tool.importlinter]`)
 - `.venv/bin/uvicorn --factory sandfort.main:create_app` (dev server; the

@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sandfort.db.locking import QuotaLock, quota_lock_for
 from sandfort.db.repositories.api_keys import SqlApiKeyRepository
 from sandfort.db.repositories.audit import SqlAuditRepository
+from sandfort.db.repositories.egress_reporters import SqlEgressReporterRepository
+from sandfort.db.repositories.egress_summary import SqlEgressSummaryRepository
 from sandfort.db.repositories.events import SqlEventRepository
 from sandfort.db.repositories.exec import SqlExecCommandRepository, SqlExecSessionRepository
 from sandfort.db.repositories.idempotency import SqlIdempotencyRepository
@@ -73,6 +75,9 @@ class UnitOfWork:
     webhooks: WebhookRepository
     usage: UsageRepository
     nodes: NodeRepository
+    # Not on the frozen UnitOfWorkPort: reached through egress_summary(uow), egress_reporters(uow).
+    egress_summary: SqlEgressSummaryRepository
+    egress_reporters: SqlEgressReporterRepository
 
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session = session_factory()
@@ -95,6 +100,8 @@ class UnitOfWork:
         self.webhooks = SqlWebhookRepository(self._session)
         self.usage = SqlUsageRepository(self._session)
         self.nodes = SqlNodeRepository(self._session)
+        self.egress_summary = SqlEgressSummaryRepository(self._session)
+        self.egress_reporters = SqlEgressReporterRepository(self._session)
         self.quota_lock: QuotaLock = quota_lock_for(self._session)  # by dialect (WP 5.3)
 
     @property

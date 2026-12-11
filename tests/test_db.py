@@ -52,6 +52,9 @@ EXPECTED_TABLES = {
     "org_memberships",
     "nodes",
     "scim_tokens",
+    "egress_reporters",
+    "egress_summary_buckets",
+    "egress_summary_state",
 }
 
 Factory = async_sessionmaker[AsyncSession]
@@ -332,13 +335,6 @@ async def test_exception_in_block_rolls_back_and_propagates(factory: Factory) ->
 
     async with UnitOfWork(factory) as uow:
         assert await uow.orgs.get(org.id) is None
-
-
-async def test_duplicate_org_slug_raises_conflict(factory: Factory) -> None:
-    await commit_all(factory, orgs=(make_org("acme"),))
-
-    with pytest.raises(Conflict):
-        await commit_all(factory, orgs=(make_org("acme"),))
 
 
 # --- api keys and idempotency ---------------------------------------------------

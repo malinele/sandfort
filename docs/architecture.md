@@ -240,6 +240,9 @@ src/sandfort/
       events.py webhooks.py audit.py usage.py idempotency.py nodes.py pty.py
       scim_tokens.py users.py                                    (one impl each)
       webhook_endpoint_state.py  narrow endpoint row writes and reads mixed into the webhook repo
+      egress_summary.py egress_watermarks.py egress_reporters.py  egress summary buckets, the
+                               window lock and two watermarks, proxy reporter rows (B5, round 120;
+                               reached through egress_summary(uow) and egress_reporters(uow))
   migrations/                  alembic env.py (render_as_batch for sqlite) + versions/
   services/                    (main modules; not every file is listed)
     sandboxes.py               create/start/stop/delete/update orchestration (UoW + jobs)
@@ -449,7 +452,7 @@ which nothing emits yet. An auto stop arrives as `sandbox.stopped` with `stop_ca
 
 ## 4. Data model
 
-Conventions: the primary key of an entity table is a prefixed time-sortable id, `TEXT(30)` (see D8). The exceptions are in `src/sandfort/db/models/`: `nodes.id` is an operator-set `String(64)`, `usage_intervals` and `quota_ledger` use an integer autoincrement `id`, and `quotas`, `idempotency_keys`, `org_memberships` and `usage_rollups` use their `org_id` or a composite key (`(org_id, key)`, `(user_id, org_id)`, `(org_id, period_start, dimension)`) as primary key. Times are tz-aware UTC. JSON columns use generic `JSON`. Enums are `TEXT` + `CHECK`. Each row below lists the `created_at` and `updated_at` columns its table has, and only `sandboxes` has a `version` int for optimistic locking.
+Conventions: the primary key of an entity table is a prefixed time-sortable id, `TEXT(30)` (see D8). The exceptions are in `src/sandfort/db/models/`: `nodes.id` is an operator-set `String(64)`, `usage_intervals` and `quota_ledger` use an integer autoincrement `id`, and `quotas`, `idempotency_keys`, `org_memberships` and `usage_rollups` use their `org_id` or a composite key (`(org_id, key)`, `(user_id, org_id)`, `(org_id, period_start, dimension)`) as primary key. The egress summary tables (B5) are exceptions too: `egress_reporters` is keyed by the proxy's `instance_id` (`String(64)`), `egress_summary_buckets` by `(sandbox_id, window_start, window_end)` and `egress_summary_state` by an integer `id` that is always 1. Times are tz-aware UTC. JSON columns use generic `JSON`. Enums are `TEXT` + `CHECK`. Each row below lists the `created_at` and `updated_at` columns its table has, and only `sandboxes` has a `version` int for optimistic locking.
 
 | Table | Key fields |
 |---|---|
@@ -477,6 +480,9 @@ Conventions: the primary key of an entity table is a prefixed time-sortable id, 
 | `usage_intervals` | id (integer autoincrement), org_id, sandbox_id, dimension(vcpu\|memory_mib\|disk_gib), amount, started_at, ended_at NULL. IDX(org_id, ended_at), IDX(sandbox_id, ended_at) |
 | `usage_rollups` | PK(org_id, period_start, dimension), dimension(vcpu\|memory_mib\|disk_gib), total |
 | `idempotency_keys` | PK(org_id, key), request_hash, response_status, response_body JSON, expires_at. IDX(expires_at) |
+| `egress_reporters` | instance_id (`String(64)`, the proxy process id) PK, last_seq, last_digest NULL, acked_until, first_seen_at, last_seen_at, ended_at NULL, loss_intervals (JSON list of at most 8 merged `[since, until]` pairs, default `[]`, B210), loss_unattributed, loss_events (both saturate at 2^53 - 1). IDX(last_seen_at), IDX(ended_at, last_seen_at, acked_until) for the successor floor. Deleted by age only (B5, migration 0032) |
+| `egress_summary_buckets` | PK(sandbox_id, window_start, window_end), org_id FK, allowed, dropped, unknown, carried, lost (each saturates at 2^53 - 1), denied JSON (class to count), instances JSON (at most 8 ids), carried_from NULL, lossy. No FK to `sandboxes`. A bucket is deleted once its `sandbox.egress_summary` audit row is written. IDX(window_end), IDX(window_start) |
+| `egress_summary_state` | id PK (always 1, CHECK), closed_through, written_through. Seeded at the epoch by migration 0032, created on first use otherwise. Changed only under the window lock (a transaction advisory lock on Postgres) |
 
 **Lifecycle transitions** (`domain/lifecycle.py`):
 - `pending→creating→started`

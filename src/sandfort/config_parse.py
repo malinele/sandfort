@@ -6,6 +6,7 @@ module and re-exports every public name below as the same object, so
 """
 
 import ipaddress
+from collections.abc import Mapping
 
 from sandfort.domain.isolation import TIERS
 
@@ -15,6 +16,8 @@ GVISOR_RUNTIME_PREFIX = "runsc"  # a gvisor tier's runtime name starts with this
 KATA_RUNTIME_MARKER = "kata"  # a microvm tier's runtime name contains this
 GVISOR_DNS_SEPARATOR = ","
 TIER_LIST_SEPARATOR = ","
+TRUE_WORDS = ("1", "true", "yes", "on")
+FALSE_WORDS = ("0", "false", "no", "off")
 # Test hooks of ``SANDFORT_FAULT_INJECTION`` (never for production; see docs/operations.md).
 FAULT_RESIZE_COMMIT_FAIL = "resize_commit_fail"  # a DriverError instead of the resize commit
 FAULT_RESIZE_CREATE_FAIL = "resize_create_fail"  # a DriverError instead of the create after it
@@ -29,6 +32,24 @@ VALID_FAULTS = (
     FAULT_VOLUME_RECOVERY_CLEAR_FAIL,
 )
 LIST_SEPARATOR = ","
+
+
+def parse_boolean(source: Mapping[str, str], name: str, default: bool) -> bool:
+    """``SANDFORT_<name>`` as a boolean: ``default`` when unset, else a true or false word.
+
+    Case and surrounding blanks do not matter. Any other value raises ``ValueError`` naming
+    the variable and quoting the raw value. ``source`` is the mapping to read (never the
+    process environment, which the caller passes in).
+    """
+    raw = source.get(ENV_PREFIX + name)
+    if raw is None:
+        return default
+    lowered = raw.strip().lower()
+    if lowered in TRUE_WORDS:
+        return True
+    if lowered in FALSE_WORDS:
+        return False
+    raise ValueError(f"{ENV_PREFIX}{name} must be a boolean, got {raw!r}")
 
 
 def parse_fault_injection(raw: str) -> tuple[str, ...]:

@@ -22,7 +22,7 @@ from fastapi import FastAPI
 
 from sandfort.api.app import _serve_lifespan
 from sandfort.api.deps import DRIVER_ATTR
-from sandfort.api.wiring import ENGINE_ATTR, JOB_RUNNER_ATTR
+from sandfort.api.wiring import EGRESS_SUMMARY_CLOSER_ATTR, ENGINE_ATTR, JOB_RUNNER_ATTR
 from sandfort.config import Settings
 from sandfort.drivers.docker import lanes
 from sandfort.drivers.docker.driver import DockerDriver
@@ -298,6 +298,16 @@ class StubWorker:
         self._events.append("workers.stop")
 
 
+class SilentWorker:
+    """The egress summary closer has no flag, so every lifespan starts one; this records nothing."""
+
+    def start(self) -> None:
+        pass
+
+    async def stop(self) -> None:
+        pass
+
+
 class StubEngine:
     def __init__(self, events: list[str]) -> None:
         self._events = events
@@ -327,7 +337,7 @@ class DriverWithoutAclose:
 
 
 def lifespan_app(events: list[str], driver: object) -> FastAPI:
-    """An app whose state holds stubs only; a single worker (the job runner) is enabled."""
+    """An app whose state holds stubs only; the job runner is the one worker that records events."""
     app = FastAPI()
     app.state.settings = Settings(
         job_execution_enabled=True,
@@ -342,6 +352,7 @@ def lifespan_app(events: list[str], driver: object) -> FastAPI:
     setattr(app.state, ENGINE_ATTR, StubEngine(events))
     setattr(app.state, DRIVER_ATTR, driver)
     setattr(app.state, JOB_RUNNER_ATTR, StubWorker(events))
+    setattr(app.state, EGRESS_SUMMARY_CLOSER_ATTR, SilentWorker())  # no flag: always started
     return app
 
 

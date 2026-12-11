@@ -27,10 +27,12 @@ credential; a refused name only as its length and a keyed digest (``sandfort.egr
 repeated denies once per interval (``sandfort.egress.deny_log``). Every decision is also counted
 with bounded labels (``sandfort.egress.metrics``), served on loopback only when configured
 (``sandfort.egress.metrics_listener``) and counted per verified sandbox in an in-memory tally
-(``sandfort.egress.summary``, nothing is reported yet). The dial, the 200 and relay, the deny and
-drop answers and the release of slots are in ``sandfort.egress.after_admission``. The TLS bridge
-(``sandfort.egress.tls_bridge``) is built only when ``SANDFORT_EGRESS_TLS_SECRET`` is set. The
-request read is bounded by ``REQUEST_TIMEOUT_S``, everything after it by ``admission_cap_s``.
+(``sandfort.egress.summary``), which ``sandfort.egress.report_client`` reports to the api when
+``SANDFORT_EGRESS_REPORT_S`` is set (the stop on SIGTERM is in ``sandfort.egress.stop_signal``).
+The dial, the 200 and relay, the deny and drop answers and the release of slots are in
+``sandfort.egress.after_admission``. The TLS bridge (``sandfort.egress.tls_bridge``) is built
+only when ``SANDFORT_EGRESS_TLS_SECRET`` is set. The request read is bounded by
+``REQUEST_TIMEOUT_S``, everything after it by ``admission_cap_s``.
 ``SANDFORT_EGRESS_SECRET`` is required; the other settings are in
 ``sandfort.egress.proxy_limits`` and docs/operations.md. ``EgressProxy`` is permissive;
 ``ProxyConfig`` (re-exported) and ``EgressProxy.from_config`` are restrictive.
@@ -96,6 +98,7 @@ from sandfort.egress.relay import (
 )
 from sandfort.egress.rules import target_address
 from sandfort.egress.slots import ConnectionSlots
+from sandfort.egress.stop_signal import HandlerSet, serve_until_stopped
 from sandfort.egress.summary import EgressTally
 from sandfort.egress.tls_bridge import TlsBridge, bridge_from
 from sandfort.egress.tokens import LEGACY_TOKEN_CUTOVER
@@ -169,6 +172,7 @@ class EgressProxy:
         self._deny_log = deny_log or DenyLog()
         self.metrics = EgressMetrics() if metrics is None else metrics
         self.tally = EgressTally(self.metrics)
+        self.handlers = HandlerSet()  # what each open handler reached, for the stop
         self._resolver = resolver
         self._checker = checker
         self._denied = tuple(denied_networks)
@@ -261,7 +265,7 @@ class EgressProxy:
         await stop_sweeper(self._sweeper, self._policy)
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        seen = Seen()
+        seen = self.handlers.add(Seen(), writer)
         try:
             self._slots.enter(writer, seen)
             request = await asyncio.wait_for(read_request(reader), REQUEST_TIMEOUT_S)
@@ -282,6 +286,7 @@ class EgressProxy:
         except (OSError, TimeoutError):
             note_dropped(seen, tally=self.tally, secret=self._secret)
         finally:
+            self.handlers.discard()
             await finish(writer, seen, tunnels=self._tunnels, slots=self._slots)
 
     async def _admit(self, request: Request, seen: Seen) -> Connection:
@@ -350,7 +355,7 @@ async def _serve(config: ProxyConfig) -> None:
     _log.info("egress proxy listening on %s:%d", config.host, config.port)
     async with server, aclosing(proxy), serving_dns_sink(config.dns_sink_address):
         async with serving_metrics(config.metrics_listen, proxy.metrics):
-            await server.serve_forever()
+            await serve_until_stopped(server, proxy, config)
 
 
 def main(environ: Mapping[str, str] | None = None) -> int:

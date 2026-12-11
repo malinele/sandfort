@@ -14,6 +14,7 @@ import os
 import socket
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -39,7 +40,13 @@ LOOPBACK = "127.0.0.1"
 PEPPER = "measurement-pepper"
 STARTED_AT = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 SETTLE_S = 0.5  # the server finishes accepts and closes before a count
+SETTLE_POLL_S = 0.1  # between the re-reads that follow
+SETTLE_DEADLINE_S = 5.0  # a count that still moves after this long is returned as it stands
+SETTLE_STABLE_READS = 3  # equal consecutive reads that count as settled (B239)
 STARTUP_TIMEOUT_S = 20.0
+# uvicorn closes an idle keep-alive connection after 5 s by default, which is shorter than a run
+# and would drop the keep-alive clients between stages (B239). Held for longer than any run.
+KEEP_ALIVE_TIMEOUT_S = 600
 
 
 @dataclass(frozen=True)
@@ -158,8 +165,22 @@ async def spawn(api_port: int, proxy_port: int, key: str) -> ChildProcess:
 
 
 async def settled() -> int:
+    """Wait SETTLE_S, then re-read until the count holds still, so closing sockets are gone.
+
+    Descriptors of the previous phase can still be closing after SETTLE_S, and one read then
+    reports a count that is too high. Three equal reads in a row end the wait, and the deadline
+    ends it for a count that never settles. This is not what caused the B239 drop of 32, which
+    was the idle keep-alive connections expiring (see KEEP_ALIVE_TIMEOUT_S).
+    """
     await asyncio.sleep(SETTLE_S)
-    return open_descriptors()
+    deadline = time.monotonic() + SETTLE_DEADLINE_S
+    recent = [open_descriptors()]
+    while time.monotonic() < deadline:
+        if len(recent) >= SETTLE_STABLE_READS and len(set(recent[-SETTLE_STABLE_READS:])) == 1:
+            break
+        await asyncio.sleep(SETTLE_POLL_S)
+        recent.append(open_descriptors())
+    return recent[-1]
 
 
 async def stage(child: ChildProcess, cmd: str, count: int) -> tuple[int, int]:
@@ -221,7 +242,14 @@ async def measure(*, streams: int, terminals: int, keepalives: int) -> FdMeasure
         proxy = create_proxy_app(settings, api_app=app)
         servers = [
             uvicorn.Server(
-                uvicorn.Config(a, host=LOOPBACK, port=p, log_config=None, access_log=False)
+                uvicorn.Config(
+                    a,
+                    host=LOOPBACK,
+                    port=p,
+                    log_config=None,
+                    access_log=False,
+                    timeout_keep_alive=KEEP_ALIVE_TIMEOUT_S,
+                )
             )
             for a, p in ((app, api_port), (proxy, proxy_port))
         ]

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from redeploy_sandbox_support import sandboxed_env
+
 ROOT = Path(__file__).resolve().parents[1]
 REDEPLOY = ROOT / "deploy" / "redeploy-beta.sh"
 PRIVATE_OPS_REASON = "private ops script not present in public tree"
@@ -29,6 +31,7 @@ def _run(tmp_path: Path, snippet: str) -> str:
         text=True,
         check=False,
         cwd=ROOT,
+        env=sandboxed_env(tmp_path),
     )
     assert result.returncode == 0, result.stderr
     return result.stdout

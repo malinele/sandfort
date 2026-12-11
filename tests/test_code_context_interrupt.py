@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from code_context_sleeper_support import READY_DEADLINE_S, ready_sleeper
 from sandfort.toolbox import code_contexts
 from test_code_contexts import (
     MAX_SOCKET_PATH,
@@ -36,8 +37,6 @@ from test_code_contexts import (
 
 BUSY_DEADLINE_S = 10.0
 SETTLE_S = 0.3
-READY_DEADLINE_S = 30.0
-READY_SLEEPER_CODE = "import time; print('ready', flush=True); time.sleep(60)"
 
 
 # --- the handler, in this process (no bound socket needed) --------------------------------
@@ -237,30 +236,6 @@ def proc(tmp_path: Path) -> Path:
     root = tmp_path / "proc"
     root.mkdir()
     return root
-
-
-def ready_sleeper() -> subprocess.Popen[bytes]:
-    """A sleeper that has finished interpreter start-up and is about to sleep.
-
-    A SIGINT that lands while a fresh interpreter is still importing (slow under load) can be
-    swallowed by the start-up code, leaving a process that never dies. Tests that assert the
-    sleeper ends on SIGINT must therefore signal it only after it reports ready.
-
-    Diagnosis of the earlier flake: the SIGINT landed before the fresh interpreter had installed
-    its default SIGINT handler, so it never became a KeyboardInterrupt and the sleeper lived on.
-    """
-    process = subprocess.Popen([sys.executable, "-c", READY_SLEEPER_CODE], stdout=subprocess.PIPE)
-    assert process.stdout is not None
-    try:
-        readable, _, _ = select.select([process.stdout], [], [], READY_DEADLINE_S)
-        assert readable, "the sleeper never reported ready"
-        assert process.stdout.readline() == b"ready\n"
-    except BaseException:
-        stop(process)
-        raise
-    finally:
-        process.stdout.close()
-    return process
 
 
 def test_the_interrupt_script_signals_the_process_whose_cmdline_names_the_directory(

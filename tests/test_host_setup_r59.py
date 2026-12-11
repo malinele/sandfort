@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from redeploy_sandbox_support import sandboxed_env
+
 DEPLOY = Path(__file__).resolve().parent.parent / "deploy"
 SCRIPT = DEPLOY / "host-setup.sh"
 REDEPLOY = DEPLOY / "redeploy-beta.sh"
@@ -442,17 +444,21 @@ def test_summary_says_gateway_unknown_before_the_network_exists(
 # 6. Redeploy reminder
 
 
-@needs_private_ops
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
-def test_redeploy_reminder_command_carries_the_proxy_from_the_env_file() -> None:
-    result = subprocess.run(
+def _print_reminder(tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
         ["bash", str(REDEPLOY), "--print-host-setup-command"],
         capture_output=True,
         text=True,
         timeout=30,
-        check=False,
+        check=True,
+        env=sandboxed_env(tmp_path),
     )
 
+
+@needs_private_ops
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_redeploy_reminder_command_carries_the_proxy_from_the_env_file(tmp_path: Path) -> None:
+    result = _print_reminder(tmp_path)
     command = result.stdout.strip()
     assert result.returncode == 0, result.stderr
     assert "SF_EGRESS_PROXY=" in command
@@ -473,13 +479,7 @@ def _reminder_proxy_value(tmp_path: Path, env_lines: list[str]) -> str:
     sudo = bin_dir / "sudo"
     sudo.write_text('#!/bin/sh\nexec env "$@"\n')
     sudo.chmod(sudo.stat().st_mode | stat.S_IXUSR)
-    printed = subprocess.run(
-        ["bash", str(REDEPLOY), "--print-host-setup-command"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=True,
-    ).stdout.strip()
+    printed = _print_reminder(tmp_path).stdout.strip()
     command = printed.replace("cd /home/sandfort/sandfort/deploy &&", f"cd {deploy} &&", 1)
     result = subprocess.run(
         ["sh", "-c", command],

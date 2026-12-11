@@ -42,6 +42,7 @@ from sandfort.preflight import ConfigurationError, check_preflight
 from sandfort.proxy.app import MAX_KEEPALIVE
 from sandfort.proxy.app import create_proxy_app as build_proxy_app
 from sandfort.proxy.hygiene import install_log_redaction
+from sandfort.schema_check import check_schema
 
 __all__ = ["create_app", "create_proxy_app", "main"]
 
@@ -253,6 +254,14 @@ def _load_settings(args: argparse.Namespace) -> Settings:
     return settings
 
 
+def _check_schema(settings: Settings) -> None:
+    """The database revision check (``schema_check``): prod refuses with exit code 2, else warns."""
+    try:
+        check_schema(settings)
+    except ConfigurationError as error:
+        _exit_with(error.findings)
+
+
 def _preview_need(settings: Settings) -> int | None:
     """Descriptors the in-process preview proxy can hold (``fd_limit``), its keep-alive pool too.
 
@@ -269,6 +278,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--port", type=int, help="bind port (default: SANDFORT_PORT)")
     args = parser.parse_args(argv)
     settings = _load_settings(args)
+    _check_schema(settings)
     serves_previews = settings.role in API_ROLES and settings.proxy_enabled
 
     if settings.role in API_ROLES:

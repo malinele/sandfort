@@ -5,6 +5,11 @@ Importing this package registers every table on ``Base.metadata``.
 
 from sandfort.db.models.api_keys import ApiKeyRow
 from sandfort.db.models.audit import AuditRow
+from sandfort.db.models.egress_summary import (
+    EgressReporterRow,
+    EgressSummaryBucketRow,
+    EgressSummaryStateRow,
+)
 from sandfort.db.models.events import OutboxEventRow
 from sandfort.db.models.exec import ExecCommandRow, ExecSessionRow
 from sandfort.db.models.idempotency import IdempotencyRow
@@ -24,6 +29,9 @@ from sandfort.db.models.webhooks import WebhookDeliveryRow, WebhookEndpointRow
 __all__ = [
     "ApiKeyRow",
     "AuditRow",
+    "EgressReporterRow",
+    "EgressSummaryBucketRow",
+    "EgressSummaryStateRow",
     "ExecCommandRow",
     "ExecSessionRow",
     "IdempotencyRow",

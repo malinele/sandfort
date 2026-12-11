@@ -18,6 +18,7 @@ from sandfort.api.deps import (
     UOW_FACTORY_ATTR,
     get_driver,
 )
+from sandfort.api.egress_wiring import build_egress_summary_closer, node_egress_ready
 from sandfort.api.envelope import Envelope
 from sandfort.api.middleware.rate_limit import TokenBucketRateLimiter, install_rate_limit
 from sandfort.api.middleware.request_id import CorrelatedAuditRecorder, note_refusal_recorded
@@ -36,7 +37,6 @@ from sandfort.domain.sandbox import Sandbox
 from sandfort.drivers.base import SandboxDriver
 from sandfort.drivers.docker.events import ContainerExitWatcher
 from sandfort.drivers.registry import ALL_CAPABILITIES, resolve_driver
-from sandfort.egress.proxy_limits import ENV_POLICY_URL
 from sandfort.errors import InternalError, ValidationFailed
 from sandfort.observability.metrics import with_delivery_metrics
 from sandfort.observability.tracing import (
@@ -111,6 +111,7 @@ USAGE_SERVICE_ATTR = "usage_service"
 METERING_ATTR = "metering_worker"
 AUDIT_RETENTION_ATTR = "audit_retention"
 NODE_REGISTRY_ATTR = "node_registry"
+EGRESS_SUMMARY_CLOSER_ATTR = "egress_summary_closer"
 API_KEY_ADMIN_SERVICE_ATTR = "api_key_admin_service"
 USER_ADMIN_SERVICE_ATTR = "user_admin_service"
 SSO_SERVICE_ATTR = "sso_service"
@@ -146,15 +147,6 @@ class WatchedReconciler(Reconciler):
 
     def _on_container_exit(self, event: Mapping[str, Any]) -> None:
         self.kick_with_rechecks()
-
-
-def node_egress_ready(settings: Settings, environ: Mapping[str, str]) -> bool:
-    """True when this node has a proxy address, a secret and a policy URL; its heartbeat says so.
-
-    The policy URL is read from the same variable the proxy process uses (``environ``).
-    """
-    policy_url = environ.get(ENV_POLICY_URL, "").strip()
-    return bool(settings.egress_proxy_address and settings.egress_secret and policy_url)
 
 
 def docker_client_of(driver: object) -> Any | None:
@@ -501,6 +493,7 @@ def install_services(app: FastAPI, settings: Settings) -> AsyncEngine:
         internal_url=settings.node_internal_url,
         egress_ready=node_egress_ready(settings, os.environ),
     )
+    egress_summary_closer = build_egress_summary_closer(uow_factory, clock, settings)
     auth = AuthContext(
         pepper=settings.api_key_pepper,
         uow_factory=uow_factory,
@@ -575,6 +568,7 @@ def install_services(app: FastAPI, settings: Settings) -> AsyncEngine:
     setattr(app.state, METERING_ATTR, metering_worker)
     setattr(app.state, AUDIT_RETENTION_ATTR, audit_retention)
     setattr(app.state, NODE_REGISTRY_ATTR, node_registry)
+    setattr(app.state, EGRESS_SUMMARY_CLOSER_ATTR, egress_summary_closer)
     setattr(app.state, API_KEY_ADMIN_SERVICE_ATTR, api_key_admin)
     setattr(app.state, USER_ADMIN_SERVICE_ATTR, user_admin)
     setattr(app.state, SSO_SERVICE_ATTR, sso_service)

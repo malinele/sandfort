@@ -210,7 +210,9 @@ To read and verify an organization's audit log as a reviewer, see
   (`tests/test_audit_route_coverage_r96.py`) walks every mutating route the app registers and
   fails when one has neither an audited case nor a reasoned entry on its exemption list. The
   exceptions are the internal egress policy read (`POST /internal/egress/v1/policies`, which
-  changes no state), the PTY WebSocket attach, and a member update (`PATCH /v1/org/members/{id}`
+  changes no state), the internal egress report (`POST /internal/egress/v1/reports`, which
+  writes counts into open buckets only, and the closer writes the audit row, see Egress
+  traffic summaries below), the PTY WebSocket attach, and a member update (`PATCH /v1/org/members/{id}`
   or a SCIM user update) that changes nothing, and a repeat revoke of an API key or a SCIM
   token (it answers 200), both of which write no row. A webhook update
   (`PATCH /v1/webhooks/{id}`) writes `webhook.endpoint_updated` even when no field changed.
@@ -309,6 +311,7 @@ To read and verify an organization's audit log as a reviewer, see
   | `sandbox.auto_stopped`, `sandbox.auto_deleted` | the idle timers |
   | `sandbox.resized`, `sandbox.egress_updated` | a resize, and a runtime egress allowlist replacement. When the `egress_tls` rules change, the `egress_updated` row also carries `old_egress_tls` and `new_egress_tls` (hosts, methods and path prefixes). The `sandbox.create` row carries `egress_tls` the same way |
   | `sandbox.preview_token_created` | a preview token minted. The row holds the port, `ttl_seconds` and `expires_at`, never the token or the URL |
+  | `sandbox.egress_summary` | the egress summary closer: one row per sandbox and time window, with the counts of the egress proxy decisions for that sandbox. Actor type `system`, target the sandbox, outcome `success`. Written only where the proxy reports are switched on. See Egress traffic summaries below |
   | `sandbox.drift_detected`, `sandbox.orphan_removed` | the reconciler: a sandbox that stopped unexpectedly, and a container with no sandbox that was removed. For a container that exited, the row carries `exit_code` (the daemon's recorded code, or `null`) and `oom_killed` (`true`, or `null` when the runtime did not report it) |
   | `sandbox.logs.read`, `sandbox.exec.replay` | a read of logs; a replayed idempotent exec |
   | `toolbox.process.execute`, `toolbox.process.code_run` | a synchronous exec or code-run |
@@ -343,15 +346,25 @@ To read and verify an organization's audit log as a reviewer, see
   wrong-secret keys name no organization and are not recorded. The write is best effort like
   the others.
 - Redaction (`src/sandfort/services/audit.py`): `env` keeps only the sorted names and a
-  count; `code`, `command`, `args`, `cmd` and `token` keep only `redacted-sha256:<hex>` and the
-  byte length. These digests are unsalted, so a short or guessable value can be confirmed by
-  hashing a guess. `stdin` of an exec, and the `args` of a code run for an organization listed
-  in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`, are keyed instead (since round 119, B192): with
+  count; `stdin`, `code`, `command`, `args`, `cmd` and `token` are keyed: with
   `SANDFORT_AUDIT_CHAIN_KEY` set they keep `{"hmac_sha256": "redacted-hmac-sha256:<hex>",
   "length": <bytes>}`, an HMAC-SHA256 under a key derived from the chain key and the row's
   organization (`src/sandfort/services/audit_digest.py`), and without the chain key only
-  `{"length": <bytes>}`.
-  Rows written before keep their unsalted digest. Other scalars pass through. For an
+  `{"length": <bytes>}`. `stdin` of an exec, and the `args` of a code run for an organization
+  listed in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`, are keyed since round 119 (B192), and `code`,
+  `command`, the other `args`, `cmd` and `token` since round 122 (B199). The B199 digest is
+  bound to the value's place in the details and its type (see Exec command text below), so a
+  value under one of these names inside a mapping the caller chooses, such as a sandbox label
+  called `stdin` or `token`, can only be compared with values at the same place and never gives
+  the digest of an exec input. Rows written before keep their unsalted `redacted-sha256:<hex>`
+  digest under `sha256` and are not rewritten, so a short or guessable value in such a row can
+  still be confirmed by hashing a guess. Limits: the holder of the chain key can compute any
+  candidate, a principal with `toolbox` and `audit:read` in the same organization can confirm a
+  guess of an exec input with one call per guess, a principal who can set labels and read the
+  audit log can do the same for a label value at the same place, and the byte length is exact.
+  Without the chain key a row keeps only the length, so it no longer shows which command, code
+  or argument list ran, and an investigator cannot match a known command to its row.
+  Other scalars pass through. For an
   organization the operator lists, exec rows also carry the redacted command text, and the
   digest of the command or code is taken over that text (see Exec command text below).
 - The IP is the client address the ASGI server reports (the socket peer). The app never reads
@@ -727,13 +740,15 @@ An operator can make the rows of chosen organizations also carry the command tex
   userinfo longer than 8,192 characters), everything after `://` is replaced too.
 - The digest is of the stored text for a listed organization. The value under `command`, `args`
   (the `argv` of an execute) or `code` is replaced by `command_text` before the row is written,
-  so its `redacted-sha256:` digest and length describe the stored text, not what ran. A digest
-  of the original next to the text with only the secret replaced would let any reader of the row
-  test guesses for that secret offline (the digests are unsalted), and its length would give the
-  secret's length. `stdin` and the `args` of a code run keep a keyed digest of what was sent, or
-  only its length without `SANDFORT_AUDIT_CHAIN_KEY` (B192). For an organization that is not
-  listed every other digest is of what ran, unsalted, as before. `stdin`, `env`
-  values and the output are never stored as text.
+  so its keyed digest and length describe the stored text, not what ran. A digest of the
+  original next to the text with only the secret replaced would let a principal who can confirm
+  a guess (the holder of the chain key, and before round 122 any reader of the row, when the
+  digests were unsalted) test guesses for that secret, and its length would give the secret's
+  length. `stdin` and the `args` of a code run keep a keyed digest of what was sent, or only its
+  length without `SANDFORT_AUDIT_CHAIN_KEY` (B192). For an organization that is not listed every
+  other digest is of what ran, keyed per organization since round 122 (B199), or only the length
+  without the chain key. Rows written before round 122 keep their unsalted digest and are not
+  rewritten. `stdin`, `env` values and the output are never stored as text.
 - The row of an organization that is not listed is the same as before this setting existed.
 - Control, format and separator characters are stored as visible escapes, after the redaction
   and before the cut. A control character (U+0000 to U+001F except tab and newline, U+007F, and
@@ -816,12 +831,155 @@ An operator can make the rows of chosen organizations also carry the command tex
   under the same key gives the same value in every api process for one organization, so two
   rows of that organization show when the same input was sent. The exact byte length is still
   stored, which narrows a guess and reveals a password's length.
-  Rows written before round 119 keep their unsalted digest and are not rewritten. Pass a secret
-  through `env` when that matters.
+  Rows written before round 119 keep their unsalted digest and are not rewritten. Since round
+  122 (B199, BREAKING for a client that read `details.command.sha256` and the like) every other
+  value under `stdin`, `command`, `code`, `args`, `cmd` and `token`, at any depth and for every
+  organization, keeps the same `hmac_sha256` and `length` entry under a separate key:
+  `HMAC-SHA256(org_field_key, path + 0x00 + tag + value)`, where
+  `org_field_key = HMAC-SHA256(HMAC-SHA256(chain_key, "sandfort/audit/field-digest/v1"),
+  "org:" + org_id)`, `path` is the compact JSON list of the keys from the top of the details
+  to the value (`null` for a list item, so `["command"]` for an execute), and `tag` is `s` for
+  text, `b` for bytes and `j` for a JSON value such as an argument list. A label or another
+  caller-named value therefore never gives the digest of a stdin or a command, and a list never
+  gives the digest of its JSON text. The limits above apply to these keys too. Rows written
+  before round 122 keep their unsalted digest of those keys. Pass a secret through `env` when
+  that matters.
 - The text is part of the hash chain like the rest of the details, so it cannot be removed from
   a row later without breaking verification. It goes with every export and every read of the
   audit log, and it goes only when the row is pruned by retention or deleted with the
   organization's data.
+
+### Egress traffic summaries
+
+This is in release `0.1.0b98` (tag `v0.1.0-beta.98`, backlog B5, round 120). It is off until an
+operator sets it up (see `docs/operations.md`, Egress traffic summaries): the report route is
+not mounted unless `SANDFORT_EGRESS_REPORT_ROUTE_ENABLED` and `SANDFORT_EGRESS_SECRET` are set,
+and the proxy report interval `SANDFORT_EGRESS_REPORT_S` defaults to `0`, which sends no report.
+No file under `deploy/` sets these variables. It has not been turned on and checked on a live
+deployment (phase 6 in `docs/egress-v2-design.md`).
+
+The egress proxy counts its decisions per sandbox and sends the counts to the api. The api adds
+them to buckets. A closer in every process that runs workers writes one `sandbox.egress_summary`
+row per bucket once its time window is over. The row is an ordinary chained audit row (actor
+type `system`, no actor id, target type `sandbox`, target the sandbox id, outcome `success`).
+
+- Only sandboxes with an `egress_allowlist` get rows. The report path is the egress proxy, and a
+  sandbox without an allowlist does not use it.
+- A window is a UTC multiple of `SANDFORT_EGRESS_SUMMARY_WINDOW_S` (900, 1800 or 3600, default
+  3600). A row is written 10 to 12 minutes after its window ends: the closer closes a window
+  605 seconds after its end on the database clock and runs once a minute. Only a process that
+  runs workers writes rows.
+- The details hold counts and times only, never host names, addresses, ports or credentials:
+
+  | Key | Meaning |
+  |---|---|
+  | `window_start`, `window_end` | the window, ISO 8601 UTC, end exclusive |
+  | `allowed` | tunnels the proxy admitted |
+  | `denied` | refusals by class, an object with the class names that occurred (`allowlist`, `port`, `blocked_address`, `cap_sandbox`, `resolve`, `upstream`, `tls_bridge`, `other` and the other per-sandbox classes) |
+  | `unknown` | refusals whose class this api version does not know |
+  | `dropped` | connections that broke or timed out, or clients that hung up, before the proxy answered. A connection already counted as `allowed` is not counted again as `dropped` (a tunnel that ends is not a decision) |
+  | `cap_hits` | the count of `denied.cap_sandbox` (the per-sandbox connection limit), repeated for convenience |
+  | `carried` | decisions that arrived after the row's own window had closed (see below) |
+  | `carried_from` | start of the earliest window that the carried counts, or any loss that marks the row, reach back to. `null` when nothing reaches before the row's own window |
+  | `lost` | an upper bound of the decisions the proxy reported under this sandbox as undeliverable |
+  | `complete` | `true` only when none of the conditions below held |
+
+  `dropped` is a decision count: the proxy saw a connection and could not answer it. `lost` is
+  not a decision count. It is what the proxy reported under this sandbox as undeliverable, for
+  example because its queue overflowed or because the api answered a body with a conflict
+  (another sender used the proxy's instance id, or the api's state went back after a restore).
+  Do not add `lost` to the other counts.
+  - Decisions the proxy cannot attribute to a sandbox never reach any row's `lost`. That is
+    the case for a body the api refuses with a signed reject, a sandbox pushed out of the
+    proxy's tally and a body that cannot be encoded. They show only as incomplete rows, through
+    the proxy's loss interval.
+  - After a conflict caused by another sender the proxy's body is in `lost` only and in no
+    count. `lost` can include decisions that are also in a count in one case: the api counted a
+    body, the acknowledgement did not reach the proxy, and the resend was answered with a
+    conflict (for example on an api process whose clock is tens of seconds off).
+- Stored counts saturate at 2^53 - 1.
+
+What a row promises, and what it does not:
+
+- The decision counts (`allowed`, `denied`, `unknown`, `dropped`) are a lower bound of what
+  the proxy decided for that sandbox in the tallies whose end falls in that window on the api's
+  clock. A decision in the last report interval of a window can count in the next row. No
+  decision is added to a count twice (`lost` is the one figure that can overlap a count, see
+  above). A report whose window had already closed when it arrived is counted in the open
+  window of the database clock as `carried`, with `carried_from` set, and that row is never
+  complete.
+- `complete: true` means that none of these held when the row was written:
+  - a loss: the api had stored a loss interval that touches this window for a proxy process
+    that reported this sandbox in this window, or a per-sandbox `lost` for this sandbox whose
+    origin reaches into this window, or the row has `carried` or `lost` above 0;
+  - a missing record: the api has no record of one of those proxy processes any more (records
+    are deleted 7 days after the process was last heard from);
+  - silence: one of those proxy processes had not sent its final report and its last
+    acknowledged tally ended before 65 seconds after the window end;
+  - a successor: one of them was first seen at or after the window start while another proxy
+    process had stopped without a final report up to 24 hours before it and acknowledged
+    nothing after that. A process that stopped earlier than that is not caught.
+
+  `complete: true` does not mean nothing was lost. A loss the api learns later never changes a
+  written row. A row can be incomplete with `carried_from` null, for example when silence marks
+  it and the last acknowledged tally of that proxy process ended inside the window.
+- A missing row means no report arrived for that sandbox and window, or that the sandbox had no
+  decision and no `lost` in it. It never means there was no traffic.
+- The rules for `complete` over-mark in two ways. A proxy process keeps at most 8 separate loss
+  intervals and merges the two closest when a ninth arrives, so a window between two losses is
+  marked only when more than 8 separate losses of that process are pending and the merge closes
+  the gap over it. An unclean stop of
+  any proxy process in the deployment marks the first window of every proxy process first seen
+  within the next 24 hours, on any node, even when the stopped process lost nothing, because
+  the api cannot tell.
+- A stored loss interval list of a proxy process that does not parse, including text that is
+  not JSON on SQLite, is read as a loss over every window, so every row that lists that process is `complete: false` and its `carried_from`
+  is not moved, the pass logs one error per pass naming the process and never the stored value,
+  and the row is left as it is until the process record is fixed by hand or removed 7 days after
+  its last report.
+- A report for a sandbox is taken for 24 hours after the sandbox is deleted. After that it is
+  ignored.
+- Node-level refusals are never in a row: a missing or wrong credential (`credential`), a
+  method other than CONNECT (`method`), the cap on unauthenticated connections per source
+  (`cap_source`) and the global connection ceiling (`cap_global`). The proxy's node counters
+  in `/metrics` keep them (`docs/operations.md`, Egress decision counters).
+
+Losses with no mark in any row:
+
+1. A proxy the api never accepts (secret mismatch, a clock more than 30 seconds off, the route
+   off, no network, or every report dropped on the path). It keeps its counts and resends. What
+   its queue cannot hold is reported as `lost` once contact exists. A crash before contact
+   loses the rest.
+2. A proxy process that dies before any of its reports was ever acknowledged. The api has no
+   record of it, so the successor rule cannot see it. At most its queue is lost.
+3. A sandbox whose decisions in a window were all in a lost tally. It has no row for that
+   window. A neighbouring row of the same sandbox shows `lost` or `carried_from` when the proxy
+   could still attribute the loss.
+
+More limits:
+
+- The part of a loss older than 7 days marks nothing: a loss origin is moved to at most 7 days
+  before the report. A report whose tally ended more than 6 days before it arrived is stored
+  as lost, not counted.
+- Reporter records unseen for 7 days are deleted.
+- After a change of `SANDFORT_EGRESS_SUMMARY_WINDOW_S`, buckets stored under the old size close
+  with their own bounds, so rows of both sizes can cover one old window for a sandbox. Each
+  decision is counted once. A per-sandbox loss mark reaches every bucket of the sandbox, of
+  either size, that exists when the loss is stored and ends after its origin. A bucket of the
+  new size made later for the same period is not marked by it, so for one old window a row of
+  one size can be incomplete while the overlapping row of the other size is complete (unless
+  the proxy's loss interval marks it, as for any row whose window it touches). A sandbox with
+  no bucket at that time gets no mark.
+- After a database restore the api's state goes back. A report from a proxy process the api no
+  longer knows, with a sequence number above 1, is recorded as lost and not counted. A report
+  that is behind the restored state is a conflict, and the proxy records it as `lost`.
+- Api processes need synchronized clocks. A row is placed by the end of the proxy's tally on
+  the api's clock.
+
+Read the rows with the audit routes. For one sandbox in one day, filter by action and target:
+`GET /v1/audit-events?action=sandbox.egress_summary&target_id=<sandbox id>&from=<time>&to=<time>`.
+The summary rows carry no secret. The same row goes with every export and every read, and it
+stays until retention prunes it or the organization's data is deleted.
 
 ## Usage metering
 

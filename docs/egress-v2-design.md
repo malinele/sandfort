@@ -9,7 +9,12 @@ Update 2026-11-25: rounds 1 to 5 are implemented and ship in `v0.1.0-beta.83`
 in detail, and the changelog is authoritative for the rest. This document extends
 `docs/egress-allowlist-design.md` (v1).
 Update 2026-11-29: section 16 adds the per-sandbox egress summary design (backlog B5), checked
-against HEAD aa3e267a. It is a design only, and no code for it exists yet.
+against HEAD aa3e267a.
+Update 2026-12-07: the code of 16.2 to 16.6 (phases 1 to 4: tally, report route, closer and
+proxy report client) is in release `0.1.0b98` (tag `v0.1.0-beta.98`) and stays off until an
+operator sets it up. It has not been turned on on the hosted beta. Phase 5 (read auditing) was done in round 108. Phase 6, the live check on the beta,
+has not been done. Section 16.11 lists where the code differs from the text of 16.2 to 16.9.
+Where they differ, the code is right.
 
 ## Implementation status
 
@@ -295,7 +300,10 @@ Response authentication:
   `SANDFORT_EGRESS_POLICY_ROUTE_ENABLED` is set and `SANDFORT_EGRESS_SECRET` is configured
   (section 3.8); otherwise the public API app answers 404 for the path. The route checks the
   auth header's form and freshness before it reads the request body, so a stale or malformed
-  header costs no body read.
+  header costs no body read. Since round 122 (B206) the policy routes read at most 64 KiB with
+  at most 16 reads at once per process (an unsigned 413, 408 or 503 past those), check the MAC
+  against the clock after the read, and accept only sandbox ids of 1 to 64 letters, digits or
+  underscores.
 
 Derived keys, all from `SANDFORT_EGRESS_SECRET`:
 
@@ -1412,8 +1420,12 @@ Any comparison needs a new check with a URL and a date first.
 
 ## 16. Per-sandbox egress summary (B5)
 
-Status: design only, 2026-11-29, HEAD aa3e267a. It answers backlog B5: an org sees neither the
-outbound attempts of its sandboxes nor who read its audit log. Code facts carry a file path.
+Status: designed 2026-11-29 at HEAD aa3e267a, built in round 120 (2026-12-07), in
+release `0.1.0b98` (tag `v0.1.0-beta.98`), off by default and not turned on on the hosted beta. 16.1 to 16.10 are the design text
+and 16.11 is the as-built record. Docs for readers: `docs/governance.md` (Egress traffic
+summaries), `docs/operations.md` (Egress traffic summaries), `docs/security.md` (Egress traffic
+summary reports). It answers backlog B5: an org sees neither the outbound attempts of its
+sandboxes nor who read its audit log. Code facts carry a file path.
 
 ### 16.1 Why the old rule existed
 
@@ -1597,6 +1609,7 @@ is the key, its target is the org, and the details are `filters` for an export a
 | `SANDFORT_EGRESS_REPORT_S` | proxy | 0 (off), range 10 to 300 | F. Tally, report and heartbeat interval. Needs `SANDFORT_EGRESS_POLICY_URL` |
 | `SANDFORT_EGRESS_REPORT_ROUTE_ENABLED` | api | false | Mounts the report route, only together with `SANDFORT_EGRESS_SECRET` |
 | `SANDFORT_EGRESS_SUMMARY_WINDOW_S` | api worker | 3600, one of 900, 1800, 3600 | W. Windows align to UTC multiples of W |
+| `SANDFORT_EGRESS_REPORT_TIMEOUT_S` | proxy | 10, range 1 to 30 | Added in round 120. Bounds each report request and the report part of the stop |
 
 `src/sandfort/egress/proxy.py` had 398 lines. Since B13 phase 0 the code after a CONNECT has an
 outcome is in `src/sandfort/egress/after_admission.py` (proxy.py 380 lines), and B5 phase 1 made
@@ -1657,3 +1670,100 @@ Docs per phase: `docs/governance.md` (action, limits of 16.2 and 16.5, reads aft
 3. Should rows for a destroyed sandbox stop after some windows, and should the summary be an
    org-level opt-in? Should a cap hit raise a webhook event, which section 1 rules out?
 4. Is one hour the right coalescing window for `audit.read`, or should it follow W?
+
+### 16.11 As built in round 120: where the code differs from 16.2 to 16.9
+
+Status: in release `0.1.0b98` (tag `v0.1.0-beta.98`), off by default, not turned on on the hosted
+beta, and not checked on a live deployment (phase 6 is open). Each item names the file that holds the
+behaviour. The text above stays as the design record. Where it disagrees with this list, this
+list is right. The positioning rule against "egress visibility" is unchanged: a row is a lower
+bound of the decisions the proxy could attribute and report, not a view of the traffic.
+
+Closing and storage:
+
+- The deadline is fixed at `DEADLINE_S` (605 s) after the window end, not `2F + 5 s` with a
+  further 60 s. Two watermarks in a table of their own, `closed_through` and `written_through`,
+  move under a window lock (an advisory lock on Postgres, `BEGIN IMMEDIATE` on SQLite), so a
+  report and the closer agree on what is closed. A report placed in a closed window is carried
+  into the window of the database clock (`src/sandfort/domain/egress_summary.py`, `place`,
+  `src/sandfort/db/repositories/egress_watermarks.py`).
+- There are three tables, not two: `egress_summary_buckets`, `egress_reporters` and
+  `egress_summary_state` (migration `0032`, `src/sandfort/migrations/versions/r0032_egress_summary.py`).
+- A report inserts missing buckets with `ON CONFLICT DO NOTHING`, locks them with
+  `SELECT ... FOR UPDATE` in one key order and adds. It does not use `DO UPDATE`
+  (`src/sandfort/db/repositories/egress_summary.py`).
+- The closer runs in the roles `all` and `worker` with no flag, per closed window and
+  organization in batches of 50 buckets (`CLOSE_BATCH`), and deletes a batch in the transaction
+  that writes its rows (`src/sandfort/workers/egress_summary.py`). It writes no row for a bucket
+  with no decision and no `lost`, and deletes it all the same (`_has_traffic`).
+- The details have one more key, `lost` (`summary_details` in
+  `src/sandfort/domain/egress_summary.py`). Stored counts saturate at 2^53 - 1, and a bucket
+  names at most 8 proxy instances before it is marked lossy instead.
+- Reports for a deleted sandbox are taken for 24 hours after the deletion, then ignored
+  (`DESTROYED_ACCEPT_S`, `kept_sandboxes` in `src/sandfort/services/egress_reports.py`).
+
+Wire and acknowledgement:
+
+- The body has a version `v`, `unattributed_lost`, a `lost` count per entry and `lost_age_s`.
+  The top-level `dropped` of 16.3 does not exist. The request header carries the body digest
+  as `t=<unix>,d=<hex sha256 of body>,s=<mac>`, so the MAC is checked before the body is read
+  (`src/sandfort/egress/report_wire.py`). The policy route keeps its header of `t` and `s`.
+- The ack is `{"seq", "applied", "conflict"}` and a refused body gets a signed
+  `{"rejected": true}` with status 422. Both are signed with the response key, bound to the
+  request body. The proxy decides from the verified body alone and ignores the status code. An
+  unsigned answer is resent under the same sequence number with a fresh nonce, with no limit on
+  resends. The "at most 3 resends, then `dropped`" of 16.5 does not exist
+  (`src/sandfort/egress/report_answers.py`, `report_client.py`).
+- A signed reject moves the body to `unattributed_lost`. Three rejects in a row start a reject
+  state in which each tally goes to the ledger and one probe goes out every 300 s. A signed
+  conflict moves the body to the ledger per sandbox and starts a new instance id at sequence
+  number 1, except during the stop.
+- The lost ledger travels as a body of its own, ahead of the waiting bodies
+  (`src/sandfort/egress/report_queue.py`). The proxy holds at most 65536 sandbox entries in its
+  tally, 65536 waiting and 65536 ledger entries, not 65536 in all.
+- `tls_bridge` is a per-sandbox reason class (503 from an unavailable TLS bridge) and counts in
+  the row (`src/sandfort/domain/egress_summary.py`, `PER_SANDBOX_CLASSES`).
+- A proxy with `SANDFORT_EGRESS_REPORT_S` above 0 and no `SANDFORT_EGRESS_POLICY_URL` exits with
+  code 2 at startup. 16.9 phase 4 says "nothing sent". `SANDFORT_EGRESS_REPORT_TIMEOUT_S` (1 to
+  30, default 10) is new (`src/sandfort/egress/proxy_limits.py`).
+
+Sequence, losses and completeness:
+
+- The sequence rules are the five of the design note plus a 6-day age rule: a counted body
+  whose tally ended more than 6 days earlier is stored as lost. A resend is recognized inside a
+  tolerance of 65 s (`RESEND_TALLY_TOLERANCE_S`), which is also the allowance of every loss
+  origin and of the silence rule (`src/sandfort/domain/egress_summary.py`, `classify`).
+- A loss is stored as an interval in the reporter record's list `loss_intervals` and as a
+  mark on the unwritten buckets of the sandbox. The part of a loss older than 7 days marks nothing,
+  because a loss origin is moved to at most 7 days before the report.
+  This replaces the sequence-gap rule of 16.5.
+- The list holds at most 8 intervals (`MAX_LOSS_INTERVALS` in
+  `src/sandfort/domain/loss_intervals.py`, B210), sorted and apart. Intervals that overlap or
+  touch merge into one. A ninth separate interval makes the two neighbours with the smallest gap
+  merge, so the covered time only grows and a window a loss touched stays touched. A window
+  between two separate losses is therefore not marked, unless more than 8 separate losses are
+  pending and the merge closes the gap over it. An interval whose end is before
+  `written_through` touches no unwritten bucket: a new loss drops it, and the closer drops it in
+  each pass. Until round 122 the record held one pair, `loss_since` and `loss_until`, widened to
+  the earliest start and the latest end, so every window between two losses was marked.
+- `complete` is false under five rules: a (lossy, carried or lost), b (an instance with no
+  reporter record), c (a loss interval that touches the window), d (silence) and e (a
+  successor: an instance first seen at or after the window start while another had stopped
+  without `final` up to 24 hours earlier). Rule e has no upper bound on when the later instance
+  was first seen, so it can mark a window that the earlier instance did not lose anything in
+  (`src/sandfort/domain/egress_summary_rules.py`).
+- A new reporter record gets `first_seen_at` from the api's receive time
+  (`lock_or_create` in `src/sandfort/services/egress_reports.py`). The body of a known
+  instance that the strict parse refuses extends that reporter's loss interval from its stored
+  `acked_until` less 65 s (`refused_origin`).
+
+Api, deployment and stop:
+
+- The route is exempt from the text guard's body read (`UNREAD_PATH` in
+  `src/sandfort/api/middleware/body_limit.py`). A header is accepted once per api process, kept
+  65 s in an LRU of 65536. 16 body reads and 4 applies run at once per process, and a Postgres
+  lock wait ends after 2 s (`src/sandfort/api/egress_report_guard.py`).
+- The shipped `sandfort-api` Ingress answers 404 for `/internal/` through a `server-snippet`
+  (`deploy/k8s/ingress.yaml`, `tests/test_k8s_ingress_internal_b5.py`).
+- The proxy stops on SIGTERM and SIGINT in four steps and needs a grace period of 2 s plus the
+  report timeout plus 1 s (`src/sandfort/egress/stop_signal.py`).

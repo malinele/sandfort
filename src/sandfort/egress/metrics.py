@@ -11,6 +11,10 @@ digest is ever a label, and a CONNECT refusal this module does not know is count
 counters are not part of the api's ``/metrics`` catalog (``sandfort.observability.metrics``, which
 this module must not import: it pulls in the database layer).
 
+The same registry carries the B5 report series (``REPORT_METRIC_NAMES``): report answers by
+``result``, decisions moved to the lost ledger, entries waiting and the reject state. They never
+change the three counters above for the same traffic.
+
 Counting is synchronous and never raises: a failing counter is tallied in ``failures`` and logged
 once, and the connection it was counting is answered as before.
 """
@@ -19,7 +23,13 @@ import logging
 from collections.abc import Mapping
 from typing import Final
 
-from prometheus_client import CollectorRegistry, Counter, disable_created_metrics, generate_latest
+from prometheus_client import (
+    CollectorRegistry,
+    Counter,
+    Gauge,
+    disable_created_metrics,
+    generate_latest,
+)
 
 from sandfort.egress.http_rules import STATUS_BY_REASON
 from sandfort.egress.relay import Deny
@@ -27,7 +37,17 @@ from sandfort.egress.relay import Deny
 DECISIONS_TOTAL: Final = "sandfort_egress_decisions_total"
 CAP_HITS_TOTAL: Final = "sandfort_egress_connection_cap_hits_total"
 HTTP_DENIED_TOTAL: Final = "sandfort_egress_http_denied_total"
-EGRESS_METRIC_NAMES: Final = frozenset({DECISIONS_TOTAL, CAP_HITS_TOTAL, HTTP_DENIED_TOTAL})
+B21_METRIC_NAMES: Final = frozenset({DECISIONS_TOTAL, CAP_HITS_TOTAL, HTTP_DENIED_TOTAL})
+# B5 phase 4: the report client of ``sandfort.egress.report_client`` (round 120).
+REPORT_SENDS_TOTAL: Final = "sandfort_egress_report_sends_total"
+REPORT_LOST_TOTAL: Final = "sandfort_egress_report_lost_decisions_total"
+REPORT_QUEUE_ENTRIES: Final = "sandfort_egress_report_queue_entries"
+REPORT_REJECT_STATE: Final = "sandfort_egress_report_reject_state"
+REPORT_METRIC_NAMES: Final = frozenset(
+    {REPORT_SENDS_TOTAL, REPORT_LOST_TOTAL, REPORT_QUEUE_ENTRIES, REPORT_REJECT_STATE}
+)
+REPORT_RESULTS: Final = frozenset({"acked", "conflict", "rejected", "failed"})
+EGRESS_METRIC_NAMES: Final = B21_METRIC_NAMES | REPORT_METRIC_NAMES
 # The ``reason`` label values: the eight ``http_rules`` refusals, nothing else (8 series at most).
 HTTP_DENIED_REASONS: Final = frozenset(STATUS_BY_REASON)
 
@@ -100,7 +120,7 @@ _BY_STATUS: Final[Mapping[int, str]] = {400: "malformed", 431: "malformed", 405:
 
 _log = logging.getLogger("sandfort.egress")
 
-# Keeps the exposition to exactly the three counters (the library function is unannotated).
+# Keeps the exposition to exactly the catalog, no _created samples (the function is unannotated).
 disable_created_metrics()  # type: ignore[no-untyped-call]
 
 
@@ -147,6 +167,25 @@ class EgressMetrics:
             HTTP_DENIED_TOTAL,
             "Requests refused inside a terminated tunnel, by http_rules reason.",
             labelnames=("reason",),
+            registry=self.registry,
+        )
+        self._report_sends = Counter(
+            REPORT_SENDS_TOTAL,
+            "Egress report sends by the answer: acked, conflict, rejected or failed.",
+            labelnames=("result",),
+            registry=self.registry,
+        )
+        self._report_lost = Counter(
+            REPORT_LOST_TOTAL,
+            "Decisions the egress report client moved to its lost ledger.",
+            registry=self.registry,
+        )
+        self._report_queue = Gauge(
+            REPORT_QUEUE_ENTRIES, "Sandbox entries waiting to be reported.", registry=self.registry
+        )
+        self._report_reject_state = Gauge(
+            REPORT_REJECT_STATE,
+            "1 while the report client only probes after rejected reports.",
             registry=self.registry,
         )
         self.failures = 0
@@ -196,13 +235,41 @@ class EgressMetrics:
         except Exception as exc:
             self._failed(exc)
 
+    def report_sent(self, result: str) -> None:
+        """Count one answer to a report; a result outside ``REPORT_RESULTS`` is skipped."""
+        try:
+            if result in REPORT_RESULTS:
+                self._report_sends.labels(result).inc()
+        except Exception as exc:
+            self._failed(exc)
+
+    def report_lost(self, decisions: int) -> None:
+        """Count decisions the report client could not deliver per sandbox or at all."""
+        try:
+            if decisions > 0:
+                self._report_lost.inc(decisions)
+        except Exception as exc:
+            self._failed(exc)
+
+    def report_queue(self, entries: int) -> None:
+        try:
+            self._report_queue.set(entries)
+        except Exception as exc:
+            self._failed(exc)
+
+    def report_reject_state(self, active: bool) -> None:
+        try:
+            self._report_reject_state.set(1 if active else 0)
+        except Exception as exc:
+            self._failed(exc)
+
     def value(self, name: str, labels: Mapping[str, str]) -> float:
         """The current value of one sample, ``0.0`` when it was never counted."""
         sample = self.registry.get_sample_value(name, dict(labels))
         return 0.0 if sample is None else sample
 
     def render(self) -> bytes:
-        """The Prometheus text exposition of the three counters."""
+        """The Prometheus text exposition of the catalog (``EGRESS_METRIC_NAMES``)."""
         return generate_latest(self.registry)
 
     def _failed(self, exc: Exception) -> None:

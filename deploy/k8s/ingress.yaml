@@ -20,6 +20,17 @@
 # separate deny rule in the controller configuration) and keep monitoring on the cluster
 # network only.
 #
+# /internal/ (the egress policy and report routes) is for the egress proxy on the private
+# network. The same server-snippet answers 404 for it at the edge, on this Ingress only (on the
+# preview Ingress it would hide a sandbox app's own /internal/ paths), so a request through the
+# public api host gets 404, also from a sandbox whose egress allowlist names that host. The
+# snippet needs snippet annotations to be allowed on the ingress-nginx controller. It was not
+# verified whether a controller that forbids them rejects this Ingress or drops the annotation,
+# so where they are off, block /internal/ another way. The rule does not cover the pod itself:
+# the api pod runs with hostNetwork (api.yaml), so node port 8000 serves /internal/ to the node
+# network, and to a sandbox on a host without the host-setup.sh INPUT guard. There only the
+# routes' own MACs protect it.
+#
 # Access logs: the pty websocket on the api host carries a single use connect `token`, a
 # preview URL carries `sandfort_preview_token`, and so does the web terminal URL
 # (`GET /terminal?token=`) wherever you route it. The server never logs these values (its
@@ -46,6 +57,7 @@ metadata:
     nginx.ingress.kubernetes.io/enable-access-log: "false"
     nginx.ingress.kubernetes.io/server-snippet: |
       location = /metrics { return 404; }
+      location ^~ /internal/ { return 404; }
       error_page 413 @sandfort_payload_too_large;
       location @sandfort_payload_too_large {
         internal;

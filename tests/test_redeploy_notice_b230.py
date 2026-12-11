@@ -9,13 +9,14 @@ touches a network or a host, and the stubbed clock keeps the two minute window i
 from __future__ import annotations
 
 import base64
-import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+
+from redeploy_sandbox_support import sandboxed_env
 
 ROOT = Path(__file__).resolve().parent.parent
 REDEPLOY = ROOT / "deploy" / "redeploy-beta.sh"
@@ -103,7 +104,7 @@ class Run:
 
 def _run(tmp_path: Path, snippet: str, **env: str) -> Run:
     own = {"NOTICE_TEXT", "NOTICE_WINDOW_S", "SEED", "FAULT"}
-    full_env = {k: v for k, v in os.environ.items() if k not in own}
+    full_env = {k: v for k, v in sandboxed_env(tmp_path).items() if k not in own}
     full_env.update(env)
     proc = subprocess.run(
         ["bash", "-c", PRELUDE + snippet, "_", str(REDEPLOY), str(tmp_path)],

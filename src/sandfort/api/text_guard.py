@@ -13,7 +13,7 @@ refuses such a request before any route runs, so nothing is stored or audited as
   never echoed raw);
 * a JSON body that is not valid UTF-8 (``invalid_utf8`` at ``["body"]``, round 58), then every
   string in it, object keys included, at any depth. A body is inspected when its
-  ``Content-Type`` is absent or names JSON; other bodies (file uploads) are never read.
+  ``Content-Type`` is absent or names JSON; other bodies (uploads, egress reports) are never read.
 
 Three more refusals come from the one parse of a JSON body (``_parse``): an object that repeats a
 key (``duplicate_key``, located at the object: ``json.loads`` would keep the last value
@@ -54,7 +54,7 @@ from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from sandfort.api.errors import REQUEST_ID_ATTR, error_response
-from sandfort.api.middleware.body_limit import UPLOAD_PATH
+from sandfort.api.middleware.body_limit import UNREAD_PATH
 from sandfort.api.safe_json import LONE_SURROGATE
 from sandfort.errors import UnsupportedMediaType
 
@@ -477,7 +477,7 @@ class TextGuardMiddleware:
 
     @staticmethod
     def _inspects_body(scope: Scope) -> bool:
-        return scope["method"] not in BODYLESS_METHODS and not UPLOAD_PATH.fullmatch(scope["path"])
+        return scope["method"] not in BODYLESS_METHODS and not UNREAD_PATH.fullmatch(scope["path"])
 
     @staticmethod
     async def _refuse_media(scope: Scope, receive: Receive, send: Send) -> None:

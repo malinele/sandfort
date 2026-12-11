@@ -6,7 +6,13 @@ This module never imports ``sandfort.config``.
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from sandfort.config_parse import ENV_PREFIX, parse_cidrs, parse_ports
+from sandfort.config_parse import (
+    ENV_PREFIX,
+    parse_boolean,
+    parse_cidrs,
+    parse_dns_sink_address,
+    parse_ports,
+)
 
 # Egress proxy limits (read by the proxy process and by Settings; see sandfort.egress.proxy).
 DEFAULT_EGRESS_DENIED_CIDRS: tuple[str, ...] = (
@@ -25,6 +31,10 @@ DEFAULT_EGRESS_IDLE_TIMEOUT_S = 300
 DEFAULT_EGRESS_TOKEN_TTL_S = 7 * 24 * 3600
 MIN_EGRESS_TOKEN_TTL_S = 60
 MAX_EGRESS_TOKEN_TTL_S = 400 * 24 * 3600
+# Egress summary windows (B5 phase 2b): UTC multiples of one of these sizes, in seconds.
+ALLOWED_EGRESS_SUMMARY_WINDOWS_S: tuple[int, ...] = (900, 1800, 3600)
+DEFAULT_EGRESS_SUMMARY_WINDOW_S = 3600
+DEFAULT_EGRESS_PROBE_IMAGE = "alpine:3.20"  # canary image; needs sh, nc and timeout (busybox)
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,4 +82,60 @@ def egress_limits_from(source: Mapping[str, str]) -> EgressLimits:
             MIN_EGRESS_TOKEN_TTL_S,
             MAX_EGRESS_TOKEN_TTL_S,
         ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class EgressProbe:
+    """The canary probe switch (``None`` = on in prod only), its image and the DNS sink address."""
+
+    enabled: bool | None
+    image: str
+    dns_sink_address: str
+
+
+def egress_probe_settings_from(source: Mapping[str, str]) -> EgressProbe:
+    """Read the probe settings; a set switch is an explicit choice either way."""
+    set_explicitly = ENV_PREFIX + "EGRESS_PROBE" in source
+    return EgressProbe(
+        enabled=parse_boolean(source, "EGRESS_PROBE", True) if set_explicitly else None,
+        image=source.get(ENV_PREFIX + "EGRESS_PROBE_IMAGE", "").strip()
+        or DEFAULT_EGRESS_PROBE_IMAGE,
+        dns_sink_address=parse_dns_sink_address(
+            source.get(ENV_PREFIX + "EGRESS_DNS_SINK_ADDRESS", "")
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class EgressRoutes:
+    """The internal egress routes' switches (both default off) and the summary window size.
+
+    ``summary_window_s`` is the size in seconds of the egress summary windows: 900, 1800 or 3600.
+    """
+
+    policy_enabled: bool
+    report_enabled: bool
+    summary_window_s: int
+
+
+def egress_route_settings_from(source: Mapping[str, str]) -> EgressRoutes:
+    """Read the route switches and the summary window; anything but the three sizes fails."""
+    raw = source.get(ENV_PREFIX + "EGRESS_SUMMARY_WINDOW_S")
+    window = DEFAULT_EGRESS_SUMMARY_WINDOW_S
+    if raw is not None:
+        text = raw.strip()
+        # Compare text, never int(): a digit string of any length must not reach int().
+        digits = text.lstrip("0") if text.isascii() and text.isdigit() else ""
+        by_text = {str(size): size for size in ALLOWED_EGRESS_SUMMARY_WINDOWS_S}
+        if digits not in by_text:
+            raise ValueError(
+                f"{ENV_PREFIX}EGRESS_SUMMARY_WINDOW_S must be one of 900, 1800 or 3600,"
+                f" got {raw!r}"
+            )
+        window = by_text[digits]
+    return EgressRoutes(
+        policy_enabled=parse_boolean(source, "EGRESS_POLICY_ROUTE_ENABLED", False),
+        report_enabled=parse_boolean(source, "EGRESS_REPORT_ROUTE_ENABLED", False),
+        summary_window_s=window,
     )

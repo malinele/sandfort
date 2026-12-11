@@ -453,8 +453,10 @@ and a <code>create_sandbox</code> that takes only <code>name</code> and <code>sn
 download, <code>list_directory</code>, <code>stat_path</code>, <code>make_directory</code>, <code>delete_path</code>). Version 0.1.2 adds a
 17th, <code>get_sandbox_briefing</code>, which needs a <code>sandfort-sdk</code> that includes <code>sandfort_sdk.briefing</code>.
 Version 0.1.3 adds <code>report_sandbox_issue</code> and <code>list_sandbox_issues</code> (19 tools) and the
-<code>snapshot_only</code> option of <code>create_sandbox</code>. It needs <code>sandfort-sdk</code> 0.1.0b97 or newer, and the two
-issue tools need a server of <code>0.1.0b97</code> or newer.
+<code>snapshot_only</code> option of <code>create_sandbox</code>. It is in the source tree but not published on PyPI:
+the newest published version is 0.1.2 with 17 tools (registry read 2026-12-09), so
+<code>pip install sandfort-mcp</code> and <code>uvx sandfort-mcp</code> give 17 tools. Version 0.1.3 needs
+<code>sandfort-sdk</code> 0.1.0b97 or newer, and its two issue tools need a server of <code>0.1.0b97</code> or newer.
 What an agent needs to know:</p>
 <ul>
 <li><code>create_sandbox</code> takes the optional <code>auto_stop_minutes</code>, <code>auto_delete_minutes</code>, <code>labels</code>,
@@ -3563,10 +3565,11 @@ per key per minute per server process, so a client that keeps sending a revoked 
 flood the chain; the repeats within that minute leave no row. Unknown, malformed, missing and
 wrong-secret keys are not audited, because no organization is known for them. In the details, <code>env</code>
 keeps only the variable names, and
-<code>code</code>, <code>command</code>, <code>args</code>, <code>cmd</code> and <code>token</code> keep only a SHA-256 digest and the byte length
-(the digests are unsalted, so a short guessable value can be confirmed by hashing a guess).
-<code>stdin</code> keeps a digest keyed with a key derived from <code>SANDFORT_AUDIT_CHAIN_KEY</code> and the
-organization, or only its byte length when that key is not set (round 119, B192). A snapshot export is recorded as <code>snapshot.exported</code>. For the historical <code>link_broken</code>
+<code>stdin</code>, <code>code</code>, <code>command</code>, <code>args</code>, <code>cmd</code> and <code>token</code> keep a digest keyed with a key derived
+from <code>SANDFORT_AUDIT_CHAIN_KEY</code> and the organization, plus the byte length, or only the byte
+length when that key is not set (<code>stdin</code> since round 119, B192, the other keys since round
+122, B199). Rows written before keep their unsalted SHA-256 digest and are not rewritten, so a
+short guessable value in such a row can still be confirmed by hashing a guess. A snapshot export is recorded as <code>snapshot.exported</code>. For the historical <code>link_broken</code>
 findings on some evaluation orgs, see the first item of this section.</p>
 <p><strong>Re-anchor.</strong> A re-anchor is an operator action: the maintainer runs the server-side admin
 command <code>audit-reanchor</code> for one organization, with a required note and, optionally, an operator

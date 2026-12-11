@@ -176,15 +176,18 @@ Notes on reading these fields:
   the session token, not a user id.
 - `ip` and `user_agent` are stored as received and are not part of the row hash. Anyone with
   `audit:read` can read them.
-- In `details`, `env` keeps only the sorted key names and a value count. The keys `code`,
-  `command`, `args`, `cmd` and `token` keep only `redacted-sha256:` and the byte length. These
-  digests are unsalted, so a guessable value can be confirmed by hashing a guess
-  (`src/sandfort/services/audit.py`). The `stdin` of an exec, and the `args` of a code run for an
-  organization listed in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`, keep `redacted-hmac-sha256:` (under
+- In `details`, `env` keeps only the sorted key names and a value count. The keys `stdin`,
+  `code`, `command`, `args`, `cmd` and `token` keep `redacted-hmac-sha256:` (under
   `hmac_sha256`) keyed with a key derived from `SANDFORT_AUDIT_CHAIN_KEY` and the organization,
-  plus the byte length,
-  or the byte length alone when that key is not set (round 119, B192). Rows written before keep
-  their unsalted digest.
+  plus the byte length, or the byte length alone when that key is not set
+  (`src/sandfort/services/audit.py`, `src/sandfort/services/audit_digest.py`). `stdin`, and the
+  `args` of a code run for an organization listed in `SANDFORT_EXEC_TRANSCRIPT_ORG_IDS`, are keyed
+  since round 119 (B192), the other keys since round 122 (B199). The B199 digest is under a
+  separate key and also covers the value's place in the details and its type, so a label named
+  `stdin` or `token` never gives the digest of an exec input (formula in `governance.md`, Exec
+  command text). Rows written before keep their
+  unsalted `redacted-sha256:` digest under `sha256` and are not rewritten, so a guessable value
+  in such a row can still be confirmed by hashing a guess.
 - The server also writes rows for itself: auto-stop, auto-delete, the reconciler and garbage
   collection use `actor_type` `system`. Operator commands such as `create-key` use `platform_admin`.
 
@@ -456,8 +459,13 @@ Check this list against your control objectives before you rely on the log.
   `SANDFORT_AUDIT_CHAIN_KEY` still can, a principal with `toolbox` and `audit:read` in the same
   organization can confirm a guess with one exec per guess, equal inputs give equal values
   within one organization, and the exact byte length is still stored.
-  Rows written before round 119 keep the unsalted digest. The details are in `governance.md`
-  (Exec command text).
+  Rows written before round 119 keep the unsalted digest. Since round 122 (B199) the command,
+  the code and every other argument list are keyed too, under a separate key bound to the
+  field's place in the details, with the same limits, and a principal who can set labels and
+  read the audit log can confirm a guess only against a label at the same place. Rows written
+  before round 122 keep their unsalted digest of those. Without the chain key a row keeps only
+  the length, so it does not show which command ran. The details are in `governance.md` (Exec
+  command text).
 - **Sandbox traffic.** Outbound network attempts of a sandbox are not in the audit log. The egress
   proxy and the preview proxy write no audit rows.
 - **Some mutating routes.** A test walks every mutating route the app registers and requires an

@@ -1,5 +1,8 @@
 """The opt-in loopback listener that serves the egress counters (backlog B21).
 
+It renders the whole ``EgressMetrics`` registry, so the B5 report series of
+``sandfort.egress.report_client`` (round 120) are served here too, with no listener of their own.
+
 ``SANDFORT_EGRESS_METRICS_LISTEN`` names one loopback IPv4 address and port, such as
 ``127.0.0.1:9464``; unset, nothing listens. Anything else is refused at startup (a wildcard, a
 non-loopback address, IPv6, a hostname, the proxy's own port and port 53), so no sandbox can

@@ -19,13 +19,13 @@ import pytest
 
 import test_code_context_stream_r34 as streamed
 import test_code_contexts_api as base
+from code_context_sleeper_support import ready_sleeper
 from sandfort.api.routes.toolbox import code_contexts as code_context_routes
 from sandfort.drivers.base import ExecEvent, ExecRequest, ExecResult, ExitEvent
 from sandfort.drivers.docker.exec import SANDBOX_DIED_MESSAGE, output_cap_message
 from sandfort.drivers.errors import DriverConflict
 from sandfort.drivers.fake import FakeDriver
 from sandfort.toolbox import code_context_stream, code_contexts, stop_wording
-from test_code_context_interrupt import ready_sleeper
 from test_code_contexts import context_with_pid, register, script_in, stop
 
 app = base.app

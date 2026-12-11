@@ -85,3 +85,88 @@ def test_requirement_bullet_does_not_misattribute_opensandbox_facts() -> None:
     assert "[S2]</a>; per its" not in bullet
     assert "Per OpenSandbox" in bullet
     assert bullet.count("SANDFORT_AUDIT_CHAIN_KEY") == 1
+
+
+CHECK_DATE = "2026-12-11"
+
+
+def test_compare_checks_are_dated_2026_12_11() -> None:
+    stamp = _text('<p class="stamp">', "</p>")
+    assert f"Facts checked: {CHECK_DATE}" in stamp
+    header = _text("<thead>", "</thead>")
+    assert header.count(f"checked {CHECK_DATE}") == 4
+    assert f'"dateModified":"{CHECK_DATE}"' in COMPARE
+    assert f"<loc>{CANONICAL}</loc><lastmod>{CHECK_DATE}</lastmod>" in SITEMAP
+
+
+def test_repository_metadata_cites_the_primary_api_not_a_mirror() -> None:
+    assert "ungh.cc" not in COMPARE
+    assert "img.shields.io" not in COMPARE
+    for repo in (
+        "e2b-dev/runtime",
+        "daytonaio/daytona",
+        "daytonaio/helm-charts",
+        "daytona/clients",
+        "opensandbox-group/OpenSandbox",
+        "ai-openshell/openshell",
+    ):
+        assert f"https://api.github.com/repos/{repo}" in COMPARE
+
+
+def test_opensandbox_roadmap_is_not_described_as_dropping_audit() -> None:
+    o2 = _text('<li id="o2">', "</li>")
+    cell = _text("Per their documentation, per-tenant API keys", "</td>")
+    for text in (o2, cell):
+        assert "lifecycle history" in text
+        assert "Implementing" in text
+        assert "OSEP-0029" in text
+        assert "tamper evidence" in text
+        assert "design document (OSEP-0029)" in text
+        for word in ("draft", "dropped", "removed"):
+            assert word not in text.lower()
+    assert "listed as Planned on 2026-12-01" in o2
+
+
+def test_requirement_bullet_uses_design_document_wording() -> None:
+    bullet = _text("You want to run on a plain Docker host", "</li>")
+    assert "design document (OSEP-0029)" in bullet
+    assert "draft" not in bullet.lower()
+
+
+def test_openshell_latest_release_is_v0_1_12() -> None:
+    row = _text("Public repository, not archived. Latest release", "</td>")
+    s1 = _text('<li id="s1">', "</li>")
+    assert "<code>v0.1.12</code> (2026-12-08)" in row
+    assert "v0.1.11" not in COMPARE
+    assert "<code>v0.1.12</code>, published 2026-12-08" in s1
+    assert "https://api.github.com/repos/ai-openshell/openshell/releases/latest" in s1
+
+
+def test_openshell_ocsf_page_url_is_the_current_one() -> None:
+    s4 = _text('<li id="s4">', "</li>")
+    assert "observability/ocsf-events.mdx" in s4
+    assert "ocsf-json-export" not in COMPARE
+    assert "OCSF export" not in s4
+    assert s4.count("OCSF events page") >= 2
+
+
+def test_daytona_dates_are_re_read_on_check_date() -> None:
+    d1 = _text('<li id="d1">', "</li>")
+    d2 = _text('<li id="d2">', "</li>")
+    assert "2026-06-11" in d1
+    assert f"re-read on {CHECK_DATE}" in d1
+    assert "carries no date" not in d1
+    assert "2026-10-03" in d2
+    assert "not re-read" not in d2
+    stamp = _text('<p class="stamp">', "</p>")
+    lede = _text("All dates are the day the fact was checked.", "</p>")
+    for text in (stamp, lede):
+        assert "[D1]" not in text
+        assert "except" not in text
+
+
+def test_cncf_acceptance_is_re_read_on_check_date() -> None:
+    s3 = _text('<li id="s3">', "</li>")
+    assert f"read on {CHECK_DATE}" in s3
+    assert "2026-12-02" not in COMPARE
+    assert "could not be fetched" not in COMPARE

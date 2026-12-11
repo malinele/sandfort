@@ -132,6 +132,7 @@ GOLDEN_SETTINGS = {
     'egress_allowlist_max_entries': 16, 'egress_denied_cidrs': ('10.0.0.0/8',),
     'egress_dns_sink_address': '', 'egress_idle_timeout_s': 30, 'egress_max_connections': 10,
     'egress_policy_route_enabled': False, 'egress_probe': None,
+    'egress_report_route_enabled': False, 'egress_summary_window_s': 3600,
     'egress_probe_image': 'alpine:3.20', 'egress_proxy_address': '',
     'egress_secret': 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 'egress_tls_secret': '',
     'egress_token_ttl_s': 3600, 'enforce_block_network': False, 'enforce_disk_quota': False,

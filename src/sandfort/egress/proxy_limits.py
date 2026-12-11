@@ -67,6 +67,12 @@ ENV_DNS_PIN_S = "SANDFORT_EGRESS_DNS_PIN_S"
 DEFAULT_DNS_PIN_S = 30
 DNS_PIN_RANGE_S = (0, 300)  # 0 = no pinning, one resolution per CONNECT
 ENV_DNS_SINK_LISTEN = "SANDFORT_EGRESS_DNS_SINK_LISTEN"  # IPv4 to bind the sink to; "" = off
+ENV_REPORT_S = "SANDFORT_EGRESS_REPORT_S"  # B5 report interval; 0 = no reports
+ENV_REPORT_TIMEOUT_S = "SANDFORT_EGRESS_REPORT_TIMEOUT_S"  # each report request and the stop
+DEFAULT_REPORT_S = 0
+REPORT_RANGE_S = (10, 300)  # or 0
+DEFAULT_REPORT_TIMEOUT_S = 10
+REPORT_TIMEOUT_RANGE_S = (1, 30)
 
 PROBE_V4 = "192.0.2.1"  # TEST-NET-1: connecting a UDP socket sends nothing, it only picks a route
 PROBE_V6 = "2001:db8::1"
@@ -115,6 +121,24 @@ def _policy_settings(environ: Mapping[str, str]) -> tuple[str, int, int, int]:
     return url, cache_s, timeout_s, max_stale_s
 
 
+def _report_settings(environ: Mapping[str, str], policy_url: str) -> tuple[int, int]:
+    """``(report_s, report_timeout_s)``; reports go to the policy URL base, so they need one."""
+    low, high = REPORT_RANGE_S
+    message = f"{ENV_REPORT_S} must be 0 or an integer {low}..{high}"
+    try:
+        report_s = _ranged(environ, ENV_REPORT_S, DEFAULT_REPORT_S, 0, high)
+    except ValueError:
+        raise ValueError(message) from None
+    if 0 < report_s < low:
+        raise ValueError(message)
+    if report_s and not policy_url:
+        raise ValueError(f"{ENV_REPORT_S} above 0 needs {ENV_POLICY_URL}")
+    timeout_s = _ranged(
+        environ, ENV_REPORT_TIMEOUT_S, DEFAULT_REPORT_TIMEOUT_S, *REPORT_TIMEOUT_RANGE_S
+    )
+    return report_s, timeout_s
+
+
 @dataclass(frozen=True, slots=True)
 class ProxyConfig:
     host: str
@@ -136,6 +160,8 @@ class ProxyConfig:
     metrics_listen: MetricsListen | None = None  # GET /metrics on loopback; None = off
     # Per-sandbox TLS CA secret (B13 1b); "" = terminate nothing. Never required to start.
     tls_secret: str = field(default="", repr=False)
+    report_s: int = DEFAULT_REPORT_S  # B5 report interval in seconds; 0 = no reports
+    report_timeout_s: int = DEFAULT_REPORT_TIMEOUT_S
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> Self:
@@ -149,6 +175,7 @@ class ProxyConfig:
         host = environ.get(ENV_LISTEN_HOST, DEFAULT_LISTEN_HOST)
         limits = egress_limits_from(environ)
         policy_url, policy_cache_s, policy_timeout_s, policy_max_stale_s = _policy_settings(environ)
+        report_s, report_timeout_s = _report_settings(environ, policy_url)
         return cls(
             host=host or DEFAULT_LISTEN_HOST,
             port=int(port_text),
@@ -178,6 +205,8 @@ class ProxyConfig:
             tls_secret=parse_tls_secret(
                 environ.get(ENV_TLS_SECRET, ""), egress_secret=secret, env_name=ENV_TLS_SECRET
             ),
+            report_s=report_s,
+            report_timeout_s=report_timeout_s,
         )
 
 

@@ -48,7 +48,8 @@ UNKEYED_AUDIT_CHAIN_MESSAGE = (
     "the audit chain key is unset: the chain is an unkeyed sha256 that anyone who can write the"
     " database can rewrite consistently; set SANDFORT_AUDIT_CHAIN_KEY (at least 32 bytes; rows"
     " written before the key stay verifiable while SANDFORT_AUDIT_CHAIN_ACCEPT_UNKEYED is true)"
-    " or set SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true to start without one"
+    " or set SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true to start without one; an audit row"
+    " written without the key keeps only the byte length of command, code and args"
 )
 DEFAULT_RUNTIME_TIER_MESSAGE = (
     "tier mapping: tiers {tiers} map to an empty runtime, so they run on whatever the daemon"

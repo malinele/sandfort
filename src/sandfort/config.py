@@ -12,6 +12,7 @@ import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import partial
 
 from cryptography.fernet import Fernet
 
@@ -30,6 +31,7 @@ from sandfort.config_auth import (
     NODE_INTERNAL_URL_PATTERN,
     SIGNING_WITHOUT_CHAIN_KEY,
     TRUE_WORDS,
+    UNKEYED_AUDIT_CHAIN_WARNING,
     _check_routing_settings,
     _check_session_settings,
     audit_chain_accept_unkeyed_from,
@@ -43,11 +45,15 @@ from sandfort.config_egress import (
     DEFAULT_EGRESS_DENIED_CIDRS,
     DEFAULT_EGRESS_IDLE_TIMEOUT_S,
     DEFAULT_EGRESS_MAX_CONNECTIONS,
+    DEFAULT_EGRESS_PROBE_IMAGE,
+    DEFAULT_EGRESS_SUMMARY_WINDOW_S,
     DEFAULT_EGRESS_TOKEN_TTL_S,
     MAX_EGRESS_TOKEN_TTL_S,
     MIN_EGRESS_TOKEN_TTL_S,
     EgressLimits,
     egress_limits_from,
+    egress_probe_settings_from,
+    egress_route_settings_from,
 )
 from sandfort.config_parse import (
     DNS_SINK_ADDRESS_VAR,
@@ -66,6 +72,7 @@ from sandfort.config_parse import (
     VALID_FAULTS,
     brings_own_network_stack,
     is_reserved_env_name,
+    parse_boolean,
     parse_cidrs,
     parse_dns_sink_address,
     parse_fault_injection,
@@ -117,7 +124,7 @@ __all__ = (
     "FAULT_RESIZE_CREATE_FAIL", "FAULT_RESTORE_EXTRACT_HOLD",
     "FAULT_VOLUME_RECOVERY_CLEAR_FAIL", "GVISOR_DNS_SEPARATOR", "GVISOR_RUNTIME_PREFIX",
     "KATA_RUNTIME_MARKER", "LIST_SEPARATOR", "MAX_PORT", "TIER_LIST_SEPARATOR", "VALID_FAULTS",
-    "brings_own_network_stack", "is_reserved_env_name", "parse_cidrs",
+    "brings_own_network_stack", "is_reserved_env_name", "parse_boolean", "parse_cidrs",
     "parse_dns_sink_address", "parse_fault_injection", "parse_nameservers", "parse_ports",
     "parse_tier_list",
     # Re-exported from sandfort.config_egress, sandfort.config_auth and sandfort.config_runtime
@@ -232,7 +239,7 @@ class Settings:
     # it is the old honour-system confirmation that deploy/host-setup.sh ran.
     egress_acknowledged: bool = False
     egress_probe: bool | None = None  # canary probe of the managed networks; None = on in prod
-    egress_probe_image: str = "alpine:3.20"  # canary image; needs sh, nc and timeout (busybox)
+    egress_probe_image: str = DEFAULT_EGRESS_PROBE_IMAGE  # canary image; sh, nc, timeout (busybox)
     egress_dns_sink_address: str = ""  # runc egress-net sandboxes resolve here; "" = v1 behaviour
     enforce_disk_quota: bool = False  # per-sandbox disk size outside prod (prod always enforces)
     default_block_network: bool = False  # a create naming no network policy gets block_all
@@ -250,6 +257,8 @@ class Settings:
     egress_tls_secret: str = field(default="", repr=False)  # per-sandbox TLS CA; "" = off
     # Mounts the internal egress policy route the proxy reads (needs egress_secret too); off = 404.
     egress_policy_route_enabled: bool = False
+    egress_report_route_enabled: bool = False  # mounts the signed report route (needs secret too)
+    egress_summary_window_s: int = DEFAULT_EGRESS_SUMMARY_WINDOW_S  # 900, 1800 or 3600
     # Proxy targets refused after DNS resolution (the node's own addresses are always added).
     egress_denied_cidrs: tuple[str, ...] = DEFAULT_EGRESS_DENIED_CIDRS
     egress_allowed_ports: tuple[int, ...] = DEFAULT_EGRESS_ALLOWED_PORTS  # CONNECT target ports
@@ -411,16 +420,7 @@ class Settings:
                 raise ValueError(f"{ENV_PREFIX}{name} must be 0 or more, got {raw!r}")
             return value
 
-        def boolean(name: str, default: bool) -> bool:
-            raw = source.get(ENV_PREFIX + name)
-            if raw is None:
-                return default
-            lowered = raw.strip().lower()
-            if lowered in TRUE_WORDS:
-                return True
-            if lowered in FALSE_WORDS:
-                return False
-            raise ValueError(f"{ENV_PREFIX}{name} must be a boolean, got {raw!r}")
+        boolean = partial(parse_boolean, source)
 
         role = text("ROLE", defaults.role)
         if role not in VALID_ROLES:
@@ -469,11 +469,7 @@ class Settings:
                 raise ValueError(SIGNING_WITHOUT_CHAIN_KEY)
             _LOG.warning(SIGNING_WITHOUT_CHAIN_KEY)
         if environment == PROD_ENVIRONMENT and not audit_chain_key:
-            _LOG.warning(
-                "%s is unset: the audit chain is an unkeyed hash, so anyone who can write the"
-                " database can rewrite history consistently",
-                AUDIT_CHAIN_KEY_ENV,
-            )
+            _LOG.warning(UNKEYED_AUDIT_CHAIN_WARNING)
 
         build_network = text("BUILD_NETWORK", defaults.build_network).strip()
         if build_network and BUILD_NETWORK_PATTERN.fullmatch(build_network) is None:
@@ -518,14 +514,8 @@ class Settings:
         )
         egress_secret, egress_tls_secret = egress_secrets_from(source)
         egress_limits = egress_limits_from(source)
-        # Unset keeps None (on in prod only); a set variable is an explicit choice either way.
-        egress_probe = (
-            boolean("EGRESS_PROBE", True) if ENV_PREFIX + "EGRESS_PROBE" in source else None
-        )
-        egress_probe_image = text("EGRESS_PROBE_IMAGE", "").strip() or defaults.egress_probe_image
-        egress_dns_sink_address = parse_dns_sink_address(
-            text("EGRESS_DNS_SINK_ADDRESS", defaults.egress_dns_sink_address)
-        )
+        egress_probe = egress_probe_settings_from(source)
+        egress_routes = egress_route_settings_from(source)
         node_internal_url = text("NODE_INTERNAL_URL", defaults.node_internal_url).strip()
         routing_secret = text("ROUTING_SECRET", defaults.routing_secret)
         _check_routing_settings(node_internal_url, routing_secret)
@@ -666,9 +656,9 @@ class Settings:
             default_isolation=default_isolation,
             gvisor_dns=gvisor_dns,
             egress_acknowledged=boolean("EGRESS_ACKNOWLEDGED", defaults.egress_acknowledged),
-            egress_probe=egress_probe,
-            egress_probe_image=egress_probe_image,
-            egress_dns_sink_address=egress_dns_sink_address,
+            egress_probe=egress_probe.enabled,
+            egress_probe_image=egress_probe.image,
+            egress_dns_sink_address=egress_probe.dns_sink_address,
             enforce_disk_quota=boolean("ENFORCE_DISK_QUOTA", defaults.enforce_disk_quota),
             default_block_network=boolean("DEFAULT_BLOCK_NETWORK", defaults.default_block_network),
             enforce_block_network=boolean("ENFORCE_BLOCK_NETWORK", defaults.enforce_block_network),
@@ -685,9 +675,9 @@ class Settings:
             ).strip(),
             egress_secret=egress_secret,
             egress_tls_secret=egress_tls_secret,
-            egress_policy_route_enabled=boolean(
-                "EGRESS_POLICY_ROUTE_ENABLED", defaults.egress_policy_route_enabled
-            ),
+            egress_policy_route_enabled=egress_routes.policy_enabled,
+            egress_report_route_enabled=egress_routes.report_enabled,
+            egress_summary_window_s=egress_routes.summary_window_s,
             egress_denied_cidrs=egress_limits.denied_cidrs,
             egress_allowed_ports=egress_limits.allowed_ports,
             egress_max_connections=egress_limits.max_connections,

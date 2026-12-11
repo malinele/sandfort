@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from redeploy_sandbox_support import sandboxed_env
+
 ROOT = Path(__file__).resolve().parent.parent
 REDEPLOY = ROOT / "deploy" / "redeploy-beta.sh"
 STARTUP_LINE = "egress allowed ports:"
@@ -34,6 +36,7 @@ def _run(tmp_path: Path, snippet: str) -> str:
         text=True,
         check=False,
         cwd=ROOT,
+        env=sandboxed_env(tmp_path),
     )
     assert result.returncode == 0, result.stderr
     return result.stdout
@@ -118,9 +121,13 @@ def test_rollback_covers_the_egress_image_when_a_previous_one_exists(tmp_path: P
     assert "sandfort-egress:previous" in out
 
 
-def test_help_and_usage_list_the_egress_target() -> None:
+def test_help_and_usage_list_the_egress_target(tmp_path: Path) -> None:
     result = subprocess.run(
-        ["bash", str(REDEPLOY), "--help"], capture_output=True, text=True, check=False
+        ["bash", str(REDEPLOY), "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=sandboxed_env(tmp_path),
     )
 
     assert result.returncode == 0
