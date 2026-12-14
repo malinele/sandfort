@@ -31,10 +31,19 @@ SERVER_WHEEL = "sandfort-0.1.0b99-py3-none-any.whl"
 SDK_WHEEL = "sandfort_sdk-0.1.0b99-py3-none-any.whl"
 CLI_WHEEL = "sandfort_cli-0.1.0b99-py3-none-any.whl"
 WHEELS = (SERVER_WHEEL, SDK_WHEEL, CLI_WHEEL)
+SHIPPED_DEPLOY = (
+    "deploy/host-setup.sh",
+    "deploy/egress-dns-sink.sh",
+    "deploy/egress-conn-cap.sh",
+    "deploy/dockerd-egress-guard.sh",
+    "deploy/node-setup.sh",
+    "deploy/seccomp.json",
+    "deploy/selfhost/Dockerfile",
+    "deploy/selfhost/compose.yml",
+    "deploy/selfhost/sandfort.env.example",
+)
 EXPECTED_PATHS = {
-    SERVER_WHEEL,
-    SDK_WHEEL,
-    CLI_WHEEL,
+    *WHEELS,
     "SHA256SUMS",
     "SHA256SUMS.sig",
     "release-allowed-signers",
@@ -42,14 +51,7 @@ EXPECTED_PATHS = {
     "BUNDLE-SHA256SUMS",
     "BUNDLE-SHA256SUMS.sig",
     "INSTALL.md",
-    "deploy/host-setup.sh",
-    "deploy/egress-dns-sink.sh",
-    "deploy/egress-conn-cap.sh",
-    "deploy/node-setup.sh",
-    "deploy/seccomp.json",
-    "deploy/selfhost/Dockerfile",
-    "deploy/selfhost/compose.yml",
-    "deploy/selfhost/sandfort.env.example",
+    *SHIPPED_DEPLOY,
 }
 SIGNED_AWAY = {"BUNDLE-SHA256SUMS", "BUNDLE-SHA256SUMS.sig"}
 MAX_LINE = 100
@@ -190,16 +192,7 @@ def test_tarball_contains_every_expected_path(bundle: dict[str, Path]) -> None:
 @needs_tools
 def test_shipped_files_match_the_checkout_and_keep_exec_bits(bundle: dict[str, Path]) -> None:
     tree = bundle["tree"]
-    for rel in (
-        "deploy/host-setup.sh",
-        "deploy/egress-dns-sink.sh",
-        "deploy/egress-conn-cap.sh",
-        "deploy/node-setup.sh",
-        "deploy/seccomp.json",
-        "deploy/selfhost/Dockerfile",
-        "deploy/selfhost/compose.yml",
-        "deploy/selfhost/sandfort.env.example",
-    ):
+    for rel in SHIPPED_DEPLOY:
         assert (tree / rel).read_bytes() == (ROOT / rel).read_bytes(), rel
     assert (tree / "INSTALL.md").read_bytes() == (SELFHOST / "INSTALL.md").read_bytes()
     for wheel in WHEELS:

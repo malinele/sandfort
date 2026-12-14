@@ -16,9 +16,12 @@ from sandfort.config import (
     Settings,
     check_tier_families,
 )
+from sandfort.config_runtime import ANY_REGISTRY
 
 __all__ = [
+    "ANY_REGISTRY",
     "DEFAULT_RUNTIME_TIER_MESSAGE",
+    "EMPTY_REGISTRY_LIST_MESSAGE",
     "FERNET_KEY_COMMAND",
     "UNGUARDED_HOST_MESSAGE",
     "UNKEYED_AUDIT_CHAIN_MESSAGE",
@@ -28,6 +31,7 @@ __all__ = [
     "check_preflight",
     "host_capacity_findings",
     "prod_findings",
+    "registry_findings",
     "tier_runtime_findings",
     "webhook_key_findings",
 ]
@@ -49,13 +53,20 @@ UNKEYED_AUDIT_CHAIN_MESSAGE = (
     " database can rewrite consistently; set SANDFORT_AUDIT_CHAIN_KEY (at least 32 bytes; rows"
     " written before the key stay verifiable while SANDFORT_AUDIT_CHAIN_ACCEPT_UNKEYED is true)"
     " or set SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true to start without one; an audit row"
-    " written without the key keeps only the byte length of command, code and args"
+    " written without the key keeps only the byte length of stdin, command, code, args, cmd and"
+    " token"
 )
 DEFAULT_RUNTIME_TIER_MESSAGE = (
     "tier mapping: tiers {tiers} map to an empty runtime, so they run on whatever the daemon"
     " default runtime is (runc, or runsc when the daemon default-runtime is runsc); name the"
     " runtime in SANDFORT_ISOLATION_RUNTIMES (for example container=runc) or set"
     " SANDFORT_ALLOW_DEFAULT_RUNTIME_TIER=true to accept the daemon default"
+)
+EMPTY_REGISTRY_LIST_MESSAGE = (
+    "SANDFORT_ALLOWED_REGISTRIES is empty: a tenant key can make the Docker daemon pull from any"
+    " registry host, including addresses on the host's own networks; list the registries tenants"
+    " may use (for example docker.io,ghcr.io,quay.io) or set SANDFORT_ALLOWED_REGISTRIES=* to"
+    " accept any registry"
 )
 
 
@@ -123,6 +134,17 @@ def tier_runtime_findings(settings: Settings) -> list[str]:
     return []
 
 
+def registry_findings(settings: Settings) -> list[str]:
+    """An empty registry list in prod: any tenant image would pull from any registry host.
+
+    A listed set passes, and so does ``ANY_REGISTRY`` alone, which accepts any registry on
+    purpose; outside prod the empty list only shows as a doctor WARN.
+    """
+    if settings.environment != PROD_ENVIRONMENT or settings.allowed_registries:
+        return []
+    return [EMPTY_REGISTRY_LIST_MESSAGE]
+
+
 def prod_findings(settings: Settings) -> list[str]:
     """Every configuration-level prod finding; empty outside prod and for a ready config."""
     return [
@@ -130,6 +152,7 @@ def prod_findings(settings: Settings) -> list[str]:
         *host_capacity_findings(settings),
         *audit_key_findings(settings),
         *tier_runtime_findings(settings),
+        *registry_findings(settings),
     ]
 
 

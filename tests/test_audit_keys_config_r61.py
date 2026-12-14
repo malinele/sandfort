@@ -60,8 +60,7 @@ FINGERPRINT = hashlib.sha256(public_bytes()).hexdigest()[:FINGERPRINT_CHARS]
 
 
 def load(environment: str, **keys: str) -> Settings:
-    source = {ENV_NAME: environment, **keys}
-    return Settings.from_env(source)
+    return Settings.from_env({ENV_NAME: environment, **keys})
 
 
 def status_settings(**changes: Any) -> Settings:
@@ -363,8 +362,8 @@ def doctor_settings(environment: str, **changes: Any) -> Settings:
         webhook_secret_key=WEBHOOK_KEY,
         require_userns_remap=True,
         database_url="postgresql+asyncpg://sandfort:secret@db.internal/sandfort",
-        host_capacity_cpu_millicores=4000,
-        host_capacity_memory_mib=8192,
+        host_capacity_cpu_millicores=4000, host_capacity_memory_mib=8192,
+        allowed_registries=("docker.io",),  # B278: an empty list refuses a prod start
         audit_chain_key=CHAIN_KEY,
         audit_signing_key=SIGNING_KEY,
     )
@@ -497,11 +496,12 @@ def test_the_pass_detail_names_a_real_fingerprint() -> None:
 
 # --- prod preflight for code-built settings -------------------------------------------------
 
+LISTED = {"allowed_registries": ("docker.io",)}  # B278: an empty list is its own prod finding
 PROD_READY = {
     "environment": "prod",
     "webhook_secret_key": WEBHOOK_KEY,
-    "host_capacity_cpu_millicores": 4000,
-    "host_capacity_memory_mib": 8192,
+    "host_capacity_cpu_millicores": 4000, "host_capacity_memory_mib": 8192,
+    **LISTED,
 }
 
 
@@ -524,7 +524,7 @@ def test_replaced_prod_settings_with_a_blank_chain_key_fail_the_preflight() -> N
 
 
 def test_the_preflight_lists_the_signing_finding_next_to_the_others() -> None:
-    settings = Settings(environment="prod", audit_signing_key=SIGNING_KEY)
+    settings = Settings(environment="prod", audit_signing_key=SIGNING_KEY, **LISTED)
 
     findings = prod_findings(settings)
 

@@ -22,8 +22,10 @@ from sandfort.config import (
 )
 from sandfort.drivers.docker.capabilities import DockerCapabilities, root_on_host_tiers
 from sandfort.preflight import (
+    ANY_REGISTRY,
     audit_key_findings,
     host_capacity_findings,
+    registry_findings,
     tier_runtime_findings,
     webhook_key_findings,
 )
@@ -39,6 +41,8 @@ MEMORY_VAR = f"{ENV_PREFIX}HOST_CAPACITY_MEMORY_MIB"
 AUDIT_KEYS_ROW = "audit keys"
 TIER_RUNTIMES_ROW = "tier runtimes"
 DEFAULT_RUNTIME_VAR = f"{ENV_PREFIX}ALLOW_DEFAULT_RUNTIME_TIER"
+REGISTRIES_ROW = "allowed registries"
+REGISTRIES_VAR = f"{ENV_PREFIX}ALLOWED_REGISTRIES"
 FINGERPRINT_CHARS = 16  # hex characters of sha256(raw public key), as the CLI prints
 GATE_REFUSES = "the start gate would refuse: {count} failing check(s)"
 GATE_STARTS = "the start gate would start"
@@ -195,6 +199,27 @@ def tier_runtime_row(settings: Settings) -> CheckResult:
         return CheckResult(TIER_RUNTIMES_ROW, Status.PASS, detail)
     listed = ", ".join(f"{tier}={runtime}" for tier, runtime in tiers.items())
     return CheckResult(TIER_RUNTIMES_ROW, Status.PASS, f"tiers: {listed}")
+
+
+def registries_row(settings: Settings) -> CheckResult:
+    """The registry list: PASS when listed, WARN for ``*`` or empty outside prod, else FAIL.
+
+    The empty list in prod is the preflight's own finding (``registry_findings``), so the
+    verdict line counts it as a refusal exactly when the start gate refuses it. Any list that
+    holds ``*`` is the WARN, as the image policy reads it as any registry (a ``Settings`` built
+    in code can carry ``*`` beside a host without passing the parser).
+    """
+    registries = settings.allowed_registries
+    if ANY_REGISTRY in registries:
+        detail = f"any registry (acknowledged with {REGISTRIES_VAR}={ANY_REGISTRY})"
+        return CheckResult(REGISTRIES_ROW, Status.WARN, detail)
+    if registries:
+        return CheckResult(REGISTRIES_ROW, Status.PASS, ", ".join(registries))
+    refusal = registry_findings(settings)
+    if refusal:
+        return CheckResult(REGISTRIES_ROW, Status.FAIL, refusal[0])
+    detail = f"any registry ({REGISTRIES_VAR} is empty)"
+    return CheckResult(REGISTRIES_ROW, Status.WARN, detail)
 
 
 def catch_all_rows(found: Findings) -> list[CheckResult]:

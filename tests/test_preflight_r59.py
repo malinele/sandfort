@@ -45,11 +45,13 @@ SERVABLE = {"driver": "fake", "api_key_pepper": "test-pepper", "allow_unbounded_
 CHAIN_KEY = "c" * 40
 CHAIN_ENV = "SANDFORT_AUDIT_CHAIN_KEY"
 UNKEYED_ACK_ENV = "SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED"
+REGISTRIES_ENV = "SANDFORT_ALLOWED_REGISTRIES"
+LISTED = {"allowed_registries": ("docker.io",)}  # B278: an empty list is its own prod finding
 
 
 def prod(**changes: Any) -> Settings:
-    """Prod settings with the audit chain key set, so the other findings stand alone."""
-    return Settings(environment="prod", **{"audit_chain_key": CHAIN_KEY, **changes})
+    """Prod settings with the chain key and a registry list set, so the others stand alone."""
+    return Settings(environment="prod", **{"audit_chain_key": CHAIN_KEY, **LISTED, **changes})
 
 
 # --- the findings -----------------------------------------------------------------------
@@ -108,7 +110,7 @@ def test_the_webhook_finding_gives_a_command_that_generates_a_fernet_key() -> No
 
 
 def test_prod_without_an_audit_chain_key_is_refused_unless_acknowledged() -> None:
-    settings = Settings(environment="prod", webhook_secret_key=KEY, **CAPACITY)
+    settings = Settings(environment="prod", webhook_secret_key=KEY, **CAPACITY, **LISTED)
 
     assert prod_findings(settings) == [UNKEYED_AUDIT_CHAIN_MESSAGE]
     with pytest.raises(ConfigurationError) as raised:
@@ -121,19 +123,15 @@ def test_prod_without_an_audit_chain_key_is_refused_unless_acknowledged() -> Non
 
 def test_a_blank_audit_chain_key_counts_as_unset() -> None:
     settings = Settings(
-        environment="prod", webhook_secret_key=KEY, audit_chain_key="   ", **CAPACITY
+        environment="prod", webhook_secret_key=KEY, audit_chain_key="   ", **CAPACITY, **LISTED
     )
 
     assert prod_findings(settings) == [UNKEYED_AUDIT_CHAIN_MESSAGE]
 
 
 def test_acknowledging_the_unkeyed_chain_clears_the_finding() -> None:
-    settings = Settings(
-        environment="prod",
-        webhook_secret_key=KEY,
-        unkeyed_audit_chain_acknowledged=True,
-        **CAPACITY,
-    )
+    ack = {"unkeyed_audit_chain_acknowledged": True}
+    settings = Settings(environment="prod", webhook_secret_key=KEY, **ack, **CAPACITY, **LISTED)
 
     assert prod_findings(settings) == []
     check_preflight(settings)  # does not raise
@@ -141,7 +139,7 @@ def test_acknowledging_the_unkeyed_chain_clears_the_finding() -> None:
 
 def test_a_set_audit_chain_key_has_no_unkeyed_finding() -> None:
     settings = Settings(
-        environment="prod", webhook_secret_key=KEY, audit_chain_key=CHAIN_KEY, **CAPACITY
+        environment="prod", webhook_secret_key=KEY, audit_chain_key=CHAIN_KEY, **CAPACITY, **LISTED
     )
 
     assert UNKEYED_AUDIT_CHAIN_MESSAGE not in prod_findings(settings)
@@ -175,7 +173,8 @@ def test_the_error_carries_every_finding_one_line_each() -> None:
 
 
 def test_from_env_in_prod_without_the_key_no_longer_raises() -> None:
-    settings = Settings.from_env({"SANDFORT_ENVIRONMENT": "prod", CHAIN_ENV: CHAIN_KEY})
+    source = {"SANDFORT_ENVIRONMENT": "prod", CHAIN_ENV: CHAIN_KEY, REGISTRIES_ENV: "docker.io"}
+    settings = Settings.from_env(source)
 
     assert settings.webhook_secret_key == ""
     with pytest.raises(ConfigurationError) as raised:
@@ -216,6 +215,7 @@ def unprepared_host(monkeypatch: pytest.MonkeyPatch, environment: str = "prod") 
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SANDFORT_ENVIRONMENT", environment)
     monkeypatch.setenv(CHAIN_ENV, CHAIN_KEY)  # the audit chain key is not what is unprepared
+    monkeypatch.setenv(REGISTRIES_ENV, "docker.io")  # nor is the registry list
     started: list[Any] = []
     monkeypatch.setattr(server_main.uvicorn, "run", lambda app, **kwargs: started.append(app))
     monkeypatch.setattr(server_main, "build_app", lambda settings: started.append(settings))

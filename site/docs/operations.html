@@ -86,8 +86,8 @@ enable the preview proxy. A server container on a bridge cannot reach sandbox po
 so a compose deployment ran without the prod startup checks. With this file the checks are
 active: isolation self-check, egress acknowledgement, webhook secret key and https-only
 webhooks. A compose host that started before now refuses to start until
-<code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code>, <code>SANDFORT_WEBHOOK_SECRET_KEY</code> and a host that passes the
-self-check are in place.</li>
+<code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code>, <code>SANDFORT_WEBHOOK_SECRET_KEY</code>, a host that passes the
+self-check and a non-empty <code>SANDFORT_ALLOWED_REGISTRIES</code> (or <code>*</code>) are in place.</li>
 <li>It uses the image default command, which runs <code>alembic upgrade head</code> and then
 <code>sandfort-server</code> (see &quot;Upgrade and rollback&quot;).</li>
 <li>It still needs the host steps from &quot;Node preparation&quot; and <code>deploy/host-setup.sh</code>.</li>
@@ -132,8 +132,9 @@ effectively root on the node as well (<code>docs/security.md</code>, section 3).
 <code>runsc</code> registered, overlay2 on XFS with project quota for the disk quota prod enforces),
 prints the group id and the label and taint commands, and changes nothing. Preparing a
 fresh node is described under &quot;Node preparation&quot; below.</li>
-<li>Run <code>deploy/host-setup.sh</code> as root on every sandbox node after the Docker daemon starts
-and on every boot (for example a systemd unit ordered <code>After=docker.service</code>). It
+<li>Run <code>deploy/host-setup.sh</code> as root on every sandbox node after the Docker daemon starts,
+on every boot (for example a systemd unit ordered <code>After=docker.service</code>) and after every
+docker or containerd restart (see &quot;Egress rules on the host: <code>host-setup.sh</code>&quot;). It
 rejects sandbox traffic to link-local <code>169.254.0.0/16</code> (cloud metadata), <code>100.64.0.0/10</code>,
 the Azure wire server <code>168.63.129.16</code>, and RFC 1918 ranges, plus IPv6 link-local and
 unique-local ranges when <code>ip6tables</code> is present. The server cannot read the rules, but in
@@ -154,8 +155,8 @@ kubectl -n sandfort create secret generic sandfort-secrets \
 to start without it. <code>SANDFORT_AUDIT_CHAIN_KEY</code> is the HMAC key of the audit chain. Without
 <code>SANDFORT_AUDIT_CHAIN_KEY</code> the pod refuses to start in <code>prod</code>, unless
 <code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code> accepts an unkeyed chain (&quot;Audit chain key&quot;).
-An audit row written without the key keeps only the byte length of <code>command</code>, <code>code</code> and <code>args</code>,
-so it does not show which command ran.
+An audit row written without the key keeps only the byte length of <code>stdin</code>, <code>command</code>, <code>code</code>,
+<code>args</code>, <code>cmd</code> and <code>token</code>, so it does not show which command ran.
 Keep the key stable: <code>audit-verify</code> recomputes keyed rows with the configured key. The prod settings (<code>SANDFORT_ENVIRONMENT=prod</code>, isolation tiers, seccomp
 path, disk quota, node capacity) are in <code>deploy/k8s/configmap.yaml</code>; its comments say which
 &quot;Production start gate&quot; findings the kit leaves for you to decide (root on runc, build runtime).</p>
@@ -222,7 +223,8 @@ SANDFORT_DEFAULT_ISOLATION=gvisor</code></pre></div>
 tier&#x27;s runtime at startup.</p>
 <p><code>deploy/node-setup.sh</code> does not touch the firewall. Run <code>deploy/host-setup.sh</code> (sandbox egress
 rules) as root after the preparation, and again on every boot, for example from a systemd unit
-ordered <code>After=docker.service</code>; <code>deploy/host-setup.sh</code> rebuilds its chains on each run. All
+ordered <code>After=docker.service</code>, and after every docker or containerd restart, including the one
+<code>deploy/node-setup.sh</code> does and one from a package upgrade; <code>deploy/host-setup.sh</code> rebuilds its chains on each run. All
 the chains it owns are loaded with <code>iptables-restore --noflush</code> (<code>ip6tables-restore</code> for IPv6) as
 one transaction per family: <code>SANDFORT-EGRESS</code>, <code>SANDFORT-EGRESS-BUILD</code>, <code>SANDFORT-CONNCAP</code>,
 <code>SANDFORT-HOST-GUARD</code>, <code>SANDFORT-EGRESS-PROXY</code> and <code>SANDFORT-HOST-GUARD-PROXY</code> for IPv4, and
@@ -244,7 +246,7 @@ build containers get the same rejects for link-local, private ranges and host po
 again after the Docker daemon starts, as for the other bridges.</p>
 <p>Server settings that go with them (environment variables of the server process; names,
 defaults and validation from <code>src/sandfort/config.py</code>):</p>
-<div class="tbl-wrap" role="region" aria-label="Table: Daemon settings beyond node-setup.sh (2)" tabindex="0"><table><thead><tr><th scope="col">Variable</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>SANDFORT_CGROUP_PARENT</code></td><td>empty</td><td>Cgroup parent of every sandbox container. Must be a systemd slice name ending in <code>.slice</code> (letters, digits, <code>_</code>, <code>.</code>, <code>@</code>, <code>:</code>, <code>-</code>; no <code>/</code>, no <code>..</code>, no whitespace); another value fails startup. Use <code>sandfort.slice</code> after <code>--with-slice</code>.</td></tr><tr><td><code>SANDFORT_USERNS_HOST_TIERS</code></td><td><code>microvm</code></td><td>Tiers whose containers are created with the host user namespace, because their runtime (Kata) cannot run remapped. Comma-separated tier names; an unknown name fails startup; a blank value removes the opt-out.</td></tr><tr><td><code>SANDFORT_REQUIRE_USERNS_REMAP</code></td><td><code>false</code></td><td>When <code>true</code>, <code>prod</code> refuses to start if the daemon has no user-namespace remapping.</td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: Daemon settings beyond node-setup.sh (2)" tabindex="0"><table><thead><tr><th scope="col">Variable</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code>SANDFORT_CGROUP_PARENT</code></td><td>empty</td><td>Cgroup parent of every sandbox container. Must be a systemd slice name ending in <code>.slice</code> (letters, digits, <code>_</code>, <code>.</code>, <code>@</code>, <code>:</code>, <code>-</code>; no <code>/</code>, no <code>..</code>, no whitespace); another value fails startup. Use <code>sandfort.slice</code> after <code>--with-slice</code>.</td></tr><tr><td><code>SANDFORT_USERNS_HOST_TIERS</code></td><td><code>microvm</code></td><td>Tiers whose containers are created with the host user namespace, because their runtime (Kata) cannot run remapped. Comma-separated tier names; an unknown name fails startup; a blank value removes the opt-out.</td></tr><tr><td><code>SANDFORT_REQUIRE_USERNS_REMAP</code></td><td><code>false</code></td><td>When <code>true</code>, <code>prod</code> refuses to start if the daemon has no user-namespace remapping.</td></tr><tr><td><code>SANDFORT_ALLOWED_REGISTRIES</code></td><td>empty</td><td>Comma-separated registry hosts (<code>host[:port]</code>, no scheme or path) that tenant images and image build base images may name; another registry is refused with 422. Empty accepts any registry and refuses a <code>prod</code> start; <code>*</code> accepts any registry on purpose, with the same pulls as the empty list: IP-literal and loopback hosts are refused, and a name that resolves to a private address is still pulled (<code>deploy/dockerd-egress-guard.sh</code> blocks those, see &quot;Production start gate&quot;). To allow an IP-literal or loopback registry, list it by name instead of <code>*</code>, which cannot be combined with other entries. A bracketed IPv6 registry cannot be listed (the server does not start with such an entry), so give it a DNS name. An example list is <code>docker.io,ghcr.io,quay.io</code>.</td></tr></tbody></table></div>
 <p>How the startup self-check treats the daemon facts:</p>
 <ul>
 <li><strong>Remapping finding.</strong> Text: <code>user-namespace remapping: not active on the daemon (userns-remap in daemon.json); container root maps to host root except for tiers that opt out per container</code>. With <code>SANDFORT_REQUIRE_USERNS_REMAP=true</code> it refuses a <code>prod</code> start. With the flag off, <code>prod</code> logs it as a warning (<code>isolation advisory (does not refuse startup)</code>) at every startup.</li>
@@ -528,6 +530,12 @@ pre-upgrade dump. In any other environment the same text is logged as one warnin
 goes on. A database that cannot be reached is not decided here: the start logs one warning and
 <code>/readyz</code> reports the database as before. The check connects with a 3 second timeout. An
 in-memory SQLite database is not checked.</p>
+<p><code>/readyz</code> takes no key, so the per-key limiter does not count it. One token bucket per
+connection peer address allows a burst of 20 calls and refills 1 per second. An empty bucket
+answers 429 <code>RATE_LIMITED</code> with <code>Retry-After</code>, and <code>SANDFORT_RATE_LIMIT_ENABLED=false</code> turns it
+off with the other limiters. A kubelet or compose probe from its own address stays far below
+it, but behind a proxy that is not trusted for forwarded headers all public callers share the
+proxy&#x27;s bucket. <code>HEAD /healthz</code> and <code>HEAD /readyz</code> answer like <code>GET</code> without a body.</p>
 <p>Where the egress summary closer runs (role <code>all</code> or <code>worker</code>) or the report route is on
 (<code>SANDFORT_EGRESS_REPORT_ROUTE_ENABLED</code> with <code>SANDFORT_EGRESS_SECRET</code>), the check also looks for
 the <code>loss_intervals</code> column of <code>egress_reporters</code>. Migration <code>0032</code> was edited in place in round
@@ -1638,8 +1646,9 @@ adopt an existing one that has it. <code>deploy/host-setup.sh</code> creates the
 replies. The container resolution check needs a Linux Docker host and
 <code>GATE11_DNS_SINK_ADDRESS</code>, and the gate reports it as skipped otherwise.</p>
 <h3 id="egress-rules-on-the-host-host-setupsh">Egress rules on the host: <code>host-setup.sh</code><a class="anchor" href="#egress-rules-on-the-host-host-setupsh" aria-label="Link to section: Egress rules on the host: host-setup.sh">#</a></h3>
-<p><code>deploy/host-setup.sh</code> (run as root on each Docker host, again after every reboot or iptables
-flush) rebuilds its own chains from scratch, so re-running is safe.</p>
+<p><code>deploy/host-setup.sh</code> (run as root on each Docker host, again after every reboot, iptables
+flush or docker or containerd restart, because the registry pull guard finds the daemons by
+cgroup and silently matches nothing after a restart gives them a new one) rebuilds its own chains from scratch, so re-running is safe.</p>
 <ul>
 <li><p><code>sudo sh deploy/host-setup.sh --dry-run</code> prints the iptables commands and applies nothing
 (<code>DRY_RUN=1</code> does the same). In a dry run a missing bridge interface is only a warning; when
@@ -1669,7 +1678,12 @@ Ignore it only when the proxy really is on the other address.</p></li>
 <li><p><strong>Connection cap for open-network sandboxes.</strong> <code>SF_SANDBOX_CONN_LIMIT</code> sets how many tracked
 flows one sandbox address on <code>sf-net</code> may hold at once. The default is <code>512</code>, the range is a
 whole number from 1 to 100000, and <code>0</code> turns the cap off. The script reads it from the
-environment only, never from the env file. The helper <code>deploy/egress-conn-cap.sh</code> (keep it
+environment only, never from the env file. <code>deploy/dockerd-egress-guard.sh</code> (keep it beside
+<code>host-setup.sh</code>, which sources it) adds the chain <code>SANDFORT-DOCKERD-OUT</code> on <code>OUTPUT</code> for the
+Docker and containerd service cgroups, so the daemon cannot open TCP connections to loopback,
+private, link-local or carrier-grade NAT addresses while it pulls. <code>SF_DOCKERD_GUARD=0</code> turns
+it off and <code>SF_DOCKERD_GUARD_ALLOW</code> exempts a private registry or mirror (see &quot;Registry
+pulls&quot; in <code>docs/security.md</code>). The helper <code>deploy/egress-conn-cap.sh</code> (keep it
 beside <code>host-setup.sh</code>) adds one rule to <code>SANDFORT-EGRESS</code> per IP family. It needs the kernel
 modules <code>xt_connlimit</code>, <code>xt_limit</code> and <code>xt_LOG</code>. Before it touches any real chain, the script
 tries those rules in a throwaway chain. If the kernel refuses them, it stops with
@@ -1749,6 +1763,11 @@ fernet key command in the detail.</li>
 <li><code>seccomp profile</code>, <code>cgroup parent</code>, <code>userns opt-out tiers</code>, <code>require userns remap</code>,
 <code>database</code>, <code>allowed registries</code>, <code>build network</code> and <code>fault injection</code> (<code>FAIL</code> while
 <code>SANDFORT_FAULT_INJECTION</code> is set).</li>
+<li><code>allowed registries</code> has four states. A listed set is a <code>PASS</code> that names the hosts.
+<code>SANDFORT_ALLOWED_REGISTRIES=*</code> is a <code>WARN</code>, &quot;any registry (acknowledged with
+SANDFORT_ALLOWED_REGISTRIES=*)&quot;. An empty list is a <code>FAIL</code> in <code>prod</code> that prints the
+preflight finding, so the verdict line counts it as a refusal as the start gate does, and a
+<code>WARN</code> elsewhere, &quot;any registry (SANDFORT_ALLOWED_REGISTRIES is empty)&quot;.</li>
 <li><strong>Catch-all rows.</strong> Any other finding the start gate reports gets a row of its own, named
 from the text before the first colon, so nothing the gate refuses on is left out. It is a
 <code>FAIL</code> in <code>prod</code> and a <code>WARN</code> elsewhere (a disk quota gap is a <code>FAIL</code> when
@@ -1757,16 +1776,18 @@ from the text before the first colon, so nothing the gate refuses on is left out
 <li><strong>Shared finding functions, not the gate itself.</strong> The doctor does not call the start gate.
 It judges the daemon with the same finding functions the production start uses
 (<code>missing_isolation</code>, <code>advisory_findings</code> and <code>egress_findings</code> from
-<code>drivers/docker/capabilities.py</code>, the egress probe&#x27;s <code>probe_findings</code>, and the webhook key
-and host capacity wording from <code>sandfort.preflight</code>), plus the egress probe (a canary
-container on each managed network tries to get out). Two parts are the doctor&#x27;s own code.
+<code>drivers/docker/capabilities.py</code>, the egress probe&#x27;s <code>probe_findings</code>, and the webhook key,
+host capacity and empty registry list wording from <code>sandfort.preflight</code>), plus the egress
+probe (a canary container on each managed network tries to get out). Two parts are the
+doctor&#x27;s own code.
 <code>gate_findings</code> in <code>src/sandfort/admin_doctor.py</code> chooses between the probe result and the
 acknowledgement the way <code>egress_gaps</code> in <code>src/sandfort/api/app.py</code> does, but it is a
 separate function. The rows built from <code>Settings</code> (<code>database</code>, <code>seccomp profile</code>,
 <code>cgroup parent</code>, <code>userns opt-out tiers</code>, <code>require userns remap</code>, <code>allowed registries</code>,
 <code>build network</code> and <code>fault injection</code>) come from the doctor&#x27;s own check functions, not from
-the start code. For the shared findings, one that would refuse a <code>prod</code> start is a <code>FAIL</code>,
-one the gate only logs is a <code>WARN</code>, and everything else is <code>PASS</code>. The probe runs when
+the start code, except that <code>allowed registries</code> takes its <code>prod</code> refusal from
+<code>registry_findings</code> in <code>sandfort.preflight</code>. For the shared findings, one that would refuse a
+<code>prod</code> start is a <code>FAIL</code>, one the gate only logs is a <code>WARN</code>, and everything else is <code>PASS</code>. The probe runs when
 <code>SANDFORT_EGRESS_PROBE</code> is on, which is the default in <code>prod</code> only. With the probe off, the
 check reports whether <code>SANDFORT_EGRESS_ACKNOWLEDGED</code> covers the host rules. Treat the verdict
 line as a prediction made from shared finding functions, not as a run of the gate.</li>
@@ -1792,7 +1813,8 @@ knowing the risk it accepts. The start runs two checks, in this order, and each 
 finding at once instead of one blocker per attempt.</p>
 <p><strong>1. Preflight (configuration).</strong> The blockers that need no host access: a missing
 <code>SANDFORT_WEBHOOK_SECRET_KEY</code>, unset host capacity, a missing <code>SANDFORT_AUDIT_CHAIN_KEY</code> (or a
-signing key without it) and a blank tier runtime. All of them are reported together.</p>
+signing key without it), a blank tier runtime and an empty <code>SANDFORT_ALLOWED_REGISTRIES</code>. All of
+them are reported together.</p>
 <ul>
 <li><p>The admin CLI (<code>python -m sandfort.admin_cli</code>) does not run the start gate. The commands
 that write no audit rows (<code>migrate</code>, <code>audit-verify</code>, <code>audit-export</code>, <code>doctor</code>,
@@ -1828,7 +1850,7 @@ same finding functions as the gate, including the driver, host capacity and the 
 refuse (see &quot;Doctor&quot;). A finding with no row of its own still gets one. The tier family row is
 a settings load error, so <code>doctor</code> (which reads <code>Settings</code> first) prints the error to stderr
 and exits 1 without running any check.</p>
-<div class="tbl-wrap" role="region" aria-label="Table: Production start gate" tabindex="0"><table><thead><tr><th scope="col">Gate</th><th scope="col">Refuses when</th><th scope="col">Variable and default</th><th scope="col">Override</th></tr></thead><tbody><tr><td>Driver</td><td>The driver is not <code>docker</code>. Other drivers have no isolation self-check, so the host gates cannot be verified.</td><td><code>SANDFORT_DRIVER</code></td><td>None.</td></tr><tr><td>Tier runtime mapping</td><td>An explicit tier map leaves a tier&#x27;s runtime blank, so sandboxes of that tier run on whatever the daemon default runtime is. Legacy single-runtime mode (no tier map) is not flagged.</td><td><code>SANDFORT_ISOLATION_RUNTIMES</code></td><td><code>SANDFORT_ALLOW_DEFAULT_RUNTIME_TIER=true</code> accepts the daemon default for the blank tiers.</td></tr><tr><td>Egress probe</td><td>A canary on a managed network can reach a target it must not. The probe replaces the old honour-system acknowledgement.</td><td><code>SANDFORT_EGRESS_PROBE</code>: on in <code>prod</code> unless set false; <code>SANDFORT_EGRESS_PROBE_IMAGE</code> (default <code>alpine:3.20</code>, needs <code>sh</code>, <code>nc</code>, <code>timeout</code>)</td><td><code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code> turns a probe refusal into a logged warning. With the probe off, it is the confirmation that <code>host-setup.sh</code> ran, and <code>prod</code> requires it.</td></tr><tr><td>Build runtime</td><td>At least one tier is mapped to a runsc or kata runtime (a name containing <code>runsc</code> or <code>kata</code>, any case) and the daemon default runtime (tenant image builds run on it) is not one of those runtimes. Nothing is reported while no tier offers one.</td><td><code>SANDFORT_REQUIRE_BUILD_RUNTIME</code>, default <code>true</code></td><td><code>SANDFORT_REQUIRE_BUILD_RUNTIME=false</code>, or set the daemon <code>default-runtime</code> to a strong runtime.</td></tr><tr><td>Root on runc</td><td>A tier runs on a runc-class runtime (a name containing neither <code>runsc</code> nor <code>kata</code>; an empty mapping is the daemon default, and an unreported default counts as <code>runc</code>) without user-namespace remapping, or the tier is in <code>SANDFORT_USERNS_HOST_TIERS</code>, so container root is host root.</td><td><code>SANDFORT_ALLOW_ROOT_SHARED_KERNEL</code>, default <code>false</code></td><td><code>SANDFORT_ALLOW_ROOT_SHARED_KERNEL=true</code>; or turn on <code>userns-remap</code> in <code>daemon.json</code> and keep those tiers out of <code>SANDFORT_USERNS_HOST_TIERS</code>; or map the tier to a strong runtime.</td></tr><tr><td>runc minimum version</td><td>The daemon reports a runc older than the floor, or reports none.</td><td><code>SANDFORT_MIN_RUNC_VERSION</code>, e.g. <code>1.1.12</code> (digits and dots, no <code>v</code>); empty = no check</td><td>Leave it empty, or upgrade runc on the node. Outside <code>prod</code> the finding is only logged.</td></tr><tr><td>Tier family</td><td>A <code>gvisor</code> tier is not mapped to a runtime whose name starts with <code>runsc</code>, or a <code>microvm</code> tier is not mapped to one containing <code>kata</code>. This is checked when settings load, so the process does not start in any environment.</td><td><code>SANDFORT_ISOLATION_RUNTIMES</code> (or <code>SANDFORT_CONTAINER_RUNTIME</code> when no tier map is set)</td><td>Fix the mapping.</td></tr><tr><td>Host capacity</td><td><code>SANDFORT_HOST_CAPACITY_CPU_MILLICORES</code> or <code>SANDFORT_HOST_CAPACITY_MEMORY_MIB</code> is zero (unguarded).</td><td>Both default to <code>0</code></td><td><code>SANDFORT_ALLOW_UNBOUNDED_HOST=true</code> starts without a host-wide limit.</td></tr><tr><td>Audit chain key</td><td><code>SANDFORT_AUDIT_CHAIN_KEY</code> is empty (blank counts as empty), so the audit chain would be an unkeyed sha256 that anyone who can write the database can rewrite consistently. A signing key without the chain key is refused with its own finding and no override. The finding names both variables and never prints a key; a set key shorter than 32 bytes fails when settings load.</td><td><code>SANDFORT_AUDIT_CHAIN_KEY</code>, default empty</td><td><code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code> starts with the unkeyed chain and logs a warning at every start. Set the key instead when you can: rows written before it stay unkeyed (see &quot;Keyed audit chain and the export head&quot;).</td></tr></tbody></table></div>
+<div class="tbl-wrap" role="region" aria-label="Table: Production start gate" tabindex="0"><table><thead><tr><th scope="col">Gate</th><th scope="col">Refuses when</th><th scope="col">Variable and default</th><th scope="col">Override</th></tr></thead><tbody><tr><td>Driver</td><td>The driver is not <code>docker</code>. Other drivers have no isolation self-check, so the host gates cannot be verified.</td><td><code>SANDFORT_DRIVER</code></td><td>None.</td></tr><tr><td>Tier runtime mapping</td><td>An explicit tier map leaves a tier&#x27;s runtime blank, so sandboxes of that tier run on whatever the daemon default runtime is. Legacy single-runtime mode (no tier map) is not flagged.</td><td><code>SANDFORT_ISOLATION_RUNTIMES</code></td><td><code>SANDFORT_ALLOW_DEFAULT_RUNTIME_TIER=true</code> accepts the daemon default for the blank tiers.</td></tr><tr><td>Egress probe</td><td>A canary on a managed network can reach a target it must not. The probe replaces the old honour-system acknowledgement.</td><td><code>SANDFORT_EGRESS_PROBE</code>: on in <code>prod</code> unless set false; <code>SANDFORT_EGRESS_PROBE_IMAGE</code> (default <code>alpine:3.20</code>, needs <code>sh</code>, <code>nc</code>, <code>timeout</code>)</td><td><code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code> turns a probe refusal into a logged warning. With the probe off, it is the confirmation that <code>host-setup.sh</code> ran, and <code>prod</code> requires it.</td></tr><tr><td>Build runtime</td><td>At least one tier is mapped to a runsc or kata runtime (a name containing <code>runsc</code> or <code>kata</code>, any case) and the daemon default runtime (tenant image builds run on it) is not one of those runtimes. Nothing is reported while no tier offers one.</td><td><code>SANDFORT_REQUIRE_BUILD_RUNTIME</code>, default <code>true</code></td><td><code>SANDFORT_REQUIRE_BUILD_RUNTIME=false</code>, or set the daemon <code>default-runtime</code> to a strong runtime.</td></tr><tr><td>Root on runc</td><td>A tier runs on a runc-class runtime (a name containing neither <code>runsc</code> nor <code>kata</code>; an empty mapping is the daemon default, and an unreported default counts as <code>runc</code>) without user-namespace remapping, or the tier is in <code>SANDFORT_USERNS_HOST_TIERS</code>, so container root is host root.</td><td><code>SANDFORT_ALLOW_ROOT_SHARED_KERNEL</code>, default <code>false</code></td><td><code>SANDFORT_ALLOW_ROOT_SHARED_KERNEL=true</code>; or turn on <code>userns-remap</code> in <code>daemon.json</code> and keep those tiers out of <code>SANDFORT_USERNS_HOST_TIERS</code>; or map the tier to a strong runtime.</td></tr><tr><td>runc minimum version</td><td>The daemon reports a runc older than the floor, or reports none.</td><td><code>SANDFORT_MIN_RUNC_VERSION</code>, e.g. <code>1.1.12</code> (digits and dots, no <code>v</code>); empty = no check</td><td>Leave it empty, or upgrade runc on the node. Outside <code>prod</code> the finding is only logged.</td></tr><tr><td>Tier family</td><td>A <code>gvisor</code> tier is not mapped to a runtime whose name starts with <code>runsc</code>, or a <code>microvm</code> tier is not mapped to one containing <code>kata</code>. This is checked when settings load, so the process does not start in any environment.</td><td><code>SANDFORT_ISOLATION_RUNTIMES</code> (or <code>SANDFORT_CONTAINER_RUNTIME</code> when no tier map is set)</td><td>Fix the mapping.</td></tr><tr><td>Host capacity</td><td><code>SANDFORT_HOST_CAPACITY_CPU_MILLICORES</code> or <code>SANDFORT_HOST_CAPACITY_MEMORY_MIB</code> is zero (unguarded).</td><td>Both default to <code>0</code></td><td><code>SANDFORT_ALLOW_UNBOUNDED_HOST=true</code> starts without a host-wide limit.</td></tr><tr><td>Audit chain key</td><td><code>SANDFORT_AUDIT_CHAIN_KEY</code> is empty (blank counts as empty), so the audit chain would be an unkeyed sha256 that anyone who can write the database can rewrite consistently. A signing key without the chain key is refused with its own finding and no override. The finding names both variables and never prints a key; a set key shorter than 32 bytes fails when settings load.</td><td><code>SANDFORT_AUDIT_CHAIN_KEY</code>, default empty</td><td><code>SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true</code> starts with the unkeyed chain and logs a warning at every start. Set the key instead when you can: rows written before it stay unkeyed (see &quot;Keyed audit chain and the export head&quot;).</td></tr><tr><td>Registry allowlist</td><td><code>SANDFORT_ALLOWED_REGISTRIES</code> is empty, so a tenant key can make the Docker daemon pull from any host, including addresses on the host&#x27;s own networks.</td><td><code>SANDFORT_ALLOWED_REGISTRIES</code>, default empty</td><td><code>SANDFORT_ALLOWED_REGISTRIES=*</code> accepts any registry, with the same pulls as the empty list: IP-literal and loopback hosts are refused, and a name that resolves to a private address is still pulled (<code>deploy/dockerd-egress-guard.sh</code> blocks those). To allow an IP-literal or loopback registry, list it by name instead of <code>*</code>, which cannot be combined with other entries. A bracketed IPv6 registry cannot be listed (the server does not start with such an entry), so give it a DNS name.</td></tr></tbody></table></div>
 <p>Other gaps also refuse a <code>prod</code> start (disk quota support, the egress gate) and so does the
 optional <code>SANDFORT_REQUIRE_USERNS_REMAP</code>; &quot;Node preparation&quot; covers the daemon side. For the
 isolation tiers themselves, see <code>docs/isolation-tiers.md</code>.</p>
@@ -2096,8 +2118,8 @@ ConfigMap (by default <code>ingress-nginx-controller</code> in the <code>ingress
 https for the whole max-age, and a bare domain served by the same controller covers all of its
 subdomains. Set it only when all of them serve https.</p>
 <p>Check the policy after each controller upgrade and before each release (replace <code>&lt;host&gt;</code>).
-<code>curl -sI</code> on <code>/healthz</code> answers 405 because the route allows GET only, the headers are still
-the edge&#x27;s:</p>
+<code>curl -sI</code> on <code>/healthz</code> answers 200 with the headers of the <code>GET</code> answer and no body. The
+HSTS header and the TLS answers below come from the edge:</p>
 <div class="slab"><div class="rail"><span class="tab static">bash</span><button class="tool" type="button" aria-label="Copy code: bash block 24" data-copy>Copy</button></div><pre class="code"><code>curl -sI https://&lt;host&gt;/healthz | grep -i strict-transport-security
 curl -sI http://&lt;host&gt;/healthz | head -n 1
 echo | openssl s_client -connect &lt;host&gt;:443 -servername &lt;host&gt; -tls1_1 \

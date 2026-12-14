@@ -38,6 +38,13 @@ STEP_FAILURE = "The command '/bin/sh -c curl https://x.corp/a' returned a non-ze
 OTHER_FAILURE = f"failed to register layer on host build-7.corp.internal for {ACCOUNT_ID}"
 TLS_FAILURE = 'Get "https://registry.example/v2/": x509: certificate is valid for a.corp, not b'
 IMAGE_ID = "sha256:" + "a" * 64
+
+
+def present_base(ref: str) -> dict[str, Any]:
+    """Inspect double: every reference is present locally, without ONBUILD triggers (B280)."""
+    return {"Id": IMAGE_ID, "Config": {}}
+
+
 CLASSIC_STEP_SENTENCE = "image build failed: a build step exited with a non-zero code (exit code 6)"
 BUILDKIT_STEP_FAILURE = (
     'process "/bin/sh -c echo exit code: 9 && false" did not complete successfully: exit code: 1'
@@ -148,7 +155,7 @@ async def test_an_http_error_from_the_build_call_is_classified_too() -> None:
     def refuse(**_: Any) -> Iterator[Any]:
         raise errors.APIError("500 Server Error", response=response, explanation=ECR_FROM_DENIAL)
 
-    client = SimpleNamespace(api=SimpleNamespace(build=refuse))
+    client = SimpleNamespace(api=SimpleNamespace(inspect_image=present_base, build=refuse))
     handle = await build.start_build(
         client, context(), TAG, cpu_millicores=1000, memory_mib=256, timeout_s=30
     )
@@ -172,7 +179,7 @@ async def run_refused_build(error: Exception) -> tuple[list[str], DriverError]:
     def refuse(**_: Any) -> Iterator[Any]:
         raise error
 
-    client = SimpleNamespace(api=SimpleNamespace(build=refuse))
+    client = SimpleNamespace(api=SimpleNamespace(inspect_image=present_base, build=refuse))
     handle = await build.start_build(
         client, context(), TAG, cpu_millicores=1000, memory_mib=256, timeout_s=30
     )
@@ -242,7 +249,7 @@ async def test_a_build_timeout_from_the_deadline_is_not_reclassified() -> None:
         time.sleep(0.5)
         return iter([])
 
-    client = SimpleNamespace(api=SimpleNamespace(build=slow))
+    client = SimpleNamespace(api=SimpleNamespace(inspect_image=present_base, build=slow))
     handle = await build.start_build(
         client, context(), TAG, cpu_millicores=1000, memory_mib=256, timeout_s=0.05
     )

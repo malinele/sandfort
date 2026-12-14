@@ -60,6 +60,7 @@ def prod_settings(tmp_path: Path, **changes: Any) -> Settings:
         host_capacity_cpu_millicores=CPU_MILLICORES,
         host_capacity_memory_mib=MEMORY_MIB,
         allow_root_shared_kernel=False,
+        allowed_registries=("docker.io",),  # B278: prod refuses an empty registry list
         audit_chain_key=AUDIT_CHAIN_KEY,
         audit_signing_key=AUDIT_SIGNING_KEY,
     )

@@ -78,6 +78,7 @@ def prod_settings(tmp_path: Path, **changes: Any) -> Settings:
         seccomp_profile_path=str(profile),
         host_capacity_cpu_millicores=CPU_MILLICORES,
         host_capacity_memory_mib=MEMORY_MIB,
+        allowed_registries=("docker.io",),  # B278: prod refuses an empty registry list
     )
     return replace(base, **changes)
 

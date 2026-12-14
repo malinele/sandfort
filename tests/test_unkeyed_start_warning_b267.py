@@ -1,7 +1,8 @@
 """B267: the start warning for an unkeyed audit chain names the length-only rows.
 
 The refused prod start (``preflight.UNKEYED_AUDIT_CHAIN_MESSAGE``) already says that an audit
-row written without the chain key keeps only the byte length of command, code and args. An
+row written without the chain key keeps only the byte length of stdin, command, code, args, cmd
+and token (B273 added stdin, cmd and token). An
 operator who acknowledges the unkeyed chain never sees that message, only the warning that
 ``Settings.from_env`` logs, so the warning carries the same clause.
 """
@@ -16,7 +17,7 @@ from sandfort.config_auth import UNKEYED_AUDIT_CHAIN_WARNING
 from sandfort.preflight import UNKEYED_AUDIT_CHAIN_MESSAGE
 
 ACKNOWLEDGED_ENV = "SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED"
-LENGTH_ONLY_CLAUSE = "keeps only the byte length of command, code and args"
+LENGTH_ONLY_CLAUSE = "keeps only the byte length of stdin, command, code, args, cmd and token"
 CONFIG_LOGGER = "sandfort.config"
 
 

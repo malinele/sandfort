@@ -35,7 +35,7 @@
 <div class="subnav"><nav class="in" aria-label="Documentation"><a class="back" href="https://sandfort.dev/">&#8592; sandfort.dev</a><a href="/">API reference</a><a href="/quickstart">Quickstart</a><a href="/guide">Connect guide</a><a href="/operations">Runbook</a><a href="/security" aria-current="page">Security</a><a href="/isolation-tiers">Isolation tiers</a><a href="/beta-terms">Beta terms</a><a href="/release">Releases</a><a href="/governance">Governance page</a><a href="/audit-reviewers">Audit for reviewers</a><a href="/sandbox-review-checklist">Sandbox review checklist</a></nav></div>
 <main id="main">
 <div class="frame"><div class="doc has-toc">
-<details class="toc"><summary>On this page</summary><ul><li><a href="#1-threat-model-summary">1. Threat model summary</a></li><li><a href="#2-sandbox-isolation-as-configured-by-the-docker-driver">2. Sandbox isolation as configured by the Docker driver</a><ul><li><a href="#network">Network</a></li><li><a href="#image-build-runtime">Image build runtime</a></li></ul></li><li><a href="#3-what-is-outside-the-sandbox-boundary">3. What is outside the sandbox boundary</a><ul><li><a href="#preview-content">Preview content</a></li></ul></li><li><a href="#4-control-plane">4. Control plane</a><ul><li><a href="#egress-traffic-summary-reports">Egress traffic summary reports</a></li></ul></li><li><a href="#5-audit-and-tamper-evidence">5. Audit and tamper evidence</a></li><li><a href="#6-operational-hardening-checklist">6. Operational hardening checklist</a></li><li><a href="#7-reporting-a-vulnerability">7. Reporting a vulnerability</a></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li><a href="#1-threat-model-summary">1. Threat model summary</a></li><li><a href="#2-sandbox-isolation-as-configured-by-the-docker-driver">2. Sandbox isolation as configured by the Docker driver</a><ul><li><a href="#network">Network</a></li><li><a href="#image-build-runtime">Image build runtime</a></li></ul></li><li><a href="#3-what-is-outside-the-sandbox-boundary">3. What is outside the sandbox boundary</a><ul><li><a href="#preview-content">Preview content</a></li></ul></li><li><a href="#4-control-plane">4. Control plane</a><ul><li><a href="#registry-pulls">Registry pulls</a></li><li><a href="#egress-traffic-summary-reports">Egress traffic summary reports</a></li></ul></li><li><a href="#5-audit-and-tamper-evidence">5. Audit and tamper evidence</a></li><li><a href="#6-operational-hardening-checklist">6. Operational hardening checklist</a></li><li><a href="#7-reporting-a-vulnerability">7. Reporting a vulnerability</a></li></ul></details>
 <article class="prose">
 <h1 id="security">Security<a class="anchor" href="#security" aria-label="Link to section: Security">#</a></h1>
 <p>This page answers the questions a security team asks before a pilot. Each statement is
@@ -684,6 +684,56 @@ are per api process. Requests already in flight when an address reaches the limi
 Keys carry 256 random bits, so the limit is about load on the key lookup path, not about
 guessing a key.</li>
 </ul>
+<h3 id="registry-pulls">Registry pulls<a class="anchor" href="#registry-pulls" aria-label="Link to section: Registry pulls">#</a></h3>
+<p><strong>What names a registry.</strong> Three request fields name an image and so a registry: <code>snapshot</code> on
+sandbox create, <code>image</code> on <code>POST /v1/snapshots</code> (the pull is synchronous), and <code>base_image</code> on
+image builds. dockerd pulls from the host network namespace.</p>
+<p><strong>Allowlist.</strong> <code>SANDFORT_ALLOWED_REGISTRIES</code> is a comma separated list of <code>host[:port]</code>. The
+single entry <code>*</code> accepts any registry and may not be combined with another entry. A <code>prod</code>
+start refuses an empty list (a preflight finding, and <code>doctor</code> reports FAIL in <code>prod</code>). Outside
+<code>prod</code> the doctor reports WARN for an empty list and WARN for <code>*</code>.</p>
+<p><strong>IP-literal and loopback hosts.</strong> With an empty list or <code>*</code>, a registry named by an IP literal
+or a loopback name gets the same 422, with the same text, as an unlisted registry. This covers
+IPv4 in dotted, short, integer and hex forms whose last label is numeric (<code>10.0.0.5</code>, <code>127.1</code>,
+<code>2130706433</code>, <code>0x7f.1</code>), bracketed IPv6 (<code>[::1]</code>, <code>[fe80::1]</code>), <code>localhost</code>, <code>*.localhost</code>,
+<code>ip6-localhost</code>, <code>ip6-loopback</code>, and the RHEL-family <code>/etc/hosts</code> aliases
+<code>localhost.localdomain</code>, <code>localhost4</code>, <code>localhost6</code>, <code>localhost4.localdomain4</code> and
+<code>localhost6.localdomain6</code>. Listing the host by name in the allowlist allows it. A bracketed
+IPv6 registry cannot be listed (the entry fails the host pattern and the server does not
+start), so it cannot be allowed: give it a DNS name.
+Source: <code>src/sandfort/services/image_policy.py</code>.</p>
+<p><strong>Stored snapshot images.</strong> A create by snapshot id (or by a snapshot name, which resolves to
+the id) checks the image the snapshot row stores against the current list, with the same
+rules and the same 422. Local <code>sandfort-snapshot:</code> images written by commits and builds are
+exempt. Source: <code>src/sandfort/services/sandbox_snapshot_resolution.py</code>.</p>
+<p><strong>Host guard.</strong> <code>deploy/dockerd-egress-guard.sh</code> is sourced by <code>deploy/host-setup.sh</code> and adds
+the chain <code>SANDFORT-DOCKERD-OUT</code> (IPv4 and IPv6) on <code>OUTPUT</code>. It matches the cgroups listed in
+<code>SF_DOCKERD_GUARD_CGROUPS</code>, by default <code>system.slice/docker.service system.slice/containerd.service</code>, and rejects new TCP connections to <code>127.0.0.0/8</code>,
+<code>10.0.0.0/8</code>, <code>172.16.0.0/12</code>, <code>192.168.0.0/16</code>, <code>169.254.0.0/16</code>, <code>100.64.0.0/10</code>, <code>::1/128</code>,
+<code>fc00::/7</code>, <code>fe80::/10</code> and <code>::ffff:0:0/96</code>, and to any address of the host itself. Exempt are
+TCP port 53, the default bridge, <code>br-+</code> and the CIDRs in <code>SF_DOCKERD_GUARD_ALLOW</code>. The sandbox
+and allowlist bridges (<code>sf-br0</code>, <code>sf-br1</code>) get no exemption. <code>SF_DOCKERD_GUARD=0</code> turns it off.
+It needs cgroup v2 and the iptables cgroup match. Like every <code>host-setup.sh</code> rule, it holds only
+on hosts where the script ran. It must run again after a reboot and after every docker or
+containerd restart, because the cgroup match does not follow a recreated cgroup and the guard
+then matches nothing, without a message.</p>
+<p><strong>Register limit.</strong> 10 failed image pulls by one key within 600 s on <code>POST /v1/snapshots</code> give
+429 <code>RATE_LIMITED</code> with <code>Retry-After</code>. The counts live in the memory of each api process.
+<code>SANDFORT_RATE_LIMIT_ENABLED=false</code> turns the limit off.</p>
+<p><strong>Limits.</strong></p>
+<ul>
+<li>A DNS name that resolves to a loopback or private address is not refused by the API: no
+lookup is made. Only the host guard or the allowlist stops it.</li>
+<li>dockerd resolves registry hosts through <code>/etc/hosts</code> on the host. A name there that the API
+does not know, such as the host&#x27;s own hostname (Debian maps it to <code>127.0.1.1</code>), is not
+refused by the API. Only the host guard or the allowlist stops it.</li>
+<li>The error codes <code>image_not_found</code>, <code>registry_unreachable</code>, <code>registry_tls_error</code> and
+<code>image_access_denied</code> still differ, and so does the latency of a pull. A tenant can still
+learn whether a host is reachable and the HTTP status class of paths on allowed registries.</li>
+<li>Pulls for sandbox create and image builds run in jobs, and the register limit does not count
+them.</li>
+<li>Registry redirects that dockerd follows are bounded only by the host guard.</li>
+</ul>
 <h3 id="egress-traffic-summary-reports">Egress traffic summary reports<a class="anchor" href="#egress-traffic-summary-reports" aria-label="Link to section: Egress traffic summary reports">#</a></h3>
 <p>This is in release <code>0.1.0b98</code> (tag <code>v0.1.0-beta.98</code>, backlog B5, round 120). It is off until an
 operator sets it up, and no file under <code>deploy/</code> sets the variables that turn it on. The egress
@@ -889,8 +939,9 @@ subsection Edge transport policy in <code>docs/operations.md</code> for the Conf
 <code>SANDFORT_METRICS_TOKEN</code> if it must cross a boundary).</li>
 <li>[ ] Use a Docker storage setup that supports disk quotas (<code>overlay2</code> on XFS with
 <code>pquota</code>) and verify a create succeeds in <code>prod</code>.</li>
-<li>[ ] Run <code>deploy/host-setup.sh</code> on every sandbox node after the Docker daemon starts and on
-every boot, then set <code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code>. Set <code>SF_EGRESS_PROXY</code> if you
+<li>[ ] Run <code>deploy/host-setup.sh</code> on every sandbox node after the Docker daemon starts, on
+every boot and after every docker or containerd restart (the registry pull guard does
+not follow a restarted daemon), then set <code>SANDFORT_EGRESS_ACKNOWLEDGED=true</code>. Set <code>SF_EGRESS_PROXY</code> if you
 use egress allowlists.</li>
 <li>[ ] Decide which isolation tiers to offer and the default: map tiers to runtimes with
 <code>SANDFORT_ISOLATION_RUNTIMES</code> (for example <code>container=runc,gvisor=runsc,microvm=kata</code>)

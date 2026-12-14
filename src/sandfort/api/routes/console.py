@@ -9,7 +9,8 @@ through ``textContent``, never through html concatenation. The page text lives i
 
 The route takes no key, so the per-key limiter never sees it. A token bucket per connection peer
 address (never a forwarded header, an IPv6 peer counted as its /64) bounds it, with the same
-limiter class as the sign-on exchange and the same switch (``SANDFORT_RATE_LIMIT_ENABLED``).
+limiter class as the sign-on exchange and the same switch (``SANDFORT_RATE_LIMIT_ENABLED``),
+through the shared ``limit_peer`` (``peer_limit.py``) that ``/readyz`` uses too.
 Behind a remote proxy that the server does not trust for forwarded headers the peer is the
 proxy, so every browser behind it shares one bucket and one anonymous client can empty it for
 all of them (``SANDFORT_FORWARDED_ALLOW_IPS`` names the proxy so the peer is the real client).
@@ -21,16 +22,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from sandfort.api.console_assets import NONCE_TOKEN, PAGE
-from sandfort.api.deps import SETTINGS_ATTR
-from sandfort.api.middleware.rate_limit import (
-    UNKNOWN_PEER,
-    RateLimiter,
-    TokenBucketRateLimiter,
-)
-from sandfort.api.peer_key import peer_bucket_key
-from sandfort.clock import SystemClock
-from sandfort.config import Settings
-from sandfort.errors import RateLimited
+from sandfort.api.peer_key import peer_bucket_key as peer_bucket_key  # tests import it from here
+from sandfort.api.peer_limit import limit_peer
 
 router = APIRouter(tags=["console"])
 
@@ -68,24 +61,13 @@ def _page_headers(nonce: str) -> dict[str, str]:
 
 async def _limit_peer(request: Request) -> None:
     """One token from the peer address bucket, 429 with ``Retry-After`` when it is empty."""
-    settings = getattr(request.app.state, SETTINGS_ATTR, None)
-    if isinstance(settings, Settings) and not settings.rate_limit_enabled:
-        return
-    limiter: RateLimiter | None = getattr(request.app.state, CONSOLE_LIMITER_ATTR, None)
-    if limiter is None:  # no await between the read and the write, so one limiter per app
-        limiter = TokenBucketRateLimiter(
-            SystemClock(), refill_per_s=CONSOLE_REFILL_PER_S, burst=CONSOLE_BURST
-        )
-        setattr(request.app.state, CONSOLE_LIMITER_ATTR, limiter)
-    decision = await limiter.acquire(
-        peer_bucket_key(request.client.host) if request.client else UNKNOWN_PEER
+    await limit_peer(
+        request,
+        attr=CONSOLE_LIMITER_ATTR,
+        burst=CONSOLE_BURST,
+        refill_per_s=CONSOLE_REFILL_PER_S,
+        message=CONSOLE_LIMITED_MESSAGE,
     )
-    if not decision.allowed:
-        raise RateLimited(
-            CONSOLE_LIMITED_MESSAGE,
-            retry_after_s=decision.retry_after_s,
-            details={"retry_after_s": decision.retry_after_s},
-        )
 
 
 @router.get(CONSOLE_PATH, include_in_schema=_IN_SCHEMA, response_class=HTMLResponse)

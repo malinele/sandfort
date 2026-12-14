@@ -17,9 +17,10 @@ SNAPSHOT_FIELD_DESCRIPTION = (
     "If a registry does serve an image under that name, that image runs. "
     "A `snap_` id that matches no visible snapshot is refused at create with 404. "
     "An image ID or a reserved repository reference is refused at create with 422. "
-    "`SANDFORT_ALLOWED_REGISTRIES`, when the operator sets it, limits the registries an image "
-    "reference may name (422 at create otherwise), and when it is empty any registry is "
-    "allowed."
+    "`SANDFORT_ALLOWED_REGISTRIES` limits the registries an image reference may name (422 at "
+    "create otherwise). When it is empty or `*`, any registry is allowed except one named by an "
+    "IP address or a loopback name, which the operator must list by name. A snapshot whose "
+    "stored image names a registry that is not allowed is refused at create with 422."
 )
 
 SNAPSHOT_ONLY_DESCRIPTION = (

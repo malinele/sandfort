@@ -1,11 +1,10 @@
 #!/bin/sh
 # sandfort host setup: sandbox egress and cloud-metadata blocking for Linux Docker hosts.
 #
-# Run as root on the Docker host after dockerd has started (it creates DOCKER-USER), and
-# again after every reboot or iptables flush, e.g. from a systemd unit ordered
-# After=docker.service. Re-running is safe: the script owns its chains, rebuilds them from
-# scratch (the egress chains atomically, see "Atomic load"), and keeps exactly one jump to each. The test suite only runs it with --dry-run,
-# against stub executables (tests/test_host_setup_r58.py).
+# Run as root on the Docker host after dockerd has started (it creates DOCKER-USER), and again after
+# every reboot, iptables flush or docker/containerd restart (a unit ordered After=docker.service).
+# Re-running is safe: the script owns its chains, rebuilds them atomically (see "Atomic load") and
+# keeps exactly one jump to each. Tests only run it with --dry-run, against stub executables.
 #
 #   sudo sh deploy/host-setup.sh            # apply
 #   sudo sh deploy/host-setup.sh --dry-run  # print the iptables commands only (DRY_RUN=1 works too)
@@ -40,74 +39,65 @@
 # container's own network namespace and is unaffected.
 #
 # Not covered: IPv6 INPUT (no host-guard chain exists in ip6tables, so a sandbox with IPv6
-# enabled can reach host services over IPv6), the AWS IPv6 metadata address fd00:ec2::254
-# is inside fc00::/7 and so is
-# rejected, but public IPv6 destinations are not filtered, and Docker's nftables firewall
-# backend (no DOCKER-USER chain) is not supported.
+# enabled can reach host services over IPv6), public IPv6 destinations (the AWS IPv6 metadata
+# address fd00:ec2::254 is inside fc00::/7 and so is rejected), and Docker's nftables firewall
+# backend (no DOCKER-USER chain), which is not supported.
 #
 # Default bridge. Image builds run on Docker's default bridge (docker0, override with
 # SF_DEFAULT_BRIDGE_IFACE), not on sf-net, so that interface is hooked into the same two jumps:
-# build containers cannot reach link-local, private ranges or host ports either. Replies to
-# flows the host started are still admitted by the ESTABLISHED,RELATED rule first. Set
-# SF_DEFAULT_BRIDGE_IFACE to an empty value on hosts with the default bridge disabled; the
-# docker0 rules are then skipped.
+# build containers cannot reach link-local, private ranges or host ports either (replies to flows
+# the host started are still admitted first). An empty SF_DEFAULT_BRIDGE_IFACE skips the docker0
+# rules, for hosts with the default bridge disabled.
 #
-# Build DNS. Containers on the default bridge get the host's upstream resolvers in their
-# resolver file, and those can sit at a private address (cluster DNS behind systemd-resolved),
-# which the private-range rejects would block. The default bridge therefore jumps to its own
-# chain, SANDFORT-EGRESS-BUILD, which is SANDFORT-EGRESS plus RETURN rules for udp and tcp
-# port 53 to each upstream resolver, placed before the rejects. The resolvers come from
-# "resolvectl status", else from the non-loopback nameserver lines of SF_RESOLV_CONF (default
-# /etc/resolv.conf). SF_BUILD_DNS (space-separated IPv4 addresses) replaces discovery. The
-# sandbox bridges never get this exception.
+# Build DNS. Containers on the default bridge get the host's upstream resolvers in their resolver
+# file, and those can sit at a private address (cluster DNS behind systemd-resolved), which the
+# private-range rejects would block. The default bridge therefore jumps to its own chain,
+# SANDFORT-EGRESS-BUILD: SANDFORT-EGRESS plus udp and tcp port 53 RETURN rules to each upstream
+# resolver, before the rejects. The resolvers come from "resolvectl status", else from the
+# non-loopback nameserver lines of SF_RESOLV_CONF (default /etc/resolv.conf); SF_BUILD_DNS
+# (space-separated IPv4 addresses) replaces discovery. The sandbox bridges never get this exception.
 #
 # Egress proxy network. Sandboxes created with an egress allowlist join a second bridge,
 # "sf-egress-net" (SF_EGRESS_NETWORK, interface SF_EGRESS_BRIDGE_IFACE). Their chain,
-# SANDFORT-EGRESS-PROXY, holds only: ESTABLISHED,RELATED -> RETURN, the proxy address
-# tcp to the proxy endpoint -> RETURN, and everything else -> REJECT.
-# The endpoint never defaults to loopback silently. SF_EGRESS_PROXY ("addr" or "addr:port",
-# an IPv4 address) wins. When it is unset the address comes from SANDFORT_EGRESS_PROXY_ADDRESS
-# in the environment file SF_ENV_FILE (default sandfort.env next to this script; grepped as
-# strict KEY=VALUE, never sourced), else from the IPv4 gateway of the egress network. The port
-# is SF_EGRESS_PROXY_PORT, else the one in the address, else 3128 for a derived address; an
-# explicit SF_EGRESS_PROXY without any port dies. The source used is printed. A loopback
-# result dies (sandboxes cannot reach loopback) unless SF_ALLOW_LOOPBACK_PROXY=1, for hosts
-# without the proxy. The final summary names the endpoint and the gateway and warns when they
-# differ in address. A --dry-run on a fresh host (no network yet, so no gateway) prints a
-# placeholder endpoint (172.18.0.1:3128, see DRY_RUN_GATEWAY_PLACEHOLDER) with a note; the
-# real run creates the network first and reads its actual gateway.
-# The IPv6 chain rejects everything but replies. Traffic to the host's own address never crosses
-# DOCKER-USER, so that bridge is also hooked into INPUT through SANDFORT-HOST-GUARD-PROXY:
-# replies, then exactly one new-connection exception (tcp to the proxy endpoint), then REJECT.
-# Without this hook a sandbox on the allowlist bridge reaches every host service through INPUT.
-# The FORWARD chain admits the same tcp address and port.
-# Every named interface must exist before rules are written (iptables accepts an unknown -i
-# silently); the script dies otherwise. With --dry-run the check only warns. The check uses
-# "ip link show".
+# SANDFORT-EGRESS-PROXY, holds only: ESTABLISHED,RELATED -> RETURN, tcp to the proxy endpoint ->
+# RETURN, everything else -> REJECT (IPv6: everything but replies). The endpoint never defaults to
+# loopback silently: SF_EGRESS_PROXY ("addr" or "addr:port", IPv4) wins, else
+# SANDFORT_EGRESS_PROXY_ADDRESS in SF_ENV_FILE (default sandfort.env next to this script, grepped
+# as strict KEY=VALUE, never sourced), else the IPv4 gateway of the egress network. The port is
+# SF_EGRESS_PROXY_PORT, else the one in the address, else 3128 for a derived address; an explicit
+# SF_EGRESS_PROXY without a port dies. The source used is printed. A loopback result dies unless
+# SF_ALLOW_LOOPBACK_PROXY=1 (hosts without the proxy). The summary names the endpoint and the
+# gateway and warns when they differ. A --dry-run on a fresh host (no gateway yet) prints the
+# placeholder DRY_RUN_GATEWAY_PLACEHOLDER (172.18.0.1:3128) with a note; the real run creates the
+# network first and reads its gateway. Traffic to the host's own address never crosses
+# DOCKER-USER, so that bridge is also hooked into INPUT through SANDFORT-HOST-GUARD-PROXY: replies,
+# then tcp to the proxy endpoint, then REJECT (without it an allowlist sandbox reaches every host
+# service). FORWARD admits the same address and port. Every named interface must exist ("ip link
+# show") before rules are written, as iptables accepts an unknown -i silently; else the script
+# dies (--dry-run only warns).
 #
-# DNS sink. SANDFORT_EGRESS_DNS_SINK_ADDRESS (environment, else SF_ENV_FILE; an IPv4 address,
-# optionally ":53") adds one exception to SANDFORT-HOST-GUARD-PROXY, before the REJECT: udp and
-# tcp port 53 to that address. The rules come from deploy/egress-dns-sink.sh, which this script
-# sources. Unset means nothing is added (the dry run says so).
+# Sibling files, sourced from beside this script (their headers describe the rules; without one,
+# that part is skipped and the output says so): deploy/egress-dns-sink.sh (udp and tcp 53 to
+# SANDFORT_EGRESS_DNS_SINK_ADDRESS in SANDFORT-HOST-GUARD-PROXY) and deploy/egress-conn-cap.sh
+# (SANDFORT-CONNCAP: SF_SANDBOX_CONN_LIMIT flows per sf-br0 address, default 512, 0 = off).
 #
-# Connection cap. SANDFORT-CONNCAP (deploy/egress-conn-cap.sh, sourced like the DNS sink file)
-# rejects a new flow from a sandbox address on sf-br0 once it holds SF_SANDBOX_CONN_LIMIT tracked
-# flows (default 512, 1 to 100000, 0 = off, read from the environment only). One rule per family
-# sits in SANDFORT-EGRESS before the final RETURN, keyed by the sandbox address. A probe chain
-# checks the kernel modules first. SF_BUILD_CONN_LIMIT, SF_ALLOWLIST_CONN_LIMIT: docker0, sf-br1.
+# Dockerd guard. deploy/dockerd-egress-guard.sh adds SANDFORT-DOCKERD-OUT, jumped from OUTPUT for
+# the cgroups of dockerd and containerd (SF_DOCKERD_GUARD_CGROUPS): new tcp from them to loopback,
+# private, link-local and CGNAT addresses is reset, so a registry, its redirect or token realm
+# cannot point a pull at the host's own network. SF_DOCKERD_GUARD=0 turns it off (old jumps are
+# removed); SF_DOCKERD_GUARD_ALLOW lists CIDRs let through (a private registry or mirror, a proxy).
 #
 # Atomic load. Every chain this script owns is declared in one ruleset per family: SANDFORT-EGRESS,
-# SANDFORT-EGRESS-BUILD, SANDFORT-CONNCAP, SANDFORT-HOST-GUARD, SANDFORT-EGRESS-PROXY and
-# SANDFORT-HOST-GUARD-PROXY for IPv4, and SANDFORT-EGRESS, SANDFORT-CONNCAP and
-# SANDFORT-EGRESS-PROXY for IPv6. None is flushed and refilled rule by rule. The rules are
-# collected and loaded with "iptables-restore --noflush" (ip6tables-restore for IPv6): the kernel
-# swaps in the new contents of the declared chains in a single transaction, so a rerun never
-# leaves a live chain without its rejects, its cap or its DNS sink exception. A failed restore
-# changes nothing in its family and stops the script before any jump is touched. The jumps are
-# installed after both restores, and each family's old jumps are removed first with that
-# family's own tool, so a rerun leaves exactly one jump per interface (IPv4 and IPv6). The tools
-# iptables-restore and ip6tables-restore must be installed (they ship with iptables); a dry run
-# prints the rules and one restore line per family.
+# SANDFORT-EGRESS-BUILD, SANDFORT-CONNCAP, SANDFORT-HOST-GUARD, SANDFORT-EGRESS-PROXY,
+# SANDFORT-HOST-GUARD-PROXY and SANDFORT-DOCKERD-OUT for IPv4, and SANDFORT-EGRESS,
+# SANDFORT-CONNCAP, SANDFORT-EGRESS-PROXY and SANDFORT-DOCKERD-OUT for IPv6. The ruleset is loaded
+# with "iptables-restore --noflush" (ip6tables-restore for IPv6): the kernel swaps in the new
+# contents of the declared chains in one transaction, so a rerun never leaves a live chain without
+# its rejects, its cap or its DNS sink exception. A failed restore changes nothing in its family
+# and stops the script before any jump is touched. The jumps are installed after both restores,
+# each family's old jumps removed first with its own tool, so a rerun leaves exactly one jump per
+# interface or cgroup. iptables-restore and ip6tables-restore must be installed (they ship with
+# iptables); a dry run prints the rules and one restore line per family.
 #
 # Production. The server cannot observe these rules from inside its process; prod start
 # requires SANDFORT_EGRESS_ACKNOWLEDGED=true after you ran this script on the node.
@@ -185,7 +175,7 @@ RS6_RULES=""
 # plain characters, such as the trailing space of a log prefix).
 rs_quote() {
     case "$1" in
-        "" | *[!A-Za-z0-9_./:,=@%+-]*) printf '"%s"' "$1" ;;
+        "" | *[!A-Za-z0-9_./:,=@%+!-]*) printf '"%s"' "$1" ;;
         *) printf '%s' "$1" ;;
     esac
 }
@@ -246,8 +236,8 @@ rs_commit() {
         || fail "$rs_tool-restore failed: its chains and every jump were left as they were"
 }
 
-# The DNS sink exception (udp and tcp 53 to the sink address) lives in a sibling file. A copy
-# of this script without it keeps working: the exception is skipped and the output says so.
+# The DNS sink exception, the connection cap and the dockerd guard live in sibling files. A copy
+# of this script without one keeps working: that part is skipped and the output says so.
 if [ -r "$SCRIPT_DIR/egress-dns-sink.sh" ]; then
     # shellcheck disable=SC1091 # path is computed at run time
     . "$SCRIPT_DIR/egress-dns-sink.sh"
@@ -256,12 +246,8 @@ else
     resolve_dns_sink() {
         say "egress-dns-sink.sh not found next to host-setup.sh: DNS sink exception skipped"
     }
-    add_dns_sink_exception() {
-        return 0
-    }
+    add_dns_sink_exception() { return 0; }
 fi
-
-# The connection cap lives in a sibling file; without it the cap is skipped (the output says so).
 if [ -r "$SCRIPT_DIR/egress-conn-cap.sh" ]; then
     # shellcheck disable=SC1091 # path is computed at run time
     . "$SCRIPT_DIR/egress-conn-cap.sh"
@@ -270,10 +256,19 @@ else
     resolve_conn_cap() {
         say "egress-conn-cap.sh not found next to host-setup.sh: connection cap skipped"
     }
-    probe_conn_cap() { return 0; }
-    build_conn_cap_chains() { return 0; }
+    probe_conn_cap() { return 0; }; build_conn_cap_chains() { return 0; }
     add_conn_cap() { return 0; }
     report_conn_cap() { say "connection cap: off (egress-conn-cap.sh not found)"; }
+fi
+if [ -r "$SCRIPT_DIR/dockerd-egress-guard.sh" ]; then
+    # shellcheck disable=SC1091 # path is computed at run time
+    . "$SCRIPT_DIR/dockerd-egress-guard.sh"
+else
+    resolve_dockerd_guard() {
+        say "dockerd-egress-guard.sh not found next to host-setup.sh: dockerd guard skipped"
+    }
+    probe_dockerd_guard() { return 0; }; build_dockerd_guard_chains() { return 0; }
+    install_dockerd_guard_jumps() { return 0; }; report_dockerd_guard() { return 0; }
 fi
 
 # require_interface IFACE: die unless the interface exists (dry run: warn only).
@@ -689,7 +684,9 @@ main() {
     resolve_proxy_endpoint
     resolve_dns_sink
     resolve_conn_cap
+    resolve_dockerd_guard
     probe_conn_cap
+    probe_dockerd_guard
     ensure_network "$NETWORK" "$BRIDGE_IFACE"
     ensure_egress_network
     iface="$(bridge_interface "$NETWORK" "$BRIDGE_IFACE")"
@@ -721,12 +718,14 @@ main() {
     build_proxy_chain
     build_proxy_host_chain
     build_proxy_chain_v6
+    build_dockerd_guard_chains
     rs_commit iptables
     rs_commit ip6tables
     install_jumps "$iface" "$default_ifaces"
     # shellcheck disable=SC2086
     install_jumps_v6 "$iface" $default_ifaces
     install_proxy_jump "$egress_iface"
+    install_dockerd_guard_jumps
     say "done (IPv4 iptables): $NETWORK sandboxes are blocked from private ranges and host" \
         "services; $EGRESS_NETWORK sandboxes are limited to tcp" \
         "$EGRESS_PROXY:$EGRESS_PROXY_PORT on INPUT and FORWARD"
@@ -738,6 +737,7 @@ main() {
         say "default bridge $default_ifaces: port 53 allowed to ${BUILD_DNS:-no resolvers}"
     fi
     report_conn_cap
+    report_dockerd_guard
     say "not closed: IPv6 INPUT has no host guard, and the Docker nftables backend is" \
         "unsupported; do not treat allowlist sandboxes as reaching only the proxy yet"
 }

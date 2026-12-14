@@ -6,7 +6,10 @@ from sandfort.auth.label_scope import current_label_scope
 from sandfort.db.repositories.ports import UnitOfWorkPort
 from sandfort.domain.snapshot import SnapshotState
 from sandfort.errors import InvalidState, NotFound
-from sandfort.services.image_policy import check_user_image_reference
+from sandfort.services.image_policy import (
+    check_stored_image_reference,
+    check_user_image_reference,
+)
 from sandfort.services.sandbox_commands import (
     DEFAULT_IMAGE,
     SNAPSHOT_ID_PREFIX,
@@ -98,7 +101,13 @@ class SnapshotResolutionMixin(SandboxCreateRulesMixin):
                 raise NotFound(f"snapshot {snapshot} not found")
 
     async def _resolve_image(self, uow: UnitOfWorkPort, org_id: str, snapshot: str | None) -> str:
-        """A snapshot id resolves to its pinned image; anything else is an image reference."""
+        """A snapshot id resolves to its pinned image; anything else is an image reference.
+
+        The pinned image faces the current registry policy (B283), so a row written before the
+        operator narrowed the allowlist cannot make dockerd dial a registry the policy refuses.
+        This runs in the create intent unit of work before any row is added, so a refusal
+        leaves no sandbox row, job or quota reservation.
+        """
         if snapshot is None:
             return DEFAULT_IMAGE
         if not snapshot.startswith(SNAPSHOT_ID_PREFIX):
@@ -112,4 +121,5 @@ class SnapshotResolutionMixin(SandboxCreateRulesMixin):
                 f"snapshot {snapshot} is {found.state.value}",
                 details={"state": found.state.value},
             )
+        check_stored_image_reference(found.image_ref, self._settings.allowed_registries)
         return found.image_ref

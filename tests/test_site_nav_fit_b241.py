@@ -73,8 +73,8 @@ def _narrow_blocks(page: Path) -> list[str]:
     return [b for n, b in _media_blocks(_style(page)) if n <= NARROW_LIMIT]
 
 
-def test_ten_pages_carry_the_nav_button() -> None:
-    assert len(_pages_with_nav_button()) == 10
+def test_eleven_pages_carry_the_nav_button() -> None:
+    assert len(_pages_with_nav_button()) == 11
 
 
 @pytest.mark.parametrize("page", _pages_with_nav_button(), ids=lambda p: p.name)

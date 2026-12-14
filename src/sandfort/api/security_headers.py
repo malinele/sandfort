@@ -2,12 +2,16 @@
 
 ``SecurityHeadersMiddleware`` adds ``X-Content-Type-Options``, ``X-Frame-Options`` and
 ``Referrer-Policy`` to the response start of every HTTP request, plus ``X-Robots-Tag: noindex``
-(B136: crawlers must not index api answers, ``/robots.txt`` asks them to stay out), and a
-restrictive ``Content-Security-Policy`` plus ``Cache-Control: no-store`` to JSON and
-empty-bodied answers (error envelopes, ``/v1/status`` and ``/healthz`` included). HTML pages
-the app serves (the interactive docs, the console) keep whatever policy they set themselves:
-they get no CSP here (the docs pages set ``DOCS_CONTENT_SECURITY_POLICY_VALUE``, ReDoc its own
-variant).
+(B136: crawlers must not index api answers, ``/robots.txt`` asks them to stay out),
+``Cross-Origin-Opener-Policy: same-origin`` and a ``Permissions-Policy`` that turns off the
+device features (B269; clipboard and fullscreen are left out so the Swagger UI copy buttons keep
+working). JSON and empty-bodied answers (error envelopes, ``/v1/status`` and ``/healthz``
+included) also get a restrictive ``Content-Security-Policy``, ``Cache-Control: no-store`` and
+``Cross-Origin-Resource-Policy: same-origin``. HTML pages the app serves (the interactive docs,
+the console) and the docs init script keep whatever policy they set themselves: they get no CSP
+and no CORP here (the docs pages set ``DOCS_CONTENT_SECURITY_POLICY_VALUE``, ReDoc its own
+variant). No answer gets ``Cross-Origin-Embedder-Policy``: ``/docs`` and ``/redoc`` load their
+bundles from ``cdn.jsdelivr.net``.
 A header a route already set is never overwritten, so the audit export keeps its own
 ``no-store``, the event streams their ``no-cache`` and the docs init script its public cache
 value. Streamed non-JSON answers get no ``Cache-Control`` here.
@@ -18,7 +22,8 @@ events) are never buffered.
 
 An unhandled exception is answered by Starlette's outermost error middleware, outside this one.
 The middleware therefore builds that 500 itself (with the shared error builder) when nothing was
-sent yet, and re-raises so the server still logs the failure.
+sent yet, and re-raises so the server still logs the failure. That 500 goes through the same
+header step, so it carries every header above.
 """
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -36,6 +41,29 @@ CONTENT_SECURITY_POLICY_HEADER = "Content-Security-Policy"
 CONTENT_SECURITY_POLICY_VALUE = "default-src 'none'; frame-ancestors 'none'"
 CACHE_CONTROL_HEADER = "Cache-Control"
 CACHE_CONTROL_VALUE = "no-store"
+CROSS_ORIGIN_OPENER_POLICY_HEADER = "Cross-Origin-Opener-Policy"
+CROSS_ORIGIN_OPENER_POLICY_VALUE = "same-origin"
+CROSS_ORIGIN_RESOURCE_POLICY_HEADER = "Cross-Origin-Resource-Policy"
+CROSS_ORIGIN_RESOURCE_POLICY_VALUE = "same-origin"
+PERMISSIONS_POLICY_HEADER = "Permissions-Policy"
+# Device features no api answer or docs page uses. Clipboard and fullscreen are not listed: the
+# Swagger UI copy buttons need the clipboard.
+_DISABLED_FEATURES = (
+    "accelerometer",
+    "camera",
+    "display-capture",
+    "geolocation",
+    "gyroscope",
+    "hid",
+    "magnetometer",
+    "microphone",
+    "midi",
+    "payment",
+    "serial",
+    "usb",
+    "xr-spatial-tracking",
+)
+PERMISSIONS_POLICY_VALUE = ", ".join(f"{feature}=()" for feature in _DISABLED_FEATURES)
 # The two interactive docs pages (``/docs``, ``/redoc``) set this themselves; the middleware's
 # ``setdefault`` keeps it. Scripts come from the app itself (the bootstrap script) and the
 # pinned jsdelivr bundles, which the pages load with integrity hashes: no inline script. Both
@@ -95,9 +123,12 @@ def apply_security_headers(headers: MutableHeaders) -> None:
     headers.setdefault(FRAME_OPTIONS_HEADER, FRAME_OPTIONS_VALUE)
     headers.setdefault(REFERRER_POLICY_HEADER, REFERRER_POLICY_VALUE)
     headers.setdefault(ROBOTS_TAG_HEADER, ROBOTS_TAG_VALUE)
+    headers.setdefault(CROSS_ORIGIN_OPENER_POLICY_HEADER, CROSS_ORIGIN_OPENER_POLICY_VALUE)
+    headers.setdefault(PERMISSIONS_POLICY_HEADER, PERMISSIONS_POLICY_VALUE)
     if csp_applies:
         headers.setdefault(CONTENT_SECURITY_POLICY_HEADER, CONTENT_SECURITY_POLICY_VALUE)
         headers.setdefault(CACHE_CONTROL_HEADER, CACHE_CONTROL_VALUE)
+        headers.setdefault(CROSS_ORIGIN_RESOURCE_POLICY_HEADER, CROSS_ORIGIN_RESOURCE_POLICY_VALUE)
 
 
 class SecurityHeadersMiddleware:

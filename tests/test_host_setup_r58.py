@@ -62,6 +62,7 @@ def run_script(
 ) -> subprocess.CompletedProcess[str]:
     base = {k: v for k, v in os.environ.items() if not k.startswith(("SF_", "DRY_RUN"))}
     base["PATH"] = f"{stub_bin}:/usr/bin:/bin"
+    base["SF_DOCKERD_GUARD"] = "0"  # the dockerd OUTPUT guard has its own test file (B278)
     base.update(_DEFAULT_ENV)
     base.update(env or {})
     return subprocess.run(

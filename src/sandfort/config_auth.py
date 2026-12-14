@@ -32,7 +32,7 @@ METRICS_TOKEN_PATTERN = re.compile(r"[\x21-\x7e]+")  # printable ASCII, no white
 UNKEYED_AUDIT_CHAIN_WARNING = (
     f"{AUDIT_CHAIN_KEY_ENV} is unset: the audit chain is an unkeyed hash, so anyone who can write"
     " the database can rewrite history consistently, and an audit row written without the key"
-    " keeps only the byte length of command, code and args"
+    " keeps only the byte length of stdin, command, code, args, cmd and token"
 )
 SIGNING_WITHOUT_CHAIN_KEY = (
     f"{AUDIT_SIGNING_KEY_ENV} is set without {AUDIT_CHAIN_KEY_ENV}: signing needs the chain"

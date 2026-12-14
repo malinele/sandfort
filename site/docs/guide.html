@@ -1244,7 +1244,11 @@ a create by the snapshot&#x27;s id: a snapshot that is not <code>ready</code> is
 label-scoped key&#x27;s scope. A value that matches no visible snapshot, a deleted one included, is
 pulled as an image reference, and the create fails in the job as <code>image_not_found</code> when no such
 image exists. Operators limit which registries a server pulls from with
-<code>SANDFORT_ALLOWED_REGISTRIES</code>, and an empty list allows any registry. A mistyped or deleted
+<code>SANDFORT_ALLOWED_REGISTRIES</code>. An empty list or the single entry <code>*</code> allows any registry except
+one named by an IP address or a loopback name (<code>localhost</code>, a name ending in <code>.localhost</code>,
+<code>ip6-localhost</code>, <code>ip6-loopback</code>, <code>localhost.localdomain</code>, <code>localhost4</code>, <code>localhost6</code>,
+<code>localhost4.localdomain4</code>, <code>localhost6.localdomain6</code>), which the operator must list by name, and a
+<code>prod</code> server does not start with an empty list. A mistyped or deleted
 snapshot name that is also the name of a public repository can therefore pull and run that image
 when its registry is allowed. To refuse that fallback, set <code>snapshot_only</code> to <code>true</code> in the create
 body (Python <code>snapshot_only=True</code>, TypeScript <code>snapshotOnly: true</code>, CLI <code>--snapshot-only</code>). A value
@@ -2374,8 +2378,10 @@ reference:</p>
 docker push registry.example.org/team/after-setup:v1
 sandfort snapshot register registry.example.org/team/after-setup:v1 --name after-setup</code></pre></div>
 <p>(<code>client.snapshots.register(image, name=...)</code> in the SDK.) The target server needs pull access
-to that registry. A sandbox created from the registered snapshot gets the default resources
-unless you pass <code>resources=</code>, as described above.</p></li>
+to that registry. One key that has 10 failed image pulls on <code>POST /v1/snapshots</code> within 10
+minutes gets 429 <code>RATE_LIMITED</code> with <code>Retry-After</code> on that route until the oldest failure is 10
+minutes old; each api process counts on its own. A sandbox created from the registered snapshot
+gets the default resources unless you pass <code>resources=</code>, as described above.</p></li>
 </ul>
 <p>To take only some files out of a sandbox, download them: <code>sbx.fs.download_file(path)</code> or
 <code>sbx.fs.read_bytes(path)</code> for a file, <code>sbx.fs.download_dir(path)</code> for a directory as a tar stream,
@@ -3056,15 +3062,21 @@ unknown ones.</p></li>
 <li><p><strong>Security headers.</strong> Every answer of the API carries <code>X-Content-Type-Options: nosniff</code>,
 <code>X-Frame-Options: DENY</code> and <code>Referrer-Policy: no-referrer</code>, and JSON (and empty) answers also
 carry <code>Content-Security-Policy: default-src &#x27;none&#x27;; frame-ancestors &#x27;none&#x27;</code>. JSON and empty
-answers also carry <code>Cache-Control: no-store</code> unless the route sets its own value. Pages the API serves
-as HTML keep their own policy. <code>/docs</code> (Swagger UI) and <code>/redoc</code> (Redoc) load pinned builds from
+answers also carry <code>Cache-Control: no-store</code> unless the route sets its own value. Every answer
+also carries <code>Cross-Origin-Opener-Policy: same-origin</code> and a <code>Permissions-Policy</code> that turns off
+camera, microphone, geolocation, payment, USB and the other device features, and JSON and empty
+answers carry <code>Cross-Origin-Resource-Policy: same-origin</code>. No answer sends
+<code>Cross-Origin-Embedder-Policy</code>, because <code>/docs</code> and <code>/redoc</code> load their bundles from
+<code>cdn.jsdelivr.net</code>. Pages the API serves as HTML keep their own policy. <code>/docs</code> (Swagger UI) and <code>/redoc</code> (Redoc) load pinned builds from
 <code>cdn.jsdelivr.net</code>. The builds are <code>swagger-ui-dist@5.17.14</code> and <code>redoc@2.2.0</code>. They load with
 Subresource Integrity hashes. The pages contain no inline script. The Swagger UI bootstrap is a
 same-origin script, <code>/docs/init.js</code>. The pages send their own page CSP. In it, <code>script-src</code> is
 <code>&#x27;self&#x27;</code> plus <code>cdn.jsdelivr.net</code>, and <code>&#x27;unsafe-inline&#x27;</code> is allowed for styles only. The pages
-request no favicon or fonts from a third-party host. <code>HEAD /v1/status</code> answers 200 with the
-headers of the <code>GET</code> answer and no body, for uptime probes; <code>HEAD</code> on <code>/docs</code>, <code>/redoc</code> and
-<code>/docs/init.js</code> does the same. The docs site and the landing page send <code>X-Content-Type-Options: nosniff</code>, <code>X-Frame-Options</code>, <code>Referrer-Policy</code> and a <code>Content-Security-Policy</code>, and their 404
+request no favicon or fonts from a third-party host. <code>HEAD /v1/status</code>, <code>HEAD /healthz</code> and
+<code>HEAD /readyz</code> answer with the status and headers of the <code>GET</code> answer and no body, for uptime
+probes; <code>HEAD</code> on <code>/docs</code>, <code>/redoc</code> and <code>/docs/init.js</code> does the same. <code>/readyz</code> is limited per
+connection peer address (a burst of 20, then 1 per second, 429 <code>RATE_LIMITED</code> with
+<code>Retry-After</code>); <code>/healthz</code> and <code>/v1/status</code> are not. The docs site and the landing page send <code>X-Content-Type-Options: nosniff</code>, <code>X-Frame-Options</code>, <code>Referrer-Policy</code> and a <code>Content-Security-Policy</code>, and their 404
 pages carry no nginx version. That also covers <code>/metrics</code> and <code>/console</code> on the API host, which
 are routed to the landing server. Other error pages made by the shared hosting proxy, for example
 a 404 for an unknown top-level path, come from the proxy, not from the application, so do not

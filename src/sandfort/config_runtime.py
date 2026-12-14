@@ -38,6 +38,9 @@ BUILD_NETWORK_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*")
 ALLOWED_REGISTRIES_ENV = ENV_PREFIX + "ALLOWED_REGISTRIES"
 REGISTRY_LIST_SEPARATOR = ","
 REGISTRY_HOST_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?::[0-9]{1,5})?")
+# The single allowlist entry that accepts any registry (still without IP-literal or loopback
+# hosts, B278); it may not be combined with another entry.
+ANY_REGISTRY = "*"
 
 
 def parse_allowed_registries(raw: str) -> tuple[str, ...]:
@@ -45,12 +48,18 @@ def parse_allowed_registries(raw: str) -> tuple[str, ...]:
 
     An entry must be a bare ``host[:port]``: a scheme (``https://``), a path or whitespace is a
     ``ValueError`` naming the entry, so a typo fails at startup instead of matching nothing.
+    ``*`` alone means any registry and gives ``("*",)``; ``*`` beside another entry is refused.
     """
+    entries = [item.strip() for item in raw.split(REGISTRY_LIST_SEPARATOR) if item.strip()]
+    if ANY_REGISTRY in entries:
+        if len(entries) > 1:
+            raise ValueError(
+                f"{ALLOWED_REGISTRIES_ENV}: {ANY_REGISTRY!r} (any registry) must be the only"
+                f" entry, got {raw.strip()!r}"
+            )
+        return (ANY_REGISTRY,)
     hosts: list[str] = []
-    for item in raw.split(REGISTRY_LIST_SEPARATOR):
-        entry = item.strip()
-        if not entry:
-            continue
+    for entry in entries:
         if "://" in entry:
             raise ValueError(
                 f"{ALLOWED_REGISTRIES_ENV} entries are registry hosts such as ghcr.io or"

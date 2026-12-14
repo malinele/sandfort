@@ -11,8 +11,8 @@
 # name) and a copy of its BUNDLE-SHA256SUMS and BUNDLE-SHA256SUMS.sig beside it.
 #
 # The bundle holds the wheels and their signature files, deploy/host-setup.sh (with its sourced
-# siblings deploy/egress-dns-sink.sh and deploy/egress-conn-cap.sh), deploy/node-setup.sh,
-# deploy/seccomp.json,
+# siblings deploy/egress-dns-sink.sh, deploy/egress-conn-cap.sh and
+# deploy/dockerd-egress-guard.sh), deploy/node-setup.sh, deploy/seccomp.json,
 # deploy/selfhost/{Dockerfile,compose.yml,
 # sandfort.env.example}, INSTALL.md, and RELEASE.txt. BUNDLE-SHA256SUMS covers every other
 # file and is signed with the same key and namespace as the wheels, so a partner checks one
@@ -56,6 +56,7 @@ DEPLOY_FILES=(
     deploy/host-setup.sh
     deploy/egress-dns-sink.sh
     deploy/egress-conn-cap.sh
+    deploy/dockerd-egress-guard.sh
     deploy/node-setup.sh
     deploy/seccomp.json
     deploy/selfhost/Dockerfile

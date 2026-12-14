@@ -52,6 +52,7 @@ def prod(**changes: Any) -> Settings:
         "webhook_secret_key": KEY,
         "audit_chain_key": CHAIN_KEY,
         "allow_default_runtime_tier": False,
+        "allowed_registries": ("docker.io",),  # B278: prod refuses an empty registry list
         **CAPACITY,
     }
     return Settings(environment="prod", **{**base, **changes})
@@ -171,6 +172,7 @@ def test_a_prod_environment_with_a_blank_tier_is_refused_until_acknowledged() ->
         "SANDFORT_WEBHOOK_SECRET_KEY": KEY,
         "SANDFORT_HOST_CAPACITY_CPU_MILLICORES": "4000",
         "SANDFORT_HOST_CAPACITY_MEMORY_MIB": "8192",
+        "SANDFORT_ALLOWED_REGISTRIES": "docker.io",
         "SANDFORT_ISOLATION_RUNTIMES": "container=,gvisor=runsc,microvm=kata",
     }
 

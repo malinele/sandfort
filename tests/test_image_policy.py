@@ -63,11 +63,12 @@ DANGLING_FORMS = (
     "  moby-dangling@" + DIGEST + "  ",
 )
 RESERVED_FORMS = (*SNAPSHOT_FORMS, *DANGLING_FORMS)
+# Shape-valid, but a loopback registry: refused without an allowlist, accepted when listed (B278).
+LOOPBACK = "localhost:5000/team/app:1"
 ALLOWED = (
     "python:3.12-slim",
     "alpine",
     "ghcr.io/o/r:t",
-    "localhost:5000/team/app:1",
     "alpine@" + DIGEST,
     "python:3.12-slim@" + DIGEST,
     "ghcr.io/o/r@" + DIGEST,
@@ -108,7 +109,7 @@ def test_dangling_repository_gets_its_own_message_in_every_spelling(reference: s
     [
         *((form, "sandfort-snapshot") for form in SNAPSHOT_FORMS),
         *((form, "moby-dangling") for form in DANGLING_FORMS),
-        *((form, None) for form in ALLOWED),
+        *((form, None) for form in (*ALLOWED, LOOPBACK)),
     ],
 )
 def test_reserved_repository_names_the_matching_repository(
@@ -127,6 +128,14 @@ def test_empty_reference_is_refused(reference: str) -> None:
 @pytest.mark.parametrize("reference", ALLOWED)
 def test_normal_names_and_named_digests_pass(reference: str) -> None:
     check_user_image_reference(reference)
+
+
+def test_a_loopback_registry_is_refused_by_default_and_accepted_when_listed() -> None:
+    with pytest.raises(Unprocessable) as raised:
+        check_user_image_reference(LOOPBACK, [])
+
+    assert raised.value.message == "images from the registry 'localhost:5000' are not allowed"
+    check_user_image_reference(LOOPBACK, ["localhost:5000"])
 
 
 def test_the_old_reserved_check_is_still_importable_from_snapshots() -> None:
@@ -184,6 +193,6 @@ def test_build_base_image_refusal_names_the_field(reference: str) -> None:
     assert raised.value.message in {ID_MESSAGE, RESERVED, DANGLING}
 
 
-@pytest.mark.parametrize("reference", ALLOWED)
+@pytest.mark.parametrize("reference", (*ALLOWED, LOOPBACK))
 def test_build_base_image_accepts_normal_names_and_named_digests(reference: str) -> None:
     assert compile_dockerfile(ImageSpec(base_image=reference)) == f"FROM {reference}\n"

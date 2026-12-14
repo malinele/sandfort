@@ -39,6 +39,19 @@ Kata (`microvm` tier), and scraping configuration (ServiceMonitor).
    override that downgrades a probe refusal to a logged warning. It is **not** preset in
    `configmap.yaml`; add it only knowingly, never as a substitute for running the script.
 
+   The script also installs a registry pull guard (`deploy/dockerd-egress-guard.sh`, on by
+   default). It resets new TCP connections from the cgroups in `SF_DOCKERD_GUARD_CGROUPS`
+   (default `system.slice/docker.service system.slice/containerd.service`) to loopback, private,
+   link-local and CGNAT addresses and to the node's own addresses, apart from TCP port 53, the
+   default bridge and `br-+`. On a node where containerd is also the kubelet's runtime, that
+   cgroup also pulls pod images and runs CNI plugins, so a registry or mirror on a private
+   address and any API server or service address the CNI plugin reaches over TCP must go in
+   `SF_DOCKERD_GUARD_ALLOW` (CIDRs). Otherwise narrow `SF_DOCKERD_GUARD_CGROUPS` to
+   `system.slice/docker.service`, or set `SF_DOCKERD_GUARD=0` to turn the guard off. The guard
+   finds the daemons by cgroup, and a restart can give them a new one, so run the script again
+   after every docker or containerd restart too, including one from a package upgrade, or the
+   guard silently matches nothing.
+
    The script expects the bridge interfaces the Docker driver creates with fixed names: `sf-br0`
    for the `sf-net` network and `sf-br1` for the `sf-egress-net` network (allowlist sandboxes).
    It creates the networks itself if they do not exist yet, with the same names, and reuses
@@ -73,7 +86,9 @@ Kata (`microvm` tier), and scraping configuration (ServiceMonitor).
    `SANDFORT_HOST_CAPACITY_CPU_MILLICORES` and `SANDFORT_HOST_CAPACITY_MEMORY_MIB` are required in
    `prod` (the server refuses to start with either at zero); the values in the file are
    placeholders. `SANDFORT_ALLOW_UNBOUNDED_HOST: "true"` starts without a host-wide limit and is
-   not preset.
+   not preset. `SANDFORT_ALLOWED_REGISTRIES` lists `docker.io,ghcr.io,quay.io`: `prod` refuses to
+   start with an empty list, so replace it with the registries your tenants use, or set `*` to
+   accept any registry.
 
 ## Apply order
 

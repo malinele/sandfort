@@ -62,8 +62,8 @@ RUNNER = CliRunner()
 # --- 1. the isolation gate refusal ------------------------------------------------------
 
 
-def prod(**changes: Any) -> Settings:
-    return Settings(environment="prod", **changes)
+def prod(**changes: Any) -> Settings:  # B278: a listed registry set, as a ready prod needs
+    return Settings(environment="prod", **{"allowed_registries": ("docker.io",), **changes})
 
 
 class GapsDriver:

@@ -1486,7 +1486,11 @@ a create by the snapshot's id: a snapshot that is not `ready` is refused, and so
 label-scoped key's scope. A value that matches no visible snapshot, a deleted one included, is
 pulled as an image reference, and the create fails in the job as `image_not_found` when no such
 image exists. Operators limit which registries a server pulls from with
-`SANDFORT_ALLOWED_REGISTRIES`, and an empty list allows any registry. A mistyped or deleted
+`SANDFORT_ALLOWED_REGISTRIES`. An empty list or the single entry `*` allows any registry except
+one named by an IP address or a loopback name (`localhost`, a name ending in `.localhost`,
+`ip6-localhost`, `ip6-loopback`, `localhost.localdomain`, `localhost4`, `localhost6`,
+`localhost4.localdomain4`, `localhost6.localdomain6`), which the operator must list by name, and a
+`prod` server does not start with an empty list. A mistyped or deleted
 snapshot name that is also the name of a public repository can therefore pull and run that image
 when its registry is allowed. To refuse that fallback, set `snapshot_only` to `true` in the create
 body (Python `snapshot_only=True`, TypeScript `snapshotOnly: true`, CLI `--snapshot-only`). A value
@@ -2847,8 +2851,10 @@ The CLI refuses an existing `-o` file (exit 1, before any request) unless you ad
   ```
 
   (`client.snapshots.register(image, name=...)` in the SDK.) The target server needs pull access
-  to that registry. A sandbox created from the registered snapshot gets the default resources
-  unless you pass `resources=`, as described above.
+  to that registry. One key that has 10 failed image pulls on `POST /v1/snapshots` within 10
+  minutes gets 429 `RATE_LIMITED` with `Retry-After` on that route until the oldest failure is 10
+  minutes old; each api process counts on its own. A sandbox created from the registered snapshot
+  gets the default resources unless you pass `resources=`, as described above.
 
 To take only some files out of a sandbox, download them: `sbx.fs.download_file(path)` or
 `sbx.fs.read_bytes(path)` for a file, `sbx.fs.download_dir(path)` for a directory as a tar stream,
@@ -3631,15 +3637,21 @@ The SDK and CLI call the REST API under `/v1`. The spec is the repository file
 - **Security headers.** Every answer of the API carries `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, and JSON (and empty) answers also
   carry `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. JSON and empty
-  answers also carry `Cache-Control: no-store` unless the route sets its own value. Pages the API serves
-  as HTML keep their own policy. `/docs` (Swagger UI) and `/redoc` (Redoc) load pinned builds from
+  answers also carry `Cache-Control: no-store` unless the route sets its own value. Every answer
+  also carries `Cross-Origin-Opener-Policy: same-origin` and a `Permissions-Policy` that turns off
+  camera, microphone, geolocation, payment, USB and the other device features, and JSON and empty
+  answers carry `Cross-Origin-Resource-Policy: same-origin`. No answer sends
+  `Cross-Origin-Embedder-Policy`, because `/docs` and `/redoc` load their bundles from
+  `cdn.jsdelivr.net`. Pages the API serves as HTML keep their own policy. `/docs` (Swagger UI) and `/redoc` (Redoc) load pinned builds from
   `cdn.jsdelivr.net`. The builds are `swagger-ui-dist@5.17.14` and `redoc@2.2.0`. They load with
   Subresource Integrity hashes. The pages contain no inline script. The Swagger UI bootstrap is a
   same-origin script, `/docs/init.js`. The pages send their own page CSP. In it, `script-src` is
   `'self'` plus `cdn.jsdelivr.net`, and `'unsafe-inline'` is allowed for styles only. The pages
-  request no favicon or fonts from a third-party host. `HEAD /v1/status` answers 200 with the
-  headers of the `GET` answer and no body, for uptime probes; `HEAD` on `/docs`, `/redoc` and
-  `/docs/init.js` does the same. The docs site and the landing page send `X-Content-Type-Options:
+  request no favicon or fonts from a third-party host. `HEAD /v1/status`, `HEAD /healthz` and
+  `HEAD /readyz` answer with the status and headers of the `GET` answer and no body, for uptime
+  probes; `HEAD` on `/docs`, `/redoc` and `/docs/init.js` does the same. `/readyz` is limited per
+  connection peer address (a burst of 20, then 1 per second, 429 `RATE_LIMITED` with
+  `Retry-After`); `/healthz` and `/v1/status` are not. The docs site and the landing page send `X-Content-Type-Options:
   nosniff`, `X-Frame-Options`, `Referrer-Policy` and a `Content-Security-Policy`, and their 404
   pages carry no nginx version. That also covers `/metrics` and `/console` on the API host, which
   are routed to the landing server. Other error pages made by the shared hosting proxy, for example

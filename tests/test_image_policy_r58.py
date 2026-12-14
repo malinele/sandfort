@@ -134,14 +134,23 @@ def test_image_registry_follows_dockers_resolution_rule(reference: str, registry
 
 
 @pytest.mark.parametrize(
-    "reference",
-    ["python:3.12", "ghcr.io/org/app:1", "registry.example.com:5000/a/b", "localhost:5000/x"],
+    "reference", ["python:3.12", "ghcr.io/org/app:1", "registry.example.com:5000/a/b"]
 )
 def test_any_registry_is_accepted_by_default(
     reference: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv(ALLOWED_REGISTRIES_ENV, raising=False)
     check_user_image_reference(reference)
+
+
+def test_a_loopback_registry_is_refused_by_default_and_accepted_when_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(ALLOWED_REGISTRIES_ENV, raising=False)
+    with pytest.raises(Unprocessable) as raised:
+        check_user_image_reference("localhost:5000/x")
+    assert "localhost:5000" in raised.value.message
+    check_user_image_reference("localhost:5000/x", ["localhost:5000"])
 
 
 @pytest.mark.parametrize("reference", ["python:3.12", "library/python", "docker.io/library/python"])

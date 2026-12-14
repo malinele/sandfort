@@ -486,8 +486,8 @@ def guarded_app(tmp_path: Path, environment: str, *, acknowledged: bool = True) 
         egress_probe=False,
         webhook_secret_key=Fernet.generate_key().decode(),
         audit_chain_key=AUDIT_CHAIN_KEY,
-        host_capacity_cpu_millicores=8000,
-        host_capacity_memory_mib=16384,
+        host_capacity_cpu_millicores=8000, host_capacity_memory_mib=16384,
+        allowed_registries=("docker.io",),  # B278: prod refuses an empty registry list
         **WORKERS_OFF,
     )
     app = create_app(settings)

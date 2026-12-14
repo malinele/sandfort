@@ -675,6 +675,64 @@ channel and the supported versions, is `SECURITY.md` at the repository root.
   Keys carry 256 random bits, so the limit is about load on the key lookup path, not about
   guessing a key.
 
+### Registry pulls
+
+**What names a registry.** Three request fields name an image and so a registry: `snapshot` on
+sandbox create, `image` on `POST /v1/snapshots` (the pull is synchronous), and `base_image` on
+image builds. dockerd pulls from the host network namespace.
+
+**Allowlist.** `SANDFORT_ALLOWED_REGISTRIES` is a comma separated list of `host[:port]`. The
+single entry `*` accepts any registry and may not be combined with another entry. A `prod`
+start refuses an empty list (a preflight finding, and `doctor` reports FAIL in `prod`). Outside
+`prod` the doctor reports WARN for an empty list and WARN for `*`.
+
+**IP-literal and loopback hosts.** With an empty list or `*`, a registry named by an IP literal
+or a loopback name gets the same 422, with the same text, as an unlisted registry. This covers
+IPv4 in dotted, short, integer and hex forms whose last label is numeric (`10.0.0.5`, `127.1`,
+`2130706433`, `0x7f.1`), bracketed IPv6 (`[::1]`, `[fe80::1]`), `localhost`, `*.localhost`,
+`ip6-localhost`, `ip6-loopback`, and the RHEL-family `/etc/hosts` aliases
+`localhost.localdomain`, `localhost4`, `localhost6`, `localhost4.localdomain4` and
+`localhost6.localdomain6`. Listing the host by name in the allowlist allows it. A bracketed
+IPv6 registry cannot be listed (the entry fails the host pattern and the server does not
+start), so it cannot be allowed: give it a DNS name.
+Source: `src/sandfort/services/image_policy.py`.
+
+**Stored snapshot images.** A create by snapshot id (or by a snapshot name, which resolves to
+the id) checks the image the snapshot row stores against the current list, with the same
+rules and the same 422. Local `sandfort-snapshot:` images written by commits and builds are
+exempt. Source: `src/sandfort/services/sandbox_snapshot_resolution.py`.
+
+**Host guard.** `deploy/dockerd-egress-guard.sh` is sourced by `deploy/host-setup.sh` and adds
+the chain `SANDFORT-DOCKERD-OUT` (IPv4 and IPv6) on `OUTPUT`. It matches the cgroups listed in
+`SF_DOCKERD_GUARD_CGROUPS`, by default `system.slice/docker.service
+system.slice/containerd.service`, and rejects new TCP connections to `127.0.0.0/8`,
+`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `::1/128`,
+`fc00::/7`, `fe80::/10` and `::ffff:0:0/96`, and to any address of the host itself. Exempt are
+TCP port 53, the default bridge, `br-+` and the CIDRs in `SF_DOCKERD_GUARD_ALLOW`. The sandbox
+and allowlist bridges (`sf-br0`, `sf-br1`) get no exemption. `SF_DOCKERD_GUARD=0` turns it off.
+It needs cgroup v2 and the iptables cgroup match. Like every `host-setup.sh` rule, it holds only
+on hosts where the script ran. It must run again after a reboot and after every docker or
+containerd restart, because the cgroup match does not follow a recreated cgroup and the guard
+then matches nothing, without a message.
+
+**Register limit.** 10 failed image pulls by one key within 600 s on `POST /v1/snapshots` give
+429 `RATE_LIMITED` with `Retry-After`. The counts live in the memory of each api process.
+`SANDFORT_RATE_LIMIT_ENABLED=false` turns the limit off.
+
+**Limits.**
+
+- A DNS name that resolves to a loopback or private address is not refused by the API: no
+  lookup is made. Only the host guard or the allowlist stops it.
+- dockerd resolves registry hosts through `/etc/hosts` on the host. A name there that the API
+  does not know, such as the host's own hostname (Debian maps it to `127.0.1.1`), is not
+  refused by the API. Only the host guard or the allowlist stops it.
+- The error codes `image_not_found`, `registry_unreachable`, `registry_tls_error` and
+  `image_access_denied` still differ, and so does the latency of a pull. A tenant can still
+  learn whether a host is reachable and the HTTP status class of paths on allowed registries.
+- Pulls for sandbox create and image builds run in jobs, and the register limit does not count
+  them.
+- Registry redirects that dockerd follows are bounded only by the host guard.
+
 ### Egress traffic summary reports
 
 This is in release `0.1.0b98` (tag `v0.1.0-beta.98`, backlog B5, round 120). It is off until an
@@ -895,8 +953,9 @@ Walk this list before a pilot.
       `SANDFORT_METRICS_TOKEN` if it must cross a boundary).
 - [ ] Use a Docker storage setup that supports disk quotas (`overlay2` on XFS with
       `pquota`) and verify a create succeeds in `prod`.
-- [ ] Run `deploy/host-setup.sh` on every sandbox node after the Docker daemon starts and on
-      every boot, then set `SANDFORT_EGRESS_ACKNOWLEDGED=true`. Set `SF_EGRESS_PROXY` if you
+- [ ] Run `deploy/host-setup.sh` on every sandbox node after the Docker daemon starts, on
+      every boot and after every docker or containerd restart (the registry pull guard does
+      not follow a restarted daemon), then set `SANDFORT_EGRESS_ACKNOWLEDGED=true`. Set `SF_EGRESS_PROXY` if you
       use egress allowlists.
 - [ ] Decide which isolation tiers to offer and the default: map tiers to runtimes with
       `SANDFORT_ISOLATION_RUNTIMES` (for example `container=runc,gvisor=runsc,microvm=kata`)

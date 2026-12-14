@@ -31,8 +31,14 @@ V4_CHAINS = {
     "SANDFORT-HOST-GUARD",
     "SANDFORT-EGRESS-PROXY",
     "SANDFORT-HOST-GUARD-PROXY",
+    "SANDFORT-DOCKERD-OUT",
 }
-V6_CHAINS = {"SANDFORT-EGRESS", "SANDFORT-CONNCAP", "SANDFORT-EGRESS-PROXY"}
+V6_CHAINS = {
+    "SANDFORT-EGRESS",
+    "SANDFORT-CONNCAP",
+    "SANDFORT-EGRESS-PROXY",
+    "SANDFORT-DOCKERD-OUT",
+}
 SINK = "172.19.0.1"
 DOCKER0 = {"SF_DEFAULT_BRIDGE_IFACE": "docker0", "SF_BUILD_DNS": "10.1.2.3"}
 
@@ -82,7 +88,7 @@ def jump_count(host: Host, tool: str, parent: str, chain: str) -> int:
     return len([ln for ln in lines if ln.startswith(f"{parent} ") and ln.endswith(f"-j {chain}")])
 
 
-def test_one_restore_per_family_carries_all_six_chains(host: Host) -> None:
+def test_one_restore_per_family_carries_every_owned_chain(host: Host) -> None:
     result = host.run(env=DOCKER0)
 
     assert result.returncode == 0, result.stderr

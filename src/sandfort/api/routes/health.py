@@ -1,4 +1,14 @@
-"""``/healthz``, ``/readyz`` and ``/v1/status`` (no authentication)."""
+"""``/healthz``, ``/readyz`` and ``/v1/status`` (no authentication).
+
+``/readyz`` opens a unit of work and calls the driver, and it takes no key, so the per-key
+limiter never sees it: each request first takes one token from a bucket per connection peer
+address (``limit_peer``, B268). ``/healthz`` and ``/v1/status`` are cheap by design and are not
+limited. Each of the three also answers ``HEAD`` (out of the exported spec) with the ``GET``
+status and headers, the content length of the ``GET`` body included, and no body.
+
+``/readyz`` answers its refusals itself (``error_response``) instead of raising, so the worker
+app, which mounts this router without the exception handlers, answers them the same way.
+"""
 
 import base64
 import hashlib
@@ -11,17 +21,19 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from sandfort.api.deps import get_driver, get_settings, get_uow
 from sandfort.api.envelope import Envelope, ok
+from sandfort.api.errors import REQUEST_ID_ATTR, error_response
+from sandfort.api.peer_limit import limit_peer
 from sandfort.api.schemas.status import StatusResponse
 from sandfort.config import Settings
 from sandfort.db.repositories.ports import UnitOfWorkPort
 from sandfort.drivers.base import SandboxDriver
-from sandfort.errors import CapacityExceeded
+from sandfort.errors import CapacityExceeded, SandfortError
 from sandfort.services.audit_chain import ChainPolicy
 
 router = APIRouter(tags=["health"])
@@ -37,6 +49,11 @@ FAULT_NOTICE_PREFIX = "fault injection active: "
 STATUS_OK = "ok"
 STATUS_DEGRADED = "degraded"
 FINGERPRINT_CHARS = 16
+
+READYZ_BURST = 20  # back-to-back readiness checks one peer address may make
+READYZ_REFILL_PER_S = 1  # sustained readiness checks per second per peer address
+READYZ_LIMITED_MESSAGE = "too many readiness checks from this address"
+READYZ_LIMITER_ATTR = "readyz_rate_limiter"
 
 NOTICE_CACHE_TTL_S = 1.0
 BUILD_FILE_MAX_BYTES = 256
@@ -247,16 +264,39 @@ def _export_has_chain_key() -> bool:
         return False
 
 
+def _bodyless(answer: Response) -> Response:
+    """``answer``'s status and headers (its content length included) without the body."""
+    return Response(status_code=answer.status_code, headers=dict(answer.headers))
+
+
+def _healthz_answer() -> JSONResponse:
+    return JSONResponse(jsonable_encoder(ok({"status": "ok"})))
+
+
 @router.get("/healthz")
 async def healthz() -> Envelope[dict[str, str]]:
     return ok({"status": "ok"})
 
 
-@router.get("/readyz")
-async def readyz(
-    uow: Annotated[UnitOfWorkPort, Depends(get_uow)],
-    driver: Annotated[SandboxDriver, Depends(get_driver)],
-) -> Envelope[dict[str, str]]:
+@router.head("/healthz", include_in_schema=False)
+async def healthz_head() -> Response:
+    """The GET answer's status and headers without a body, for uptime probes."""
+    return _bodyless(_healthz_answer())
+
+
+async def _check_ready(request: Request, uow: UnitOfWorkPort, driver: SandboxDriver) -> None:
+    """One token from the peer bucket, then the database and driver checks; raises on refusal.
+
+    The token is taken before the unit of work is opened or the driver is called, so an empty
+    bucket costs neither.
+    """
+    await limit_peer(
+        request,
+        attr=READYZ_LIMITER_ATTR,
+        burst=READYZ_BURST,
+        refill_per_s=READYZ_REFILL_PER_S,
+        message=READYZ_LIMITED_MESSAGE,
+    )
     try:
         async with uow:
             await uow.orgs.get(PROBE_ORG_ID)
@@ -266,7 +306,36 @@ async def readyz(
         await driver.list_managed(org_id=PROBE_ORG_ID)
     except Exception as exc:
         raise CapacityExceeded("not ready", details={"component": "driver"}) from exc
-    return ok({"status": "ready"})
+
+
+async def _readyz_answer(
+    request: Request, uow: UnitOfWorkPort, driver: SandboxDriver
+) -> JSONResponse:
+    """The ready envelope, or the error envelope of the refusal (429 or 503, ``Retry-After``)."""
+    try:
+        await _check_ready(request, uow, driver)
+    except SandfortError as exc:
+        return error_response(exc, request_id=getattr(request.state, REQUEST_ID_ATTR, None))
+    return JSONResponse(jsonable_encoder(ok({"status": "ready"})))
+
+
+@router.get("/readyz", response_model=Envelope[dict[str, str]])
+async def readyz(
+    request: Request,
+    uow: Annotated[UnitOfWorkPort, Depends(get_uow)],
+    driver: Annotated[SandboxDriver, Depends(get_driver)],
+) -> Response:
+    return await _readyz_answer(request, uow, driver)
+
+
+@router.head("/readyz", include_in_schema=False)
+async def readyz_head(
+    request: Request,
+    uow: Annotated[UnitOfWorkPort, Depends(get_uow)],
+    driver: Annotated[SandboxDriver, Depends(get_driver)],
+) -> Response:
+    """The GET answer's status and headers without a body: same checks, same bucket."""
+    return _bodyless(await _readyz_answer(request, uow, driver))
 
 
 @router.get(STATUS_PATH)

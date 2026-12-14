@@ -85,14 +85,26 @@ PREVIEW_BROWSER = (
     "Open `browser_url` in a browser, because a browser never sends its fragment to a server."
 )
 
-SNAPSHOT = (
+SNAPSHOT_PULLED = (
     "A value that matches no visible snapshot, a deleted one included, is pulled as an image "
-    "reference, and the create fails in the job as `image_not_found` when no such image exists.",
-    "Operators limit which registries a server pulls from with `SANDFORT_ALLOWED_REGISTRIES`, "
-    "and an empty list allows any registry.",
-    "A mistyped or deleted snapshot name that is also the name of a public repository can "
-    "therefore pull and run that image when its registry is allowed.",
+    "reference, and the create fails in the job as `image_not_found` when no such image exists."
 )
+SNAPSHOT_FALLBACK = (
+    "A mistyped or deleted snapshot name that is also the name of a public repository can "
+    "therefore pull and run that image when its registry is allowed."
+)
+REGISTRIES = (
+    "Operators limit which registries a server pulls from with `SANDFORT_ALLOWED_REGISTRIES`. "
+    "An empty list or the single entry `*` allows any registry except one named by an IP address "
+    "or a loopback name (`localhost`, a name ending in `.localhost`, `ip6-localhost`, "
+    "`ip6-loopback`, `localhost.localdomain`, `localhost4`, `localhost6`, "
+    "`localhost4.localdomain4`, `localhost6.localdomain6`), which the operator must list by name, "
+    "and a `prod` server does not start with an empty list."
+)
+REGISTRIES_STALE = "and an empty list allows any registry."
+SNAPSHOT = (SNAPSHOT_PULLED, REGISTRIES, SNAPSHOT_FALLBACK)
+# Round 127 integration copied the guide to the pilot guide, so both carry the registry sentence.
+PILOT_SNAPSHOT = SNAPSHOT
 
 HEADERS = (
     "JSON and empty answers also carry `Cache-Control: no-store` unless the route sets its own "
@@ -148,18 +160,20 @@ PILOT_SENTENCES = (
     *GVISOR_BULLET,
     *TRAILER,
     *PREVIEW,
-    *SNAPSHOT,
+    *PILOT_SNAPSHOT,
     *HEADERS,
 )
 
-STALE_GUIDE = (
+STALE_PILOT = (
     "Exceeding the memory or process limit usually stops the whole sandbox",
     "(fork errors such as ENOMEM) without stopping anything",
     "the export is unfiltered and unbounded",
     "It appears in every other case: a filtered export",
     "An export cut by `request_id` or `outcome` is marked",
     "Children that are full bash or python copies usually run out of the 512 MiB memory",
+    REGISTRIES_STALE,
 )
+STALE_GUIDE = STALE_PILOT
 
 STALE_OPERATIONS = (
     "with a `request_id` or `outcome` filter it is marked `filtered: true`",
@@ -213,7 +227,7 @@ def test_pilot_guide_mirrors_the_sections_it_copies(sentence: str) -> None:
 
 
 @needs_private_guide
-@pytest.mark.parametrize("stale", STALE_GUIDE)
+@pytest.mark.parametrize("stale", STALE_PILOT)
 def test_pilot_guide_drops_the_stale_wording(stale: str) -> None:
     assert stale not in read(PILOT_GUIDE)
 

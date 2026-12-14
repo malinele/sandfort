@@ -51,6 +51,7 @@ def prod_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     monkeypatch.setenv("SANDFORT_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
     monkeypatch.setenv("SANDFORT_HOST_CAPACITY_CPU_MILLICORES", "4000")
     monkeypatch.setenv("SANDFORT_HOST_CAPACITY_MEMORY_MIB", "8192")
+    monkeypatch.setenv("SANDFORT_ALLOWED_REGISTRIES", "docker.io")  # B278: empty refuses prod
     return monkeypatch
 
 

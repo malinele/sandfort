@@ -7,8 +7,8 @@ Phase 1d landed in round 114: the proxy reads the v2 policy route and refuses ev
 host with 403 until phase 1f, and admits the plain hosts of the allowlist again. No proxy
 terminates TLS yet.
 
-Round 115 (2026-12-01 and 2026-12-02, not released, not on the hosted beta, which still runs
-`0.1.0b96`): phases 1b and 1e landed. `SANDFORT_EGRESS_TLS_SECRET` is parsed in
+Round 115 (2026-12-01 and 2026-12-02, in every release since `v0.1.0-beta.97` of 2026-12-07):
+phases 1b and 1e landed. `SANDFORT_EGRESS_TLS_SECRET` is parsed in
 `src/sandfort/egress/tls_secret.py`, a create with `egress_tls` and no secret, or in jobs mode, is
 refused with 409 (`src/sandfort/services/sandbox_create_rules.py`), and an inline create or reset
 installs the per-sandbox CA and the six trust variables between `driver.create` and `driver.start`
@@ -16,9 +16,9 @@ installs the per-sandbox CA and the six trust variables between `driver.create` 
 landed in round 115 too: the TLS bridge (`src/sandfort/egress/tls_bridge.py`) and its HTTP layer
 (`src/sandfort/egress/http_bridge.py`, `src/sandfort/egress/http_forward.py`,
 `src/sandfort/egress/http_rules.py`). Termination is on only when `SANDFORT_EGRESS_TLS_SECRET` is
-set on the proxy, and `docs/operations.md` says not to set it there until phase 1h. So no released
-proxy terminates TLS yet, and on every released deployment an `egress_tls` host keeps the round
-114 403. Round 116 (also not released) added the CLI flag `--egress-tls-host` of phase 1a and the
+set on the proxy, and `docs/operations.md` says not to set it there until phase 1h. The hosted
+beta does not set it, so its proxy does not terminate TLS, and there an `egress_tls` host keeps the
+round 114 403. Round 116 (in the same releases) added the CLI flag `--egress-tls-host` of phase 1a and the
 counter `sandfort_egress_http_denied_total` for requests refused inside a terminated tunnel. Phase
 1h (the live check, the secret on the beta proxy and the text rewording) is pending. Phases 3 to 5
 (bindings, git, docs and live check per tier) have not started. Every statement about today's
@@ -370,7 +370,7 @@ As shipped in round 108 no proxy read the v2 route, so a proxy refused all of th
 traffic. Since phase 1d (round 114) a proxy refuses the `egress_tls` hosts with 403 and admits the
 other allowlist hosts, and a proxy older than round 114 still refuses all of it. The briefing of
 the Python SDK, and so the MCP `get_sandbox_briefing` tool, says so for such a sandbox. Not
-shipped in round 108: the CLI `--egress-tls-host` flag. It landed in round 116 (not released) on
+shipped in round 108: the CLI `--egress-tls-host` flag. It landed in round 116 (in every release since `v0.1.0-beta.97`) on
 `sandfort sandbox create` and `sandfort sandbox egress set`, parsed in
 `cli/src/sandfort_cli/egress_tls_spec.py`, with `--no-egress-tls-hosts` to clear the rules.
 

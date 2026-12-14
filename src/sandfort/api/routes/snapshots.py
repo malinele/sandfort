@@ -1,8 +1,10 @@
 """``/v1/snapshots`` register/create-from-sandbox/list/get/export/delete.
 
-Registering pulls inline and answers 201 with a ready snapshot. Creating from a sandbox
-answers 202 with the pending row; the ``snapshot.create`` job commits the container and the
-row turns ``ready`` (or ``error``). Deleting answers 409 while a sandbox uses the snapshot.
+Registering pulls inline and answers 201 with a ready snapshot; ten failed pulls inside 600 s
+from one key make further registers of that key answer 429 (``register_pull_limit``).
+Creating from a sandbox answers 202 with the pending row; the ``snapshot.create`` job commits the
+container and the row turns ``ready`` (or ``error``). Deleting answers 409 while a sandbox uses
+the snapshot.
 """
 
 import re
@@ -17,6 +19,7 @@ from sandfort.api.envelope import Envelope, ok
 from sandfort.api.label_query import parse_label_filter
 from sandfort.api.pagination import SNAPSHOTS, decode_cursor, encode_cursor
 from sandfort.api.query_guard import KnownQuery, single_valued
+from sandfort.api.register_pull_limit import register_pull_failures, register_pull_key
 from sandfort.api.schemas.common import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Meta
 from sandfort.api.schemas.snapshots import (
     CreateSnapshotFromSandboxRequest,
@@ -32,6 +35,7 @@ from sandfort.domain.events import ActorType
 from sandfort.domain.org import Scope
 from sandfort.domain.snapshot import Snapshot, SnapshotState
 from sandfort.drivers.base import ImageExportDriver, SandboxDriver
+from sandfort.drivers.errors import DriverError
 from sandfort.errors import UNSUPPORTED_MODE, Conflict, InternalError, InvalidState
 from sandfort.services.audit import AuditRecorder
 from sandfort.services.snapshots import SnapshotService
@@ -64,12 +68,30 @@ _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 
 @router.post("", status_code=CREATED, response_model=Envelope[SnapshotResponse])
 async def register_snapshot(
-    body: RegisterSnapshotRequest, principal: Writer, service: Service, idempotent: Idempotent
+    body: RegisterSnapshotRequest,
+    principal: Writer,
+    service: Service,
+    idempotent: Idempotent,
+    request: Request,
 ) -> Envelope[SnapshotResponse] | JSONResponse:
+    failures = register_pull_failures(request.app.state)
+    pull_key = register_pull_key(principal)
+
     async def create() -> Envelope[SnapshotResponse]:
-        snapshot = await service.register(
-            principal.org_id, principal.key_id, body.image, body.name, body.labels
-        )
+        # Inside ``create`` so a replay of a stored idempotent answer is never limited.
+        if failures is not None:
+            failures.begin(pull_key)  # a running pull holds a slot, so a burst cannot pass
+        failed = False
+        try:
+            snapshot = await service.register(
+                principal.org_id, principal.key_id, body.image, body.name, body.labels
+            )
+        except DriverError:  # a failed pull or inspect; the answer itself stays unchanged
+            failed = True
+            raise
+        finally:  # every outcome, cancellation included, gives the slot back
+            if failures is not None:
+                failures.end(pull_key, failed=failed)
         return ok(snapshot_response(snapshot))
 
     return await idempotent.run(principal.org_id, CREATED, create, request_model=body)

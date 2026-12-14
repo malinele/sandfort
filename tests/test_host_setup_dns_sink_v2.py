@@ -61,6 +61,7 @@ def run_script(
     base["SF_EGRESS_PROXY"] = "10.0.0.5:3128"
     base["SF_DEFAULT_BRIDGE_IFACE"] = ""  # no docker0 rules, so no build-DNS port 53 lines
     base["SF_ENV_FILE"] = str(stub_bin.parent / "absent.env")  # never the developer's file
+    base["SF_DOCKERD_GUARD"] = "0"  # its port 53 RETURN is covered by the B278 test file
     base.update(env or {})
     return subprocess.run(
         ["sh", str(SCRIPT), "--dry-run", *args],

@@ -26,6 +26,7 @@ from sandfort.admin_doctor_rows import (
     catch_all_rows,
     gate_status,
     gate_verdict,
+    registries_row,
     root_row,
     tier_runtime_row,
     webhook_row,
@@ -245,13 +246,6 @@ def _database_check(settings: Settings) -> CheckResult:
     return CheckResult("database", status, f"scheme {backend}; production expects postgresql")
 
 
-def _registries_check(settings: Settings) -> CheckResult:
-    name = "allowed registries"
-    if settings.allowed_registries:
-        return CheckResult(name, Status.PASS, ", ".join(settings.allowed_registries))
-    return CheckResult(name, Status.PASS, "any registry (SANDFORT_ALLOWED_REGISTRIES is empty)")
-
-
 def _build_network_check(settings: Settings) -> CheckResult:
     network = settings.build_network.strip()
     return CheckResult("build network", Status.PASS, network or DEFAULT_RUNTIME_LABEL)
@@ -310,7 +304,7 @@ def evaluate(
             _require_remap_check(settings),
             _fault_injection_check(settings),
             _database_check(settings),
-            _registries_check(settings),
+            registries_row(settings),
             _build_network_check(settings),
         ]
     )

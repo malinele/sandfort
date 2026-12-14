@@ -86,8 +86,8 @@ def test_no_site_page_says_jobs_mode_refuses_egress_allowlists(page: Path) -> No
     assert not STALE_CLAIM.search(_text(page)), page.name
 
 
-def test_marks_are_on_the_ten_pages_the_lane_covers() -> None:
-    assert len(MARK_PAGES) == 10, [p.name for p in MARK_PAGES]
+def test_marks_are_on_the_eleven_pages_the_lane_covers() -> None:
+    assert len(MARK_PAGES) == 11, [p.name for p in MARK_PAGES]
 
 
 @pytest.mark.parametrize("page", MARK_PAGES, ids=lambda p: p.name)

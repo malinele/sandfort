@@ -1,16 +1,22 @@
 """Round 123 copy fixes: B259 deploy sentence, B260 MCP publish state, B261 keyless digests.
 
-The tests read repository files only. They pin the wording facts, not whole paragraphs.
+The tests read repository files, and one builds the docs site into a temporary directory so a
+stale committed page cannot hide a drift. They pin the wording facts, not whole paragraphs.
 """
 
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 from sandfort.preflight import UNKEYED_AUDIT_CHAIN_MESSAGE
+from sandfort.services.audit import DIGESTED_KEYS
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import build_docs_site  # noqa: E402
+
 SENTENCE_DOC = ROOT / "docs" / "connect-guide.md"
 
 
@@ -45,17 +51,28 @@ def test_guide_html_carries_the_published_state() -> None:
 
 def test_operations_doc_says_unkeyed_rows_keep_only_the_length() -> None:
     text = _flat(ROOT / "docs" / "operations.md")
-    assert "keeps only the byte length of `command`, `code` and `args`" in text
+    expected = "keeps only the byte length of `stdin`, `command`, `code`, `args`, `cmd` and `token`"
+    assert expected in text
 
 
-def test_operations_html_carries_the_unkeyed_digest_note() -> None:
-    html = _flat(ROOT / "site" / "docs" / "operations.html")
-    expected = "keeps only the byte length of <code>command</code>, <code>code</code> and"
-    assert expected + " <code>args</code>" in html
+def _digest_names_in_html(html: str) -> set[str]:
+    lead = "An audit row written without the key keeps only the byte length of "
+    start = html.index(lead) + len(lead)
+    listed = html[start : html.index(", so it does not show", start)]
+    return set(re.findall(r"<code>([a-z]+)</code>", listed))
+
+
+def test_built_operations_page_names_every_digested_field(tmp_path: Path) -> None:
+    """The page built from docs/operations.md lists exactly the fields the audit service
+    digests. It reads a fresh build, not site/docs, so a stale committed page cannot pass it."""
+    build_docs_site.build(tmp_path)
+    html = _flat(tmp_path / "operations.html")
+
+    assert _digest_names_in_html(html) == set(DIGESTED_KEYS)
 
 
 def test_preflight_message_names_the_length_only_rows() -> None:
     message = UNKEYED_AUDIT_CHAIN_MESSAGE
     assert "SANDFORT_UNKEYED_AUDIT_CHAIN_ACKNOWLEDGED=true" in message
-    assert "keeps only the byte length of command, code and args" in message
+    assert "keeps only the byte length of stdin, command, code, args, cmd and token" in message
     assert "\n" not in message

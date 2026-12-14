@@ -19,6 +19,8 @@ release-allowed-signers         the public signing key
 deploy/host-setup.sh            egress rules for sandboxes (run as root, on every boot)
 deploy/egress-dns-sink.sh       DNS sink rule, sourced by host-setup.sh (keep it beside it)
 deploy/egress-conn-cap.sh       connection cap rule, sourced by host-setup.sh (keep it beside it)
+deploy/dockerd-egress-guard.sh  registry pull guard on OUTPUT, sourced by host-setup.sh
+                                (keep it beside it)
 deploy/node-setup.sh            prepares Docker: overlay2, XFS quota, gVisor, optional Kata
 deploy/seccomp.json             the seccomp profile for sandboxes
 deploy/selfhost/Dockerfile      image from the server wheel
@@ -127,6 +129,11 @@ ranges. Run them now and again on every boot. A small systemd unit ordered after
 ```bash
 sudo sh deploy/host-setup.sh
 ```
+
+Run it again after every restart of Docker or containerd as well, including the restart
+`node-setup.sh` does and one from a package upgrade. The registry pull guard it installs
+(`deploy/dockerd-egress-guard.sh`) finds the two daemons by their cgroup, and a restart can give
+them a new one, which would leave the guard matching nothing.
 
 In the production profile the server tests these rules at start. It refuses to start if a
 sandbox can reach a blocked address.
@@ -326,7 +333,10 @@ Then follow the path:
        registry.example.org/team/after-setup@sha256:<digest> --name after-setup-restored
    ```
 
-   If you set `SANDFORT_ALLOWED_REGISTRIES`, the registry must be on that list.
+   The registry must be on `SANDFORT_ALLOWED_REGISTRIES` (a prod server does not start with an
+   empty list; `*` accepts any registry, but a registry named by an IP address or `localhost`
+   must be listed by name), and when it is on a private address, add it to
+   `SF_DOCKERD_GUARD_ALLOW` before you run `deploy/host-setup.sh`.
 5. Create a new sandbox from it and compare the hash with the one you noted:
 
    ```bash
