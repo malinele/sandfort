@@ -180,6 +180,7 @@ forbidden_modules = [
     "sandfort.proxy",
     "sandfort.routing",
     "sandfort.schema_check",
+    "sandfort.stored_image_refs_check",
     "sandfort.testing",
     "sandfort.wiring",
     "fastapi",

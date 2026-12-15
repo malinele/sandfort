@@ -40,6 +40,7 @@ from sandfort.drivers.errors import (
 from sandfort.errors import (
     DISK_FULL,
     RUNTIME_CONFLICT,
+    BearerUnauthorized,
     CapacityExceeded,
     DnsUnavailable,
     InternalError,
@@ -284,7 +285,7 @@ def audit_outcome_for(
 
 def _describe(exc: Exception, *, log_unknown: bool = True) -> _Described:
     if isinstance(exc, SandfortError):
-        return _Described(exc.status, exc.code, exc.message, exc.details, _retry_headers(exc))
+        return _Described(exc.status, exc.code, exc.message, exc.details, _error_headers(exc))
     if isinstance(exc, DriverError):
         return _describe_driver(exc)
     if isinstance(exc, IllegalTransition):
@@ -324,7 +325,9 @@ def _validation_message(issues: list[dict[str, Any]]) -> str:
     return message
 
 
-def _retry_headers(exc: SandfortError) -> dict[str, str]:
+def _error_headers(exc: SandfortError) -> dict[str, str]:
+    if isinstance(exc, BearerUnauthorized):
+        return {"WWW-Authenticate": exc.challenge}
     if isinstance(exc, RateLimited | NodeUnavailable | CapacityExceeded | DnsUnavailable):
         return {"Retry-After": str(exc.retry_after_s)}
     return {}

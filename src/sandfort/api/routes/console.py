@@ -49,6 +49,7 @@ def _page_headers(nonce: str) -> dict[str, str]:
             "base-uri 'none'",
             "form-action 'none'",
             "frame-ancestors 'none'",
+            "require-trusted-types-for 'script'",
         )
     )
     return {

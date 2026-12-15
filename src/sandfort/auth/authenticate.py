@@ -34,7 +34,7 @@ from sandfort.clock import Clock, SystemClock
 from sandfort.db.repositories.ports import UnitOfWorkPort
 from sandfort.domain.org import ApiKey
 from sandfort.domain.user import role_scopes
-from sandfort.errors import InternalError, Unauthorized
+from sandfort.errors import BearerUnauthorized, InternalError, Unauthorized
 
 AUTH_STATE_ATTR = "sandfort_auth"
 # request.state attribute holding the Principal once authentication succeeded
@@ -65,11 +65,11 @@ class RefusedKey:
     at: datetime  # when the key was refused; the throttle slot is marked with it
 
 
-class _StoredKeyRefused(Unauthorized):
+class _StoredKeyRefused(BearerUnauthorized):
     """A 401 for a revoked or expired key; carries which key, for the audit trail."""
 
     def __init__(self, message: str, stored: ApiKey, reason: str, now: datetime) -> None:
-        super().__init__(message)
+        super().__init__(message, invalid_token=True)
         self.refused = RefusedKey(org_id=stored.org_id, key_id=stored.id, reason=reason, at=now)
 
 
@@ -99,7 +99,7 @@ async def authenticate(request: Request) -> Principal:
     try:
         prefix = parse_prefix(key)
     except ValueError:
-        raise Unauthorized(INVALID_KEY_MESSAGE) from None
+        raise _refused_credential() from None
 
     now = context.clock.now()
     async with context.uow_factory() as uow:
@@ -140,23 +140,32 @@ def _stash(request: Request, principal: Principal) -> Principal:
 
 async def _session_principal(context: AuthContext, token: str) -> Principal:
     if not context.session_secret:
-        raise Unauthorized(INVALID_KEY_MESSAGE)
-    claims = verify_session_token(context.session_secret, token, context.clock.now())
+        raise _refused_credential()
+    try:
+        claims = verify_session_token(context.session_secret, token, context.clock.now())
+    except Unauthorized as exc:
+        # The SSO exchange calls the same verifier and sends no challenge, so it is wrapped here.
+        raise BearerUnauthorized(exc.message, invalid_token=True) from None
     if context.sso_org_id and claims.org_id != context.sso_org_id:
-        raise Unauthorized(INVALID_KEY_MESSAGE)
+        raise _refused_credential()
     async with context.uow_factory() as uow:
         user = await uow.users.get(claims.user_id)
         membership = await uow.memberships.get(claims.user_id, claims.org_id)
     if user is None or user.disabled_at is not None:
-        raise Unauthorized(INVALID_KEY_MESSAGE)
+        raise _refused_credential()
     if membership is None or membership.role != claims.role:
-        raise Unauthorized(INVALID_KEY_MESSAGE)
+        raise _refused_credential()
     return Principal(
         org_id=claims.org_id,
         key_id=claims.token_id,
         scopes=role_scopes(claims.role),
         user_id=claims.user_id,
     )
+
+
+def _refused_credential() -> BearerUnauthorized:
+    """The 401 of a credential that was presented and refused: ``error="invalid_token"``."""
+    return BearerUnauthorized(INVALID_KEY_MESSAGE, invalid_token=True)
 
 
 def _auth_context(request: Request) -> AuthContext:
@@ -168,20 +177,21 @@ def _auth_context(request: Request) -> AuthContext:
 
 def _bearer_token(header: str | None) -> str:
     if not header:
-        raise Unauthorized("missing Authorization header")
+        raise BearerUnauthorized("missing Authorization header", invalid_token=False)
     scheme, _, token = header.partition(" ")
     token = token.strip()
     if scheme.lower() != BEARER_SCHEME or not token:
-        raise Unauthorized("Authorization header must use the Bearer scheme")
+        message = f"Authorization header must use the {BearerUnauthorized.scheme} scheme"
+        raise BearerUnauthorized(message, invalid_token=False)
     return token
 
 
 def _verified(pepper: str, key: str, stored: ApiKey | None, now: datetime) -> ApiKey:
     if stored is None:
         verify_api_key(pepper, key, _DUMMY_HASH)
-        raise Unauthorized(INVALID_KEY_MESSAGE)
+        raise _refused_credential()
     if not verify_api_key(pepper, key, stored.secret_hash):
-        raise Unauthorized(INVALID_KEY_MESSAGE)
+        raise _refused_credential()
     if stored.revoked_at is not None:
         raise _StoredKeyRefused("API key has been revoked", stored, REASON_REVOKED, now)
     if stored.expires_at is not None and stored.expires_at <= now:

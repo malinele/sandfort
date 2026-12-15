@@ -2988,7 +2988,10 @@ print(info.state, info.exit_code)</code></pre></div>
 <p>The SDK and CLI call the REST API under <code>/v1</code>. The spec is the repository file
 <code>openapi/sandfort.v1.json</code> (not a site URL); the API reference on the docs site is generated from it.</p>
 <ul>
-<li><p><strong>Auth.</strong> Every call sends <code>Authorization: Bearer &lt;key&gt;</code>. A missing or malformed header is 401.</p></li>
+<li><p><strong>Auth.</strong> Every call sends <code>Authorization: Bearer &lt;key&gt;</code>. A missing or malformed header is 401.
+The 401 carries <code>WWW-Authenticate: Bearer</code>, with <code>error=&quot;invalid_token&quot;</code> added when a key or
+session token was sent and refused. The SSO exchange, the SCIM routes and <code>/metrics</code> send no
+challenge.</p></li>
 <li><p><strong>Envelope.</strong> JSON responses are <code>{success, data, error, meta}</code>. On success <code>data</code> holds the
 payload and <code>error</code> is <code>null</code>; on failure <code>data</code> is <code>null</code> and <code>error</code> is
 <code>{code, message, details, request_id}</code>. Streams (SSE, PTY), file downloads and the upload body

@@ -3560,6 +3560,9 @@ The SDK and CLI call the REST API under `/v1`. The spec is the repository file
 `openapi/sandfort.v1.json` (not a site URL); the API reference on the docs site is generated from it.
 
 - **Auth.** Every call sends `Authorization: Bearer <key>`. A missing or malformed header is 401.
+  The 401 carries `WWW-Authenticate: Bearer`, with `error="invalid_token"` added when a key or
+  session token was sent and refused. The SSO exchange, the SCIM routes and `/metrics` send no
+  challenge.
 - **Envelope.** JSON responses are `{success, data, error, meta}`. On success `data` holds the
   payload and `error` is `null`; on failure `data` is `null` and `error` is
   `{code, message, details, request_id}`. Streams (SSE, PTY), file downloads and the upload body

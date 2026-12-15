@@ -364,6 +364,11 @@ DNS).</li>
 <li>Boundary: the beta VM is itself virtualized, so the microvm tier is Kata on nested KVM. We make
 no claim beyond other microVM offerings. The container and gvisor tiers are not
 microVM-grade isolation. Per-sandbox disk size is enforced on the beta (see Disk size).</li>
+<li>Patching: keeping the kernels and runtimes current is the operator&#x27;s job, and covers the host
+kernel (shared by every <code>container</code> sandbox and the kernel that runs <code>runsc</code> for <code>gvisor</code>),
+the kernel that runs KVM for Kata (where Kata runs inside a VM, as on the hosted beta, that is
+the kernel of that VM, and the outer host kernel is patched by whoever runs that host), plus the
+Kata and gVisor releases.</li>
 </ul>
 <h2 id="network-modes-and-dns-per-tier">Network modes and DNS, per tier<a class="anchor" href="#network-modes-and-dns-per-tier" aria-label="Link to section: Network modes and DNS, per tier">#</a></h2>
 <ul>

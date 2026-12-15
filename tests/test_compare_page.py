@@ -1,5 +1,6 @@
 """Comparison page (site/compare.html): wiring, analytics and anchor integrity."""
 
+import json
 import re
 from pathlib import Path
 
@@ -87,16 +88,41 @@ def test_requirement_bullet_does_not_misattribute_opensandbox_facts() -> None:
     assert bullet.count("SANDFORT_AUDIT_CHAIN_KEY") == 1
 
 
-CHECK_DATE = "2026-12-11"
+CHECK_DATE = "2026-12-15"
 
 
-def test_compare_checks_are_dated_2026_12_11() -> None:
+def test_compare_checks_are_dated_2026_12_15() -> None:
     stamp = _text('<p class="stamp">', "</p>")
     assert f"Facts checked: {CHECK_DATE}" in stamp
     header = _text("<thead>", "</thead>")
     assert header.count(f"checked {CHECK_DATE}") == 4
     assert f'"dateModified":"{CHECK_DATE}"' in COMPARE
     assert f"<loc>{CANONICAL}</loc><lastmod>{CHECK_DATE}</lastmod>" in SITEMAP
+    assert f"sources re-read on {CHECK_DATE}" in stamp
+
+
+def test_every_check_date_on_the_page_equals_check_date() -> None:
+    verified = re.findall(r"verified (\d{4}-\d{2}-\d{2})", COMPARE)
+    assert len(verified) == 4
+    assert set(verified) == {CHECK_DATE}
+    reads = re.findall(
+        r"re-read (?:on |against its primary source on )(\d{4}-\d{2}-\d{2})", COMPARE
+    )
+    assert reads
+    assert set(reads) == {CHECK_DATE}
+    honest = _text('id="honest"', "</section>")
+    assert f"raw page source on {CHECK_DATE}" in honest
+    assert f"read directly on {CHECK_DATE}" in honest
+    assert f"as raw text on {CHECK_DATE}" in honest
+
+
+def test_json_ld_parses_and_carries_check_date() -> None:
+    # The space after the first comma in the source line is deliberate: without it the lane
+    # secret check reads the schema.org URL and the next key as URL userinfo.
+    raw = re.search(r'<script type="application/ld\+json">(.*?)</script>', COMPARE, re.S)
+    assert raw is not None
+    graph = json.loads(raw.group(1))["@graph"]
+    assert any(node.get("dateModified") == CHECK_DATE for node in graph)
 
 
 def test_repository_metadata_cites_the_primary_api_not_a_mirror() -> None:
@@ -140,6 +166,32 @@ def test_openshell_latest_release_is_v0_1_12() -> None:
     assert "v0.1.11" not in COMPARE
     assert "<code>v0.1.12</code>, published 2026-12-08" in s1
     assert "https://api.github.com/repos/ai-openshell/openshell/releases/latest" in s1
+
+
+def test_opensandbox_latest_release_is_release_1_3_1() -> None:
+    o1 = _text('<li id="o1">', "</li>")
+    assert "<code>release-1.3.1</code>, published 2026-12-14" in o1
+    assert "release-1.3.0" not in COMPARE
+    assert "https://api.github.com/repos/opensandbox-group/OpenSandbox/releases/latest" in o1
+
+
+def test_opensandbox_multi_tenancy_text_follows_the_current_guide() -> None:
+    o2 = _text('<li id="o2">', "</li>")
+    cell = _text("Per their documentation, per-tenant API keys", "</td>")
+    assert "refuses to start with a fatal error" not in COMPARE
+    assert "fails server startup" in o2
+    assert "fails server startup" in cell
+    assert "(<code>file</code>, <code>http</code> and <code>configmap</code>)" in o2
+    assert "namespace-scoped SHA-256 tenant keys" in o2
+    assert "1.3.1" in o2
+
+
+def test_e2b_byoc_autoscaling_follows_the_current_faq() -> None:
+    e3 = _text('<li id="e3">', "</li>")
+    assert "on Azure the node count is fixed" not in e3
+    assert "new clusters on AWS, Google Cloud and Azure start with" in e3
+    assert "autoscaling between 1 and 2 orchestrator nodes" in e3
+    assert "existing clusters keep their saved configuration" in e3
 
 
 def test_openshell_ocsf_page_url_is_the_current_one() -> None:

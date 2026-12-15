@@ -43,6 +43,7 @@ from sandfort.proxy.app import MAX_KEEPALIVE
 from sandfort.proxy.app import create_proxy_app as build_proxy_app
 from sandfort.proxy.hygiene import install_log_redaction
 from sandfort.schema_check import check_schema
+from sandfort.stored_image_refs_check import warn_stored_image_refs
 
 __all__ = ["create_app", "create_proxy_app", "main"]
 
@@ -279,6 +280,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     settings = _load_settings(args)
     _check_schema(settings)
+    if settings.role in API_ROLES:
+        warn_stored_image_refs(settings)
     serves_previews = settings.role in API_ROLES and settings.proxy_enabled
 
     if settings.role in API_ROLES:

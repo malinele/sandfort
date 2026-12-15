@@ -58,18 +58,39 @@ const statusEl = document.getElementById("status");
 """
 
 _SCRIPT_FETCH = """
+const NETWORK_TEXT = "request failed (network error)";
+const PARSE_TEXT = "response was not valid JSON";
+const UNEXPECTED_TEXT = "unexpected response";
+function pageFailure(kind, text, status) {
+  const failure = {kind: kind, text: text};
+  if (typeof status === "number") { failure.status = status; }
+  return failure;
+}
+function failureText(err) {
+  if (err && typeof err.status === "number" && typeof err.text === "string") { return err.text; }
+  if (err && err.kind === "parse") { return PARSE_TEXT; }
+  if (err && err.kind === "network") { return NETWORK_TEXT; }
+  return UNEXPECTED_TEXT;
+}
 async function getJson(path) {
-  const res = await fetch(path, {
-    headers: {"Authorization": "Bearer " + apiKey},
-    cache: "no-store",
-    credentials: "omit",
-  });
-  if (!res.ok) {
-    const failure = new Error(path + " -> HTTP " + res.status);
-    failure.status = res.status;
-    throw failure;
+  let res;
+  try {
+    res = await fetch(path, {
+      headers: {"Authorization": "Bearer " + apiKey},
+      cache: "no-store",
+      credentials: "omit",
+    });
+  } catch (_) {
+    throw pageFailure("network", NETWORK_TEXT);
   }
-  return res.json();
+  if (!res.ok) {
+    throw pageFailure("http", path + " -> HTTP " + res.status, res.status);
+  }
+  try {
+    return await res.json();
+  } catch (_) {
+    throw pageFailure("parse", PARSE_TEXT);
+  }
 }
 """
 
@@ -141,7 +162,7 @@ function showFailure(panel, err) {
     setPanelStatus(panel.name, "refused: this key lacks the scope (HTTP 403)", true);
     return false;
   }
-  setPanelStatus(panel.name, String((err && err.message) || err), true);
+  setPanelStatus(panel.name, failureText(err), true);
   return false;
 }
 async function refresh() {

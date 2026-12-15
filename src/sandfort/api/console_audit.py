@@ -137,7 +137,7 @@ async function verifyChain() {
     setVerifyStatus(result.ok ? "chain ok" : "chain not ok", !result.ok);
   } catch (err) {
     if (apiKey !== keyAtStart) { return; }
-    setVerifyStatus(String(err.message || err), true);
+    setVerifyStatus(failureText(err), true);
   } finally {
     verifyButton.disabled = false;
   }

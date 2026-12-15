@@ -25,6 +25,32 @@ class Unauthorized(SandfortError):
     status = 401
 
 
+class BearerUnauthorized(Unauthorized):
+    """A 401 on a bearer-authenticated ``/v1`` route; the answer carries ``WWW-Authenticate``.
+
+    Same code, status and body as ``Unauthorized``. ``invalid_token`` is true when a credential
+    was presented and refused, false when the request carried none (RFC 6750 sections 3 and 3.1).
+    """
+
+    scheme: ClassVar[str] = "Bearer"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        invalid_token: bool,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message, details=details)
+        self.invalid_token = invalid_token
+
+    @property
+    def challenge(self) -> str:
+        if self.invalid_token:
+            return f'{self.scheme} error="invalid_token"'
+        return self.scheme
+
+
 class Forbidden(SandfortError):
     code = "FORBIDDEN"
     status = 403

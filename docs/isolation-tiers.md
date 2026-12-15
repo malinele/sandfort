@@ -377,6 +377,11 @@ it has a rollback mode. The runtime is the Rust one, with QEMU as the hypervisor
 - Boundary: the beta VM is itself virtualized, so the microvm tier is Kata on nested KVM. We make
   no claim beyond other microVM offerings. The container and gvisor tiers are not
   microVM-grade isolation. Per-sandbox disk size is enforced on the beta (see Disk size).
+- Patching: keeping the kernels and runtimes current is the operator's job, and covers the host
+  kernel (shared by every `container` sandbox and the kernel that runs `runsc` for `gvisor`),
+  the kernel that runs KVM for Kata (where Kata runs inside a VM, as on the hosted beta, that is
+  the kernel of that VM, and the outer host kernel is patched by whoever runs that host), plus the
+  Kata and gVisor releases.
 
 ## Network modes and DNS, per tier
 

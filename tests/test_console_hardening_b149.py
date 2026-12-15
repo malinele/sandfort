@@ -61,7 +61,7 @@ async def test_every_policy_directive_is_pinned_by_name(make_client: Make) -> No
         response = await http.get(CONSOLE)
 
     directives = response.headers["content-security-policy"].split("; ")
-    assert len(directives) == 7
+    assert len(directives) == 8
     assert directives[0] == "default-src 'none'"
     assert re.fullmatch(rf"script-src {NONCE}", directives[1])
     assert re.fullmatch(rf"style-src {NONCE}", directives[2])
@@ -70,6 +70,7 @@ async def test_every_policy_directive_is_pinned_by_name(make_client: Make) -> No
         "base-uri 'none'",
         "form-action 'none'",
         "frame-ancestors 'none'",
+        "require-trusted-types-for 'script'",
     ]
 
 

@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 import pytest
+from tests.docker_volume_scope_support import helpers_left, remove_helpers_mounting
 from tests.test_docker_volumes import (
     FILE_PATH,
     Cleanup,
@@ -36,13 +37,13 @@ from tests.test_tar_policy_hardening_r67 import member as raw_member
 
 from sandfort.config import Settings
 from sandfort.drivers.docker.driver import DockerDriver
-from sandfort.drivers.docker.volume_helper import HELPER_FILTERS
 from sandfort.drivers.errors import (
     DriverConflict,
     DriverForbiddenEntry,
     DriverInvalidArchive,
     DriverNotFound,
 )
+from sandfort.services.volume_mounts import provider_volume_name
 
 pytestmark = pytest.mark.docker
 
@@ -62,6 +63,7 @@ def driver(client: Any, image: str) -> DockerDriver:
 def volume_name(client: Any) -> Iterator[str]:
     name = f"sf-vol-r67-{uuid.uuid4().hex[:10]}"
     yield name
+    remove_helpers_mounting(client, name)
     with contextlib.suppress(docker.errors.NotFound):
         client.api.remove_volume(name, force=True)
 
@@ -117,10 +119,6 @@ async def exported_files(driver: DockerDriver, ref: str) -> dict[str, bytes]:
     return found
 
 
-def helpers_left(client: Any) -> list[Any]:
-    return list(client.api.containers(all=True, filters=HELPER_FILTERS))
-
-
 def on_disk(client: Any, image: str, ref: str, command: str) -> str:
     """Run ``command`` in a throw-away container with the volume mounted read-only at /v."""
     output = client.containers.run(
@@ -160,7 +158,7 @@ async def test_restore_round_trips_content_modes_owners_and_internal_symlinks(
     stat = on_disk(client, image, volume_name, "stat -c '%u:%g %a' /v/tool /v/sub/big.bin /v/sub")
     assert stat.split() == ["1234:4321", "4755", "1234:4321", "640", "42:0", "700"]
     assert on_disk(client, image, volume_name, "cat /v/alias | wc -c").strip() == str(len(payload))
-    assert helpers_left(client) == []
+    assert helpers_left(client, volume_name) == []
 
 
 async def test_restore_replaces_what_the_volume_held_and_keeps_name_and_labels(
@@ -202,7 +200,7 @@ async def test_a_forbidden_member_is_refused_and_clear_leaves_the_volume_empty(
     assert caught.value.violation == violation
     assert await exported_files(driver, volume_name) == {}
     assert client.api.inspect_volume(volume_name)["Labels"]["team"] == "infra"
-    assert helpers_left(client) == []
+    assert helpers_left(client, volume_name) == []
 
 
 async def test_nothing_is_written_outside_the_volume_by_a_traversal_archive(
@@ -229,7 +227,7 @@ async def test_a_truncated_tar_is_an_invalid_archive_and_clear_empties_the_volum
     await driver.clear_volume(volume_name)
 
     assert await exported_files(driver, volume_name) == {}
-    assert helpers_left(client) == []
+    assert helpers_left(client, volume_name) == []
 
 
 async def test_a_restore_cut_off_by_the_caller_leaves_no_helper_and_clear_empties_the_volume(
@@ -249,7 +247,7 @@ async def test_a_restore_cut_off_by_the_caller_leaves_no_helper_and_clear_emptie
         await driver.restore_volume(volume_name, dropping())
     await driver.clear_volume(volume_name)
 
-    assert helpers_left(client) == []
+    assert helpers_left(client, volume_name) == []
     assert await exported_files(driver, volume_name) == {}
 
 
@@ -271,7 +269,7 @@ async def test_a_cancelled_restore_removes_the_helper_and_the_volume_can_then_be
     release.set()
     await driver.clear_volume(volume_name)
 
-    assert helpers_left(client) == []
+    assert helpers_left(client, volume_name) == []
     assert await exported_files(driver, volume_name) == {}
 
 
@@ -305,7 +303,7 @@ async def test_the_nul_reproductions_never_reach_the_daemon(
 
     assert caught.value.violation == violation
     assert on_disk(client, image, volume_name, "ls -A /v | wc -l").strip() == "0", label
-    assert helpers_left(client) == []
+    assert helpers_left(client, volume_name) == []
 
 
 class CountingSource:
@@ -338,7 +336,7 @@ async def test_a_huge_extended_header_is_refused_after_about_a_mib_by_the_real_d
 
     assert caught.value.violation == "header_too_large"
     assert source.pulled <= 2 * 1024 * 1024
-    assert helpers_left(client) == []
+    assert helpers_left(client, volume_name) == []
 
 
 async def test_export_of_a_missing_volume_is_not_found_and_creates_nothing(
@@ -349,7 +347,7 @@ async def test_export_of_a_missing_volume_is_not_found_and_creates_nothing(
 
     with pytest.raises(docker.errors.NotFound):
         client.api.inspect_volume(volume_name)
-    assert helpers_left(client) == []
+    assert helpers_left(client, volume_name) == []
 
 
 async def test_a_volume_the_platform_did_not_create_is_never_mounted(
@@ -362,7 +360,7 @@ async def test_a_volume_the_platform_did_not_create_is_never_mounted(
     with pytest.raises(DriverNotFound):
         await driver.restore_volume(volume_name, chunks(tar_bytes(file_member("f", b"1"))))
 
-    assert helpers_left(client) == []
+    assert helpers_left(client, volume_name) == []
 
 
 async def test_the_helper_container_is_removed_when_the_export_is_closed_early(
@@ -374,10 +372,10 @@ async def test_the_helper_container_is_removed_when_the_export_is_closed_early(
 
     stream = driver.export_volume(volume_name)
     assert await anext(stream)
-    assert len(helpers_left(client)) == 1
+    assert len(helpers_left(client, volume_name)) == 1
     await stream.aclose()  # type: ignore[attr-defined]
 
-    assert helpers_left(client) == []
+    assert helpers_left(client, volume_name) == []
 
 
 async def test_clear_is_refused_while_a_container_still_mounts_the_volume(
@@ -430,7 +428,7 @@ async def test_a_volume_written_by_a_real_sandbox_is_exportable_and_restorable(
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(again.content)), mode="r:") as archive:
         handle = archive.extractfile("./payload.bin")
         assert handle is not None and handle.read() == payload
-    assert helpers_left(client) == []
+    assert helpers_left(client, provider_volume_name(created["id"])) == []
 
 
 async def test_api_forbidden_entry_and_truncated_gzip_leave_the_volume_empty(
@@ -458,4 +456,4 @@ async def test_api_forbidden_entry_and_truncated_gzip_leave_the_volume_empty(
     after = await http.get(EXPORT.format(created["id"]), headers=bearer(key))
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(after.content)), mode="r:") as archive:
         assert [m.name for m in archive.getmembers() if m.isfile()] == []
-    assert helpers_left(client) == []
+    assert helpers_left(client, provider_volume_name(created["id"])) == []

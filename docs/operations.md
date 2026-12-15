@@ -263,7 +263,7 @@ defaults and validation from `src/sandfort/config.py`):
 | `SANDFORT_CGROUP_PARENT` | empty | Cgroup parent of every sandbox container. Must be a systemd slice name ending in `.slice` (letters, digits, `_`, `.`, `@`, `:`, `-`; no `/`, no `..`, no whitespace); another value fails startup. Use `sandfort.slice` after `--with-slice`. |
 | `SANDFORT_USERNS_HOST_TIERS` | `microvm` | Tiers whose containers are created with the host user namespace, because their runtime (Kata) cannot run remapped. Comma-separated tier names; an unknown name fails startup; a blank value removes the opt-out. |
 | `SANDFORT_REQUIRE_USERNS_REMAP` | `false` | When `true`, `prod` refuses to start if the daemon has no user-namespace remapping. |
-| `SANDFORT_ALLOWED_REGISTRIES` | empty | Comma-separated registry hosts (`host[:port]`, no scheme or path) that tenant images and image build base images may name; another registry is refused with 422. Empty accepts any registry and refuses a `prod` start; `*` accepts any registry on purpose, with the same pulls as the empty list: IP-literal and loopback hosts are refused, and a name that resolves to a private address is still pulled (`deploy/dockerd-egress-guard.sh` blocks those, see "Production start gate"). To allow an IP-literal or loopback registry, list it by name instead of `*`, which cannot be combined with other entries. A bracketed IPv6 registry cannot be listed (the server does not start with such an entry), so give it a DNS name. An example list is `docker.io,ghcr.io,quay.io`. |
+| `SANDFORT_ALLOWED_REGISTRIES` | empty | Comma-separated registry hosts (`host[:port]`, no scheme or path) that tenant images and image build base images may name; another registry is refused with 422. Empty accepts any registry and refuses a `prod` start; `*` accepts any registry on purpose, with the same pulls as the empty list: IP-literal and loopback hosts are refused, and a name that resolves to a private address is still pulled (`deploy/dockerd-egress-guard.sh` blocks those, see "Production start gate"). To allow an IP-literal or loopback registry, list it by name instead of `*`, which cannot be combined with other entries. A bracketed IPv6 registry cannot be listed (the server does not start with such an entry), so give it a DNS name. An example list is `docker.io,ghcr.io,quay.io`. A create by snapshot id or name checks the image the snapshot row stores against the same list, so `sandfort-server` with role `all` or `api` logs one warning at start with the count of ready snapshot rows whose stored image the current rules refuse (IP-literal and loopback hosts included under `*` or an empty list, local `sandfort-snapshot:` images exempt). The line names no org or image, and it never refuses the start. To list the rows, run this read-only query and compare each `image_ref` registry with the list: `SELECT id, org_id, image_ref FROM snapshots WHERE state = 'ready'`. Fix a row by registering the image again from an allowed registry, listing its registry, or deleting the snapshot. |
 
 How the startup self-check treats the daemon facts:
 
@@ -1497,6 +1497,10 @@ From round 115 a value set on the proxy turns TLS termination on for every host 
 `egress_tls`: the proxy then answers those hosts with a certificate from the per-sandbox CA and
 checks each inner request against the host's rule. That path has not been checked on a live
 deployment yet, which is why the proxy stays without the value until phase 1h.
+`examples/gate12.py` is the local rehearsal of phase 1h: it runs the egress proxy and a role-all
+server with `SANDFORT_EGRESS_TLS_SECRET` set on a local Docker daemon and checks the sandbox CA
+install, curl trust without `-k`, an allowed GET through the bridge, the `http_method` and
+`http_path` refusals and a host off the allowlist (needs outbound internet).
 With the secret set on the api, a create or a reset of a sandbox with `egress_tls` installs the
 per-sandbox CA between the creation of the container and its start. The install writes
 `/etc/sandfort/ca-bundle.pem` (the image's own CA bundle with the sandbox CA appended) and
@@ -3080,7 +3084,7 @@ told that absence of a notice is not a guarantee (the beta has no SLA).
 
 Headers of the page, each pinned by `tests/test_console_hardening_b149.py`:
 
-- `content-security-policy` with exactly `default-src 'none'`, `script-src` and `style-src` bound to one nonce per response, `connect-src 'self'`, `base-uri 'none'`, `form-action 'none'` and `frame-ancestors 'none'`.
+- `content-security-policy` with exactly `default-src 'none'`, `script-src` and `style-src` bound to one nonce per response, `connect-src 'self'`, `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'` and `require-trusted-types-for 'script'`. Only browsers that support Trusted Types enforce the last directive, others ignore it. The page script has no string timer, `eval`, script `src` or `DOMParser`, so the directive blocks nothing the page does.
 - `x-frame-options: DENY`, `x-robots-tag: noindex`, `x-content-type-options: nosniff`, `referrer-policy: no-referrer` and `cache-control: no-store`.
 
 Limit on the page itself: the route takes no key, so the per-key limiter never counts it. One token bucket per connection peer address (never a forwarded header) allows a burst of 30 page loads and refills 2 per second, and an empty bucket answers 429 `RATE_LIMITED` with `Retry-After`. It is switched off together with the other limiters by `SANDFORT_RATE_LIMIT_ENABLED=false`. The buckets live in process memory, so each api process keeps its own. An IPv6 peer counts as its /64 prefix and an IPv4-mapped IPv6 address as its IPv4 address, so a host that rotates addresses inside one routed prefix shares one bucket. Behind a proxy on another host the peer address is the proxy unless the proxy is trusted for forwarded headers. The default of `SANDFORT_FORWARDED_ALLOW_IPS` is `127.0.0.1`, so with a remote proxy every browser shares one bucket, and one anonymous client that sends 30 page loads and then 2 per second can keep it empty, so every operator gets 429 instead of the page. Set `SANDFORT_FORWARDED_ALLOW_IPS` to the proxy address so the peer is the real client, or put the limit at the edge. An edge limit is still the place for a stricter rule.
@@ -3091,15 +3095,14 @@ What the page does with refusals:
 
 - A 401 from any panel means the key is revoked, expired or wrong. The page stops the timer, clears the key from memory and the tables, and says so in the status line. Before this change a revoked key repeated three failing requests every 5 seconds, and with `SANDFORT_AUTH_FAILURE_LIMIT_PER_MINUTE` on that locked the client address. Now it is one round of requests.
 - A 403 on a panel (the key lacks `org:read` or `audit:read`, or is limited by labels) marks that panel as refused, empties it and does not ask for it again. The other panels keep refreshing. When all three panels are refused, the page disconnects the same way as for a 401.
-- Any other failure of a panel (for example a 500 or a network error) shows its text next to that panel only. The other panels still update, and the failing panel is asked again on the next refresh.
+- Any other failure of a panel shows a text next to that panel only. An HTTP failure (for example a 500) shows `<path> -> HTTP <status>`, built by the page from the path it asked and the status it got. A rejected request shows the fixed text `request failed (network error)` and an answer that is not JSON shows the fixed text `response was not valid JSON`. Any other failure, such as an answer that is valid JSON but not the shape the page reads, shows the fixed text `unexpected response`. The page never puts the text of a browser error into the status lines, and the chain check result line follows the same rule. The other panels still update, and the failing panel is asked again on the next refresh.
 - An answer that arrives after the key changed or after Disconnect is dropped, and a new Connect empties the tables before the first request.
 - The Disconnect button clears the key, the key field, the tables, the chain check result and the timer. There is no idle timeout, so a key stays in the tab until Disconnect, a refusal or closing the tab.
 
 Known limits, open until the path is exposed on purpose:
 
 - The key field is `type="password"` with `autocomplete="off"`. A password manager may still offer to save the key. This was not checked in a real browser.
-- The policy has no `require-trusted-types-for 'script'` and no report address. The page assigns text only (`textContent`), and `tests/test_console.py` fails if `innerHTML` or `insertAdjacentHTML` appears.
-- A failed request puts the text of the error into the status line unprocessed. For a refused fetch that text comes from the browser, and whether any browser puts a header value in it was not checked.
+- The policy sets `require-trusted-types-for 'script'`, which only browsers that support Trusted Types enforce. It has no report address, because a report address needs a new reporting route. The page assigns text only (`textContent`), and `tests/test_console.py` fails if `innerHTML` or `insertAdjacentHTML` appears.
 
 ## Where to look
 

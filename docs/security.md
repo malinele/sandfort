@@ -700,7 +700,11 @@ Source: `src/sandfort/services/image_policy.py`.
 **Stored snapshot images.** A create by snapshot id (or by a snapshot name, which resolves to
 the id) checks the image the snapshot row stores against the current list, with the same
 rules and the same 422. Local `sandfort-snapshot:` images written by commits and builds are
-exempt. Source: `src/sandfort/services/sandbox_snapshot_resolution.py`.
+exempt. `sandfort-server` with role `all` or `api` logs one warning at start with the count of
+ready snapshot rows whose stored image the current rules refuse, IP-literal and loopback hosts
+included under `*` or an empty list. The line carries no org, snapshot id or image text, and
+the check never refuses the start. Source: `src/sandfort/services/sandbox_snapshot_resolution.py`,
+`src/sandfort/stored_image_refs_check.py`.
 
 **Host guard.** `deploy/dockerd-egress-guard.sh` is sourced by `deploy/host-setup.sh` and adds
 the chain `SANDFORT-DOCKERD-OUT` (IPv4 and IPv6) on `OUTPUT`. It matches the cgroups listed in

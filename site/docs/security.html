@@ -705,7 +705,11 @@ Source: <code>src/sandfort/services/image_policy.py</code>.</p>
 <p><strong>Stored snapshot images.</strong> A create by snapshot id (or by a snapshot name, which resolves to
 the id) checks the image the snapshot row stores against the current list, with the same
 rules and the same 422. Local <code>sandfort-snapshot:</code> images written by commits and builds are
-exempt. Source: <code>src/sandfort/services/sandbox_snapshot_resolution.py</code>.</p>
+exempt. <code>sandfort-server</code> with role <code>all</code> or <code>api</code> logs one warning at start with the count of
+ready snapshot rows whose stored image the current rules refuse, IP-literal and loopback hosts
+included under <code>*</code> or an empty list. The line carries no org, snapshot id or image text, and
+the check never refuses the start. Source: <code>src/sandfort/services/sandbox_snapshot_resolution.py</code>,
+<code>src/sandfort/stored_image_refs_check.py</code>.</p>
 <p><strong>Host guard.</strong> <code>deploy/dockerd-egress-guard.sh</code> is sourced by <code>deploy/host-setup.sh</code> and adds
 the chain <code>SANDFORT-DOCKERD-OUT</code> (IPv4 and IPv6) on <code>OUTPUT</code>. It matches the cgroups listed in
 <code>SF_DOCKERD_GUARD_CGROUPS</code>, by default <code>system.slice/docker.service system.slice/containerd.service</code>, and rejects new TCP connections to <code>127.0.0.0/8</code>,

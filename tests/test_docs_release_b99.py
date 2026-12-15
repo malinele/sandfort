@@ -1,4 +1,6 @@
-"""Release 0.1.0b99 preparation: the public facts, the changelog entry and the site ledger.
+"""Release 0.1.0b99 preparation: the public facts and the changelog entry.
+
+The site ledger of this release moved to 0.1.0b100, see tests/test_docs_release_b100.py.
 
 The tests read exported repository files only. The pins on the private runbook and on the
 client notice draft are in tests/test_notice_beta_terms_amendment_w1l12.py, which the public
@@ -8,14 +10,12 @@ and no client package.
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PREP_HEADING = "#### Release preparation for v0.1.0-beta.99 (after tag v0.1.0-beta.98)"
 ROUND_127_HEADING = "#### Round 127 (after tag v0.1.0-beta.98)"
-HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head")
 
 
 def _flat(text: str) -> str:
@@ -69,23 +69,6 @@ def test_prep_entry_has_no_em_dash_and_no_semicolon() -> None:
     section = _prep_section()
     assert "—" not in section
     assert ";" not in section
-
-
-# Site ledger
-
-
-def _spec_counts() -> tuple[int, int]:
-    spec = json.loads(_read("openapi/sandfort.v1.json"))
-    operations = sum(1 for item in spec["paths"].values() for key in item if key in HTTP_METHODS)
-    return operations, len(spec["paths"])
-
-
-def test_site_ledger_names_release_0_1_0_b99_with_the_spec_count() -> None:
-    operations, paths = _spec_counts()
-    assert (operations, paths) == (95, 73)
-    html = _read("site/index.html")
-    assert f"<b>{operations}</b> HTTP operations in 0.1.0b99" in html
-    assert "HTTP operations in 0.1.0b98" not in html
 
 
 # Docs sweep
